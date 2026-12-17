@@ -28,7 +28,7 @@ async function ensureServerRunning() {
   if (await checkHealth()) return true;
 
   const serverScript = path.join(ROOT, 'server', 'index.js');
-  const child = spawn(process.execPath, ['--no-warnings', serverScript], {
+  const child = spawn(process.execPath, ['--use-system-ca', '--no-warnings', serverScript], {
     cwd: ROOT,
     detached: true,
     windowsHide: true,

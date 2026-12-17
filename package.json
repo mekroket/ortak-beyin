@@ -5,7 +5,7 @@
   "type": "commonjs",
   "main": "server/index.js",
   "scripts": {
-    "start": "node --no-warnings server/index.js",
+    "start": "node --use-system-ca --no-warnings server/index.js",
     "app": "node --no-warnings desktop/launch-app.js",
     "mcp": "node --no-warnings server/mcp-server.js",
     "test": "node --no-warnings --test tests/brain.test.js tests/ui.test.js"
