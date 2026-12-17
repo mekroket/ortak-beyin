@@ -24,3 +24,5 @@ deployment:
     - /bin/cp -f hosting-php/icon-192.png "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/icon-512.png "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/favicon.ico "$DEPLOYPATH/"
+    - /bin/mkdir -p "$DEPLOYPATH/logos"
+    - /bin/cp -f hosting-php/logos/*.svg "$DEPLOYPATH/logos/"

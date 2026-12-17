@@ -206,18 +206,22 @@ a { color: inherit; text-decoration: none; }
 .hero-logo-item {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  opacity: 0.82;
-  transition: opacity 0.16s ease;
+  gap: 9px;
+  opacity: 0.9;
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
 .hero-logo-item:hover {
   opacity: 1;
+  transform: translateY(-1px);
 }
 
-.hero-logo-item svg {
+.hero-logo-item img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
   flex-shrink: 0;
-  opacity: 0.92;
 }
 
 /* -------------------------------------------------------------------------
