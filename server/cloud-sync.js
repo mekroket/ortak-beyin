@@ -112,9 +112,21 @@ class CloudSyncClient {
       }
     };
     this.brain.events.on('change', this.onBrainChange);
+
+    // Run an initial non-blocking sync shortly after startup so existing local data & mobile edits stay in sync
+    if (this.autoSync && this.isConfigured()) {
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = null;
+        this.syncNow().catch(() => {});
+      }, 3000);
+    }
   }
 
   stop() {
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+    }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -356,8 +368,11 @@ class CloudSyncClient {
       this._saveConfig();
       return { ok: true, pushed: data.counts || {}, lastPushAt: this.lastPushAt };
     } catch (err) {
-      this.lastError = err && err.message ? err.message : String(err);
-      throw err;
+      const code = err && err.cause && err.cause.code ? err.cause.code : '';
+      this.lastError = code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN'
+        ? `SSL sertifikası doğrulanamadı (${code}). cPanel → SSL/TLS Status → Run AutoSSL çalıştırın.`
+        : (err && err.message ? err.message : String(err));
+      throw new Error(this.lastError);
     } finally {
       this.syncing = false;
     }
@@ -387,8 +402,11 @@ class CloudSyncClient {
       this._saveConfig();
       return { ok: true, applied, lastPullAt: this.lastPullAt };
     } catch (err) {
-      this.lastError = err && err.message ? err.message : String(err);
-      throw err;
+      const code = err && err.cause && err.cause.code ? err.cause.code : '';
+      this.lastError = code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN'
+        ? `SSL sertifikası doğrulanamadı (${code}). cPanel → SSL/TLS Status → Run AutoSSL çalıştırın.`
+        : (err && err.message ? err.message : String(err));
+      throw new Error(this.lastError);
     } finally {
       this.syncing = false;
     }
