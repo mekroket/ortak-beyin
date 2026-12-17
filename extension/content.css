@@ -1,0 +1,171 @@
+#cv-brain-widget {
+  position: fixed;
+  right: 18px;
+  bottom: 84px;
+  z-index: 2147483645;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
+  color: #ecece9;
+  font-size: 13px;
+}
+
+#cv-brain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #191918;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ecece9;
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+#cv-brain-pill:hover {
+  background: #242422;
+}
+
+.cv-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6b6b66;
+  display: inline-block;
+}
+
+.cv-dot.online {
+  background: #34a853;
+}
+
+.cv-dot.offline {
+  background: #e05252;
+}
+
+#cv-brain-panel {
+  width: 268px;
+  background: #191918;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 12px;
+  display: none;
+  flex-direction: column;
+  gap: 9px;
+}
+
+#cv-brain-panel.open {
+  display: flex;
+}
+
+.cv-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.085);
+  padding-bottom: 8px;
+}
+
+.cv-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.cv-close {
+  background: transparent;
+  border: none;
+  color: #9a9a94;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.cv-close:hover {
+  background: #262624;
+  color: #ecece9;
+}
+
+.cv-field label {
+  display: block;
+  font-size: 11px;
+  color: #9a9a94;
+  margin-bottom: 4px;
+}
+
+.cv-field select {
+  width: 100%;
+  background: #141413;
+  color: #ecece9;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.cv-btn {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cv-btn-primary {
+  background: #ecece9;
+  color: #141413;
+}
+
+.cv-btn-primary:hover {
+  opacity: 0.9;
+}
+
+.cv-btn-secondary {
+  background: #242422;
+  color: #ecece9;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: 500;
+}
+
+.cv-btn-secondary:hover {
+  background: #2c2c2a;
+}
+
+.cv-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #cfcfca;
+}
+
+.cv-status-line {
+  font-size: 11px;
+  color: #9a9a94;
+  min-height: 15px;
+}
+
+#cv-brain-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 24px;
+  z-index: 2147483646;
+  background: #191918;
+  color: #ecece9;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+#cv-brain-toast.visible {
+  opacity: 1;
+}

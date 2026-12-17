@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ortak Beyin</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 320px;
+      margin: 0;
+      padding: 14px;
+      background: #141413;
+      color: #ecece9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
+      font-size: 13px;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #1f1f1d;
+      color: #9a9a94;
+      border: 1px solid rgba(255,255,255,0.085);
+    }
+    .badge.ok { color: #34a853; }
+    .badge.err { color: #e05252; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .stat {
+      background: #191918;
+      border: 1px solid rgba(255,255,255,0.085);
+      border-radius: 7px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+    .stat b { display: block; font-size: 15px; color: #ecece9; }
+    .stat span { font-size: 11px; color: #9a9a94; }
+    .tab-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.085);
+    }
+    .tab-hint {
+      font-size: 11px;
+      color: #9a9a94;
+      margin-bottom: 2px;
+    }
+    .form {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 8px;
+    }
+    select, input {
+      width: 100%;
+      background: #191918;
+      color: #ecece9;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12.5px;
+      font-family: inherit;
+    }
+    select:focus, input:focus {
+      outline: none;
+      border-color: rgba(255,255,255,0.28);
+    }
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-weight: 600;
+      font-size: 12.5px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: #ecece9;
+      color: #141413;
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-secondary {
+      background: #1f1f1d;
+      color: #ecece9;
+      border: 1px solid rgba(255,255,255,0.1);
+      font-weight: 500;
+    }
+    .btn-secondary:hover { background: #262624; }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    #msg {
+      font-size: 11.5px;
+      color: #34a853;
+      min-height: 16px;
+      margin-top: 7px;
+    }
+    #msg.err { color: #e05252; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 4.5a2.5 2.5 0 0 0-4.96-.46 2.5 2.5 0 0 0-1.98 3 2.5 2.5 0 0 0-1.32 4.24 3 3 0 0 0 .34 5.58 2.5 2.5 0 0 0 2.96 3.08A2.5 2.5 0 0 0 9.5 19.5V4.5z"/><path d="M14.5 4.5a2.5 2.5 0 0 1 4.96-.46 2.5 2.5 0 0 1 1.98 3 2.5 2.5 0 0 1 1.32 4.24 3 3 0 0 1-.34 5.58 2.5 2.5 0 0 1-2.96 3.08A2.5 2.5 0 0 1 14.5 19.5V4.5z"/></svg>
+      <span>Ortak Beyin</span>
+    </div>
+    <div class="badge" id="conn-badge">Kontrol...</div>
+  </div>
+
+  <div class="grid">
+    <div class="stat"><b id="st-notes">-</b><span>Not</span></div>
+    <div class="stat"><b id="st-chats">-</b><span>Sohbet</span></div>
+    <div class="stat"><b id="st-facts">-</b><span>Hafıza</span></div>
+  </div>
+
+  <div class="tab-actions">
+    <div class="tab-hint" id="active-tab-hint">Aktif sekme kontrol ediliyor...</div>
+    <div class="btn-row">
+      <button class="btn-primary" id="btn-tab-inject">Hafızayı Ekle</button>
+      <button class="btn-secondary" id="btn-tab-save">Sohbeti Kaydet</button>
+    </div>
+    <button class="btn-secondary" id="btn-copy-ctx">Bağlam Paketini Kopyala</button>
+  </div>
+
+  <div class="form">
+    <select id="fact-cat">
+      <option value="tercih">Tercih</option>
+      <option value="teknoloji">Teknoloji</option>
+      <option value="kisit">Kısıt</option>
+      <option value="hedef">Hedef</option>
+      <option value="kimlik">Kimlik</option>
+      <option value="karar">Karar</option>
+    </select>
+    <input id="fact-val" type="text" placeholder="Hızlı bilgi ekle..." />
+    <button class="btn-secondary" id="save-fact">Hafızaya Ekle</button>
+  </div>
+  <button class="btn-secondary" id="open-studio">Ortak Beyin'i Aç</button>
+  <div id="msg"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

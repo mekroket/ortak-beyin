@@ -1,0 +1,29 @@
+{
+  "description": "Ortak Beyin oturum başı ve bağlam daralması (PreCompact) token-bütçeli hafıza hook'ları",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/ortak-beyin-hook.js\" session-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/ortak-beyin-hook.js\" pre-compact",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

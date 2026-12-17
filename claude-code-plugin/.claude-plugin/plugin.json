@@ -1,0 +1,8 @@
+{
+  "name": "ortak-beyin",
+  "version": "1.0.0",
+  "description": "Token-tasarruflu yerel kod hafızası, bağlam daralması (PreCompact) koruması, mimari karar kaydı ve Ortak Beyin Soru Köprüsü (Claude Code & Antigravity ortak hafızası).",
+  "author": {
+    "name": "Ortak Beyin"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "ortak-beyin-marketplace",
+  "owner": {
+    "name": "Ortak Beyin"
+  },
+  "metadata": {
+    "description": "Ortak Beyin — Claude Code ve Antigravity için token-tasarruflu 3 katmanlı yerel kod hafızası, PreCompact bağlam koruması ve Soru Köprüsü",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "ortak-beyin",
+      "source": "./claude-code-plugin",
+      "description": "Token-tasarruflu yerel kod hafızası (MCP + SessionStart & PreCompact hook'ları + /ortak-beyin:* komutları + Skill).",
+      "version": "1.0.0",
+      "category": "productivity",
+      "keywords": ["memory", "obsidian", "mcp", "compaction", "antigravity", "code-index"]
+    }
+  ]
+}

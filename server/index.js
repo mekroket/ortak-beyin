@@ -1,0 +1,750 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { URL } = require('node:url');
+
+const { BrainEngine } = require('./brain');
+const { parseBrainUpdateBlocks, parseExportPayload } = require('./intelligence');
+const { slugify } = require('./markdown');
+const { handleMcpJsonRpc } = require('./mcp-server');
+
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://chatgpt.com',
+  'https://chat.openai.com',
+  'https://claude.ai',
+  'https://gemini.google.com',
+]);
+
+/**
+ * Checks if an Origin header is trusted (localhost, 127.0.0.1, browser extension, or supported AI web app).
+ * @param {string|undefined} origin
+ * @returns {boolean}
+ */
+function isOriginAllowed(origin) {
+  if (!origin) return true; // Same-origin, curl, CLI, or MCP
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
+  if (/^(chrome-extension|moz-extension|extension|ms-browser-extension):\/\/[a-z0-9_-]+$/i.test(origin)) return true;
+  return false;
+}
+
+function setCorsHeaders(res, origin) {
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:3847');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
+}
+
+function sendJson(res, statusCode, payload, origin) {
+  setCorsHeaders(res, origin);
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('İstek boyutu sınırı aşıldı (64 MB)'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJsonBody(req) {
+  const buf = await readRequestBody(req);
+  if (buf.length === 0) return {};
+  return JSON.parse(buf.toString('utf8'));
+}
+
+/**
+ * Creates the HTTP server bound to a BrainEngine instance.
+ * @param {BrainEngine} brain
+ * @returns {http.Server}
+ */
+function createBrainServer(brain) {
+  const sseClients = new Set();
+
+  const onBrainChange = (evt) => {
+    const line = `data: ${JSON.stringify(evt)}\n\n`;
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.write(line);
+      } catch {
+        sseClients.delete(clientRes);
+      }
+    }
+  };
+  brain.events.on('change', onBrainChange);
+
+  const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    if (!isOriginAllowed(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'İzin verilmeyen Origin' }));
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      setCorsHeaders(res, origin);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1:3847'}`);
+    const pathname = decodeURIComponent(url.pathname);
+
+    try {
+      // -----------------------------------------------------------------------
+      // SSE Live Updates
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/events') {
+        setCorsHeaders(res, origin);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(`data: ${JSON.stringify({ type: 'connected', at: new Date().toISOString() })}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => sseClients.delete(res));
+        return;
+      }
+
+      // -----------------------------------------------------------------------
+      // Health, Stats & Setup Info
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, { ok: true, name: 'Ortak Beyin', stats: brain.getStats() }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/shutdown') {
+        sendJson(res, 200, { ok: true, message: 'Sunucu kapatılıyor' }, origin);
+        setTimeout(() => {
+          server.close(() => {
+            brain.stop();
+            process.exit(0);
+          });
+        }, 120);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/stats') {
+        return sendJson(res, 200, brain.getStats(), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/setup-info') {
+        const rootDir = brain.rootDir;
+        const mcpScriptPath = path.join(rootDir, 'server', 'mcp-server.js');
+        const extensionDir = path.join(rootDir, 'extension');
+        const claudePluginDir = path.join(rootDir, 'claude-code-plugin');
+        const antigravityPluginDir = path.join(rootDir, 'antigravity-plugin', 'ortak-beyin');
+        const port = server.address() ? server.address().port : 3847;
+        const serverUrl = `http://127.0.0.1:${port}`;
+        return sendJson(res, 200, {
+          rootDir,
+          vaultDir: brain.vaultDir,
+          dbPath: brain.dbPath,
+          mcpScriptPath,
+          extensionDir,
+          claudePluginDir,
+          antigravityPluginDir,
+          claudeMarketplaceAddCmd: `claude plugin marketplace add "${rootDir}"`,
+          claudeMarketplaceInstallCmd: 'claude plugin install ortak-beyin@ortak-beyin-marketplace --scope user',
+          claudePluginCmd: `claude --plugin-dir "${claudePluginDir}"`,
+          claudeMcpAddCmd: `claude mcp add ortak-beyin -- node --no-warnings "${mcpScriptPath}"`,
+          serverUrl,
+          claudeDesktopConfig: {
+            mcpServers: {
+              'ortak-beyin': {
+                command: 'node',
+                args: ['--no-warnings', mcpScriptPath],
+              },
+            },
+          },
+          geminiMcpConfig: {
+            mcpServers: {
+              'ortak-beyin': {
+                command: 'node',
+                args: ['--no-warnings', mcpScriptPath],
+              },
+            },
+          },
+          systemPromptSnippet: `Sen benim yerel Ortak Beyin (CortexVault) sistemime bağlı bir uzmansın. Her yanıtın sonunda benim hakkımda veya aktif proje hakkında yeni bir kalıcı bilgi, tercih, kısıt, hedef ya da karar öğrendiysen aşağıdaki formatta JSON bloğu üret:\n<brain_update>\n{"project":"genel","summary":"Özet","facts":[{"category":"tercih|teknoloji|kisit|hedef|kimlik|karar","key":"kisa-anahtar","value":"Net bilgi"}],"decisions":[],"tasks":[]}\n</brain_update>`,
+        }, origin);
+      }
+
+      // Internal notification ping from stdio MCP server so the live desktop UI refreshes via SSE
+      if (req.method === 'POST' && pathname === '/api/internal/ping') {
+        const body = await readJsonBody(req);
+        brain.events.emit('change', {
+          type: body.type || 'mcp-update',
+          project: body.project || null,
+          source: body.source || 'mcp',
+          questionId: body.questionId || null,
+          at: new Date().toISOString(),
+        });
+        return sendJson(res, 200, { ok: true }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Vault Tree & Notes
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/tree') {
+        return sendJson(res, 200, brain.getTree(), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notes') {
+        const relPath = url.searchParams.get('path');
+        if (!relPath) return sendJson(res, 400, { error: 'path parametresi gerekli' }, origin);
+        const note = brain.readNote(relPath);
+        if (!note) return sendJson(res, 404, { error: 'Not bulunamadı' }, origin);
+        return sendJson(res, 200, note, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes') {
+        const body = await readJsonBody(req);
+        const saved = brain.saveNote({
+          notePath: body.path || body.notePath || '',
+          content: body.content,
+          title: body.title,
+          project: body.project,
+          tags: body.tags,
+        });
+        return sendJson(res, 200, saved, origin);
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/notes') {
+        const relPath = url.searchParams.get('path');
+        if (!relPath) return sendJson(res, 400, { error: 'path parametresi gerekli' }, origin);
+        const deleted = brain.deleteNote(relPath);
+        return sendJson(res, deleted ? 200 : 404, { deleted }, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notes/meta') {
+        const relPath = url.searchParams.get('path');
+        if (!relPath) return sendJson(res, 400, { error: 'path parametresi gerekli' }, origin);
+        const meta = brain.getNoteMeta(relPath);
+        if (!meta) return sendJson(res, 404, { error: 'Not bulunamadı' }, origin);
+        return sendJson(res, 200, meta, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/link-mention') {
+        const body = await readJsonBody(req);
+        const result = brain.linkUnlinkedMention(body.sourcePath, body.targetTitle);
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/daily') {
+        const dateStr = url.searchParams.get('date') || null;
+        return sendJson(res, 200, brain.getOrCreateDailyNote(dateStr), origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Projects
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/projects') {
+        return sendJson(res, 200, { projects: brain.listProjects() }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/projects') {
+        const body = await readJsonBody(req);
+        if (!body.name && !body.slug) {
+          return sendJson(res, 400, { error: 'Proje adı gerekli' }, origin);
+        }
+        const project = brain.ensureProject({
+          name: body.name,
+          slug: body.slug,
+          description: body.description || '',
+          keywords: Array.isArray(body.keywords) ? body.keywords : [],
+        });
+        brain.refreshCoreBrainFiles();
+        brain.events.emit('change', { type: 'project', project: project.slug, at: new Date().toISOString() });
+        return sendJson(res, 200, { project }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Conversations & Ingestion
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/conversations') {
+        const source = url.searchParams.get('source') || 'all';
+        const project = url.searchParams.get('project') || 'all';
+        const search = url.searchParams.get('q') || '';
+        const limit = Number(url.searchParams.get('limit') || 100);
+        return sendJson(res, 200, {
+          conversations: brain.listConversations({ source, project, search, limit }),
+        }, origin);
+      }
+
+      const convMatch = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+      if (req.method === 'GET' && convMatch) {
+        const conv = brain.getConversation(convMatch[1]);
+        if (!conv) return sendJson(res, 404, { error: 'Sohbet bulunamadı' }, origin);
+        return sendJson(res, 200, conv, origin);
+      }
+
+      const convMoveMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/project$/);
+      if (req.method === 'PATCH' && convMoveMatch) {
+        const body = await readJsonBody(req);
+        const updated = brain.moveConversationProject(convMoveMatch[1], body.project || 'genel');
+        return sendJson(res, 200, { conversation: updated }, origin);
+      }
+
+      const convExtractMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/extract$/);
+      if (req.method === 'POST' && convExtractMatch) {
+        const resExtract = brain.extractMemoryFromConversation(convExtractMatch[1]);
+        return sendJson(res, 200, resExtract, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ingest/chat') {
+        const body = await readJsonBody(req);
+        const result = brain.ingestConversation({
+          source: body.source || 'manual',
+          externalId: body.externalId || null,
+          title: body.title || '',
+          project: body.project || '',
+          messages: body.messages || [],
+          createdAt: body.createdAt || null,
+          updatedAt: body.updatedAt || null,
+          tags: body.tags || [],
+        });
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ingest/export') {
+        const body = await readJsonBody(req);
+        const buffer = body.contentBase64 ? Buffer.from(body.contentBase64, 'base64') : null;
+        const parsedList = parseExportPayload({
+          buffer,
+          text: body.text || '',
+          filename: body.filename || '',
+          sourceHint: body.sourceHint || '',
+        });
+        if (parsedList.length === 0) {
+          return sendJson(res, 400, { error: 'İçe aktarılacak geçerli sohbet bulunamadı' }, origin);
+        }
+        const results = [];
+        for (const conv of parsedList) {
+          results.push(brain.ingestConversation({
+            ...conv,
+            project: body.project || '',
+          }));
+        }
+        return sendJson(res, 200, {
+          importedCount: results.length,
+          conversations: results.map((r) => ({
+            id: r.conversation.id,
+            title: r.conversation.title,
+            source: r.conversation.source,
+            projectSlug: r.conversation.project_slug,
+            factsProcessed: r.factsProcessed,
+          })),
+        }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Memory Facts & Autonomous Updates
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/facts') {
+        const category = url.searchParams.get('category') || 'all';
+        const status = url.searchParams.get('status') || 'active';
+        const project = url.searchParams.get('project') || 'all';
+        return sendJson(res, 200, { facts: brain.listFacts({ category, status, project }) }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/facts') {
+        const body = await readJsonBody(req);
+        const result = brain.upsertFact({
+          category: body.category || 'genel',
+          key: body.key,
+          value: body.value,
+          confidence: body.confidence !== undefined ? Number(body.confidence) : 0.9,
+          sourceAi: body.sourceAi || 'manual',
+          sourceRef: body.sourceRef || 'Web Studio',
+          projectSlug: body.project || 'genel',
+        });
+        brain.refreshCoreBrainFiles();
+        if (result.fact && result.fact.project_slug !== 'genel') {
+          brain._refreshProjectIndexFile(result.fact.project_slug);
+        }
+        brain.events.emit('change', { type: 'facts', at: new Date().toISOString() });
+        return sendJson(res, 200, result, origin);
+      }
+
+      const factDeleteMatch = pathname.match(/^\/api\/facts\/([^/]+)$/);
+      if (req.method === 'DELETE' && factDeleteMatch) {
+        const deleted = brain.deleteFact(factDeleteMatch[1]);
+        return sendJson(res, deleted ? 200 : 404, { deleted }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/auto-update') {
+        const body = await readJsonBody(req);
+        const sourceAi = body.source || 'manual';
+        const parsed = body.update
+          ? {
+              found: true,
+              facts: Array.isArray(body.update.facts) ? body.update.facts : [],
+              project: body.update.project || body.project || null,
+              decisions: Array.isArray(body.update.decisions) ? body.update.decisions : [],
+            }
+          : parseBrainUpdateBlocks(body.rawText || '');
+
+        if (!parsed.found) {
+          return sendJson(res, 200, { updated: false, factsProcessed: 0 }, origin);
+        }
+
+        const projSlug = parsed.project ? slugify(parsed.project) : slugify(body.project || 'genel');
+        if (projSlug && projSlug !== 'genel') {
+          brain.ensureProject({ name: parsed.project || projSlug, slug: projSlug });
+        }
+
+        const applied = [];
+        for (const f of parsed.facts) {
+          applied.push(brain.upsertFact({
+            category: f.category || 'genel',
+            key: f.key,
+            value: f.value,
+            confidence: f.confidence || 0.9,
+            sourceAi,
+            sourceRef: body.title || 'Otomatik AI Güncellemesi',
+            projectSlug: projSlug || 'genel',
+          }));
+        }
+        for (const d of parsed.decisions || []) {
+          applied.push(brain.upsertFact({
+            category: 'karar',
+            key: `karar-${slugify(String(d).split(/\s+/).slice(0, 4).join(' '))}`,
+            value: String(d),
+            confidence: 0.92,
+            sourceAi,
+            sourceRef: body.title || 'Otomatik AI Güncellemesi',
+            projectSlug: projSlug || 'genel',
+          }));
+        }
+
+        brain.refreshCoreBrainFiles();
+        if (projSlug && projSlug !== 'genel') {
+          brain._refreshProjectIndexFile(projSlug);
+        }
+        brain.events.emit('change', {
+          type: 'auto-update',
+          source: sourceAi,
+          factsProcessed: applied.length,
+          at: new Date().toISOString(),
+        });
+
+        return sendJson(res, 200, {
+          updated: true,
+          factsProcessed: applied.length,
+          project: projSlug || 'genel',
+        }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Search, Graph & Context Pack
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/search') {
+        const q = url.searchParams.get('q') || '';
+        const project = url.searchParams.get('project') || 'all';
+        const source = url.searchParams.get('source') || 'all';
+        const limit = Number(url.searchParams.get('limit') || 20);
+        return sendJson(res, 200, brain.hybridSearch({ query: q, project, source, limit }), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/graph') {
+        const project = url.searchParams.get('project') || 'all';
+        const includeChats = url.searchParams.get('includeChats') !== 'false';
+        return sendJson(res, 200, brain.getGraphData({ project, includeChats }), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/context-pack') {
+        const project = url.searchParams.get('project') || 'all';
+        const query = url.searchParams.get('q') || '';
+        const maxChars = Number(url.searchParams.get('maxChars') || 6000);
+        const includeProtocol = url.searchParams.get('protocol') !== 'false';
+        const text = brain.buildContextPack({ project, query, maxChars, includeProtocol });
+        return sendJson(res, 200, { text, project, length: text.length }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Code Projects (Claude Code & Antigravity Memory Hub)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/code-projects') {
+        return sendJson(res, 200, { projects: brain.listCodeProjects() }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/code-projects') {
+        const body = await readJsonBody(req);
+        const result = brain.registerCodeProject({
+          name: body.name,
+          rootPath: body.rootPath,
+          description: body.description || '',
+          activeFocus: body.activeFocus || '',
+          tokenBudget: body.tokenBudget,
+          preferredTools: body.preferredTools,
+        });
+        return sendJson(res, 200, result, origin);
+      }
+
+      // Fast hook endpoint: resolve token-budgeted brief by cwd or project slug (Claude Code SessionStart)
+      if (req.method === 'GET' && pathname === '/api/code-projects/resolve-brief') {
+        const key = url.searchParams.get('project') || url.searchParams.get('cwd') || '';
+        const maxTokens = url.searchParams.get('maxTokens') ? Number(url.searchParams.get('maxTokens')) : undefined;
+        const query = url.searchParams.get('query') || '';
+        const mode = url.searchParams.get('mode') || 'session';
+        const brief = brain.buildCodeProjectBrief(key, { maxTokens, query, mode });
+        if (!brief) return sendJson(res, 404, { matched: false }, origin);
+        return sendJson(res, 200, { matched: true, ...brief }, origin);
+      }
+
+      // Fast hook endpoint: save PreCompact checkpoint matched by cwd and return recovery brief
+      if (req.method === 'POST' && pathname === '/api/code-projects/hook-checkpoint') {
+        const body = await readJsonBody(req);
+        const key = body.project || body.cwd || '';
+        const proj = brain.resolveCodeProject(key);
+        if (!proj) return sendJson(res, 404, { matched: false }, origin);
+        const checkpoint = brain.addCodeCheckpoint(proj.slug, {
+          triggerKind: body.triggerKind || 'pre-compact',
+          sourceTool: body.sourceTool || 'claude-code',
+          summary: body.summary || `Bağlam daralması (compaction) kaydı — ${proj.activeFocus || proj.name}`,
+          completed: body.completed || [],
+          nextSteps: body.nextSteps || [],
+          changedFiles: body.changedFiles || [],
+          openBlockers: body.openBlockers || [],
+        });
+        const brief = brain.buildCodeProjectBrief(proj.slug, {
+          maxTokens: Math.min(450, proj.tokenBudget),
+          mode: 'compact',
+        });
+        return sendJson(res, 200, { matched: true, checkpoint, brief }, origin);
+      }
+
+      const codeDecDelMatch = pathname.match(/^\/api\/code-projects\/decisions\/([^/]+)$/);
+      if (req.method === 'DELETE' && codeDecDelMatch) {
+        const resDel = brain.deleteCodeDecision(decodeURIComponent(codeDecDelMatch[1]));
+        return sendJson(res, resDel.deleted ? 200 : 404, resDel, origin);
+      }
+
+      const codeQAnswerMatch = pathname.match(/^\/api\/code-projects\/questions\/([^/]+)\/answer$/);
+      if (req.method === 'POST' && codeQAnswerMatch) {
+        const body = await readJsonBody(req);
+        const updated = brain.answerCodeQuestion(decodeURIComponent(codeQAnswerMatch[1]), { answer: body.answer });
+        return sendJson(res, 200, { question: updated }, origin);
+      }
+
+      const codeQPromoteMatch = pathname.match(/^\/api\/code-projects\/questions\/([^/]+)\/promote$/);
+      if (req.method === 'POST' && codeQPromoteMatch) {
+        const body = await readJsonBody(req);
+        const promoted = brain.promoteCodeQuestionToDecision(decodeURIComponent(codeQPromoteMatch[1]), { kind: body.kind || 'karar' });
+        return sendJson(res, 200, promoted, origin);
+      }
+
+      const codeProjSubMatch = pathname.match(/^\/api\/code-projects\/([^/]+)(?:\/([^/]+))?$/);
+      if (codeProjSubMatch) {
+        const slug = decodeURIComponent(codeProjSubMatch[1]);
+        const sub = codeProjSubMatch[2] || '';
+
+        if (!sub && req.method === 'GET') {
+          const project = brain.resolveCodeProject(slug);
+          if (!project) return sendJson(res, 404, { error: 'Kod projesi bulunamadı' }, origin);
+          return sendJson(res, 200, {
+            project,
+            brief: brain.buildCodeProjectBrief(project.slug, { mode: 'session' }),
+            decisions: brain.listCodeDecisions(project.slug),
+            checkpoints: brain.listCodeCheckpoints(project.slug, 12),
+            questions: brain.listCodeQuestions(project.slug),
+            files: brain.searchCodeFiles(project.slug, '', 30),
+          }, origin);
+        }
+
+        if (!sub && req.method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const project = brain.updateCodeProject(slug, body);
+          return sendJson(res, 200, { project }, origin);
+        }
+
+        if (!sub && req.method === 'DELETE') {
+          return sendJson(res, 200, brain.deleteCodeProject(slug), origin);
+        }
+
+        if (sub === 'index' && req.method === 'POST') {
+          const stats = brain.indexCodeProject(slug);
+          return sendJson(res, 200, { project: brain.resolveCodeProject(slug), stats }, origin);
+        }
+
+        if (sub === 'brief' && req.method === 'GET') {
+          const maxTokens = url.searchParams.get('maxTokens') ? Number(url.searchParams.get('maxTokens')) : undefined;
+          const query = url.searchParams.get('q') || url.searchParams.get('query') || '';
+          const mode = url.searchParams.get('mode') || 'session';
+          const brief = brain.buildCodeProjectBrief(slug, { maxTokens, query, mode });
+          if (!brief) return sendJson(res, 404, { error: 'Kod projesi bulunamadı' }, origin);
+          return sendJson(res, 200, brief, origin);
+        }
+
+        if (sub === 'files' && req.method === 'GET') {
+          const q = url.searchParams.get('q') || '';
+          const limit = Number(url.searchParams.get('limit') || 30);
+          return sendJson(res, 200, { files: brain.searchCodeFiles(slug, q, limit) }, origin);
+        }
+
+        if (sub === 'slice' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const slice = brain.readCodeSlice(slug, body.relPath, body.startLine, body.endLine);
+          return sendJson(res, 200, slice, origin);
+        }
+
+        if (sub === 'decisions' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const decision = brain.addCodeDecision(slug, body);
+          return sendJson(res, 200, { decision }, origin);
+        }
+
+        if (sub === 'checkpoints' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const checkpoint = brain.addCodeCheckpoint(slug, body);
+          return sendJson(res, 200, { checkpoint }, origin);
+        }
+
+        if (sub === 'questions' && req.method === 'GET') {
+          const status = url.searchParams.get('status') || 'all';
+          return sendJson(res, 200, { questions: brain.listCodeQuestions(slug, status) }, origin);
+        }
+
+        if (sub === 'questions' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const question = brain.createCodeQuestion(slug, body);
+          return sendJson(res, 200, { question }, origin);
+        }
+
+        if (sub === 'analyze-question' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const analysis = brain.analyzeCodeQuestion(slug, body.question || '', { maxTokens: body.maxTokens || 550 });
+          return sendJson(res, 200, analysis, origin);
+        }
+
+        if (sub === 'install-integration' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = brain.installCodeProjectIntegration(slug, {
+            includeMcp: body.includeMcp !== false,
+            includeClaudeHooks: body.includeClaudeHooks !== false,
+            includeAntigravitySkill: body.includeAntigravitySkill !== false,
+          });
+          return sendJson(res, 200, result, origin);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // HTTP MCP Endpoint
+      // -----------------------------------------------------------------------
+      if (req.method === 'POST' && pathname === '/mcp') {
+        const rpcReq = await readJsonBody(req);
+        const rpcRes = handleMcpJsonRpc(brain, rpcReq);
+        if (rpcRes === null) {
+          setCorsHeaders(res, origin);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        return sendJson(res, 200, rpcRes, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Static Files (public/)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && !pathname.startsWith('/api/')) {
+        const targetRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+        const resolved = path.resolve(PUBLIC_DIR, targetRel);
+        if (!resolved.startsWith(PUBLIC_DIR)) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          const ext = path.extname(resolved).toLowerCase();
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+            'Cache-Control': 'no-cache',
+          });
+          fs.createReadStream(resolved).pipe(res);
+          return;
+        }
+      }
+
+      return sendJson(res, 404, { error: 'Endpoint bulunamadı' }, origin);
+    } catch (err) {
+      return sendJson(res, 500, { error: err && err.message ? err.message : String(err) }, origin);
+    }
+  });
+
+  server.on('close', () => {
+    brain.events.removeListener('change', onBrainChange);
+    for (const c of sseClients) {
+      try { c.end(); } catch { /* ignore */ }
+    }
+    sseClients.clear();
+  });
+
+  return server;
+}
+
+function startServer() {
+  const rootDir = path.resolve(__dirname, '..');
+  const brain = new BrainEngine({ rootDir });
+  brain.init();
+  brain.startWatcher();
+
+  const port = Number(process.env.PORT || 3847);
+  const server = createBrainServer(brain);
+
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`CortexVault (Ortak Beyin) çalışıyor: http://127.0.0.1:${port}`);
+    console.log(`Obsidian Vault Dizini: ${brain.vaultDir}`);
+  });
+
+  const shutdown = () => {
+    server.close(() => {
+      brain.stop();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  return { server, brain };
+}
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = {
+  createBrainServer,
+  isOriginAllowed,
+};

@@ -1,0 +1,2870 @@
+'use strict';
+
+(() => {
+  const { icon } = window.CVIcons;
+
+  const VIEW_TITLES = {
+    editor: 'Notlar',
+    chats: 'Sohbetler',
+    memory: 'Öğrenilen Hafıza',
+    graph: 'Bilgi Grafiği',
+    code: 'Kod Projeleri',
+    connect: 'AI Bağlantısı & Uygulama',
+  };
+
+  const CATEGORY_TITLES = {
+    kimlik: 'Kimlik & Profil',
+    teknoloji: 'Teknoloji & Yapay Zeka',
+    tercih: 'Tercihler',
+    kisit: 'Kısıtlar & Kurallar',
+    hedef: 'Hedefler',
+    karar: 'Alınan Kararlar',
+    genel: 'Genel',
+  };
+
+  const state = {
+    view: 'editor',
+    editorMode: 'preview',
+    theme: localStorage.getItem('cv_theme') || 'dark',
+    activeProject: 'all',
+    collapsedFolders: new Set(),
+    currentNotePath: '00-Merkez-Beyin/Ortak-Hafiza-Ozeti.md',
+    currentNoteRaw: '',
+    openTabs: [],
+    dirty: false,
+    projects: [],
+    notes: [],
+    treeFolders: {},
+    conversations: [],
+    chatSourceFilter: 'all',
+    selectedChatId: null,
+    facts: [],
+    factStatusFilter: 'active',
+    paletteIndex: 0,
+    graphData: { nodes: [], edges: [] },
+    graphSimNodes: [],
+    graphEdges: [],
+    graphTransform: { x: 0, y: 0, k: 1 },
+    graphTargetTransform: null,
+    graphHoveredId: null,
+    graphSelectedNode: null,
+    graphFilterKind: null,
+    graphSettingsOpen: false,
+    graphAlpha: 0,
+    graphAnimId: null,
+    graphSettings: {
+      showChats: true,
+      showOrphans: true,
+      showTemplates: false,
+      showArrows: true,
+      repulsion: 5600,
+      linkDist: 230,
+    },
+    codeProjects: [],
+    selectedCodeSlug: null,
+    codeSubTab: 'overview',
+    codeDetail: null,
+    codeSelectedBudget: 700,
+    setupInfoCache: null,
+  };
+
+  // ---------------------------------------------------------------------------
+  // API & Utilities
+  // ---------------------------------------------------------------------------
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+      ...opts,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function hydrateIcons() {
+    document.querySelectorAll('[data-icon]').forEach((el) => {
+      const name = el.getAttribute('data-icon');
+      const size = Number(el.getAttribute('data-size') || 15);
+      el.innerHTML = icon(name, size);
+    });
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    localStorage.setItem('cv_theme', state.theme);
+    document.getElementById('btn-theme-toggle').innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon', 14);
+    if (state.view === 'graph') {
+      drawGraph();
+      scheduleGraphFrame();
+    }
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.innerHTML = `${icon('check', 13)}<span>${escapeHtml(msg)}</span>`;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
+
+  function sourceTagHtml(source) {
+    const src = ['chatgpt', 'gemini', 'claude'].includes(source) ? source : 'manual';
+    const label = src === 'chatgpt' ? 'ChatGPT' : src === 'gemini' ? 'Gemini' : src === 'claude' ? 'Claude' : 'Manuel';
+    return `<span class="source-tag"><span class="source-dot src-${src}"></span><span>${label}</span></span>`;
+  }
+
+  function parseClientFrontmatter(raw) {
+    const norm = String(raw || '').replace(/\r\n/g, '\n');
+    const m = norm.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+    if (!m) return { props: {}, body: norm };
+    const props = {};
+    for (const line of m[1].split('\n')) {
+      const kv = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+      if (kv) props[kv[1]] = kv[2].trim();
+    }
+    return { props, body: norm.slice(m[0].length) };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Markdown Renderer (Strips AUTO markers visually only; preserves raw text)
+  // ---------------------------------------------------------------------------
+  function renderMarkdown(raw, options = {}) {
+    const { body } = parseClientFrontmatter(raw);
+    const cleanedBody = body
+      .replace(/<!--\s*AUTO:(?:START|END):[A-Za-z0-9_-]+\s*-->\n?/g, '')
+      .replace(/<brain_update>([\s\S]*?)<\/brain_update>/gi, '');
+
+    const lines = cleanedBody.split('\n');
+    const out = [];
+    let inCode = false;
+    let codeBuf = [];
+    let inList = false;
+    let inTable = false;
+    let tableRows = [];
+    let headingIdx = 0;
+
+    const flushList = () => {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+    };
+
+    const flushTable = () => {
+      if (!inTable || tableRows.length === 0) {
+        inTable = false;
+        tableRows = [];
+        return;
+      }
+      let html = '<table><thead><tr>';
+      tableRows[0].forEach((h) => { html += `<th>${inlineFormat(h)}</th>`; });
+      html += '</tr></thead><tbody>';
+      for (let i = 1; i < tableRows.length; i++) {
+        if (tableRows[i].every((c) => /^:?-+:?$/.test(c.trim()))) continue;
+        html += '<tr>';
+        tableRows[i].forEach((c) => { html += `<td>${inlineFormat(c)}</td>`; });
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      out.push(html);
+      inTable = false;
+      tableRows = [];
+    };
+
+    function inlineFormat(text) {
+      let s = escapeHtml(text);
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      s = s.replace(/\[\[([^\[\]]+)\]\]/g, (_m, inner) => {
+        const [targetPart, alias] = inner.split('|');
+        const target = targetPart.split('#')[0].trim();
+        const label = (alias || targetPart).trim();
+        return `<a class="wikilink" data-target="${escapeHtml(target)}">${escapeHtml(label)}</a>`;
+      });
+      s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, '$1<span class="tag-inline">#$2</span>');
+      return s;
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      if (line.trim().startsWith('```')) {
+        flushList();
+        flushTable();
+        if (!inCode) {
+          inCode = true;
+          codeBuf = [];
+        } else {
+          out.push(`<div class="code-block-wrap"><button class="code-copy-inline" type="button">Kopyala</button><pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre></div>`);
+          inCode = false;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.push(line);
+        continue;
+      }
+
+      if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+        flushList();
+        inTable = true;
+        tableRows.push(line.trim().slice(1, -1).split('|').map((c) => c.trim()));
+        continue;
+      } else {
+        flushTable();
+      }
+
+      const calloutM = line.match(/^>\s*\[!([A-Z]+)\]\s*(.*)$/i);
+      if (calloutM) {
+        flushList();
+        const title = calloutM[2] || calloutM[1];
+        const bodyLines = [];
+        while (i + 1 < lines.length && lines[i + 1].startsWith('>')) {
+          i++;
+          bodyLines.push(lines[i].replace(/^>\s?/, ''));
+        }
+        out.push(`<div class="callout"><div class="callout-title">${escapeHtml(title)}</div><div>${inlineFormat(bodyLines.join(' '))}</div></div>`);
+        continue;
+      }
+
+      const hM = line.match(/^(#{1,6})\s+(.+)$/);
+      if (hM) {
+        flushList();
+        const idAttr = options.addHeadingIds ? ` data-hidx="${headingIdx++}"` : '';
+        out.push(`<h${hM[1].length}${idAttr}>${inlineFormat(hM[2])}</h${hM[1].length}>`);
+        continue;
+      }
+
+      const taskM = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+      if (taskM) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        const checked = taskM[1].toLowerCase() === 'x' ? 'checked' : '';
+        const disabled = options.readOnlyTasks ? 'disabled' : '';
+        out.push(`<li class="task-row"><input type="checkbox" class="task-chk" data-line="${i}" ${checked} ${disabled} /><span>${inlineFormat(taskM[2])}</span></li>`);
+        continue;
+      }
+
+      const liM = line.match(/^\s*[-*]\s+(.*)$/);
+      if (liM) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${inlineFormat(liM[1])}</li>`);
+        continue;
+      }
+
+      flushList();
+      if (line.trim() !== '') {
+        out.push(`<p>${inlineFormat(line)}</p>`);
+      }
+    }
+
+    flushList();
+    flushTable();
+    return out.join('\n');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation & Sidebar
+  // ---------------------------------------------------------------------------
+  function switchView(viewName) {
+    state.view = viewName;
+    document.getElementById('app-shell').setAttribute('data-view', viewName);
+    document.querySelectorAll('button[data-view]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === viewName);
+    });
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.toggle('active', v.id === `view-${viewName}`);
+    });
+
+    const isEditor = viewName === 'editor';
+    document.getElementById('open-tabs-bar').classList.toggle('hidden', !isEditor);
+    document.getElementById('view-title').classList.toggle('hidden', isEditor);
+    document.getElementById('topbar-editor-actions').classList.toggle('hidden', !isEditor);
+    document.getElementById('topbar-other-actions').classList.toggle('hidden', isEditor);
+    document.getElementById('view-title').textContent = VIEW_TITLES[viewName] || '';
+
+    if (viewName === 'graph') {
+      loadAndRenderGraph();
+    } else if (state.graphAnimId) {
+      cancelAnimationFrame(state.graphAnimId);
+      state.graphAnimId = null;
+    }
+    if (viewName === 'chats') loadChats();
+    if (viewName === 'memory') loadFacts();
+    if (viewName === 'code') loadCodeProjects();
+    if (viewName === 'connect') loadConnectTab();
+  }
+
+  async function refreshAllSidebarData() {
+    const [projRes, treeRes, statsRes] = await Promise.all([
+      api('/api/projects'),
+      api('/api/tree'),
+      api('/api/stats'),
+    ]);
+    state.projects = projRes.projects || [];
+    state.treeFolders = treeRes.folders || {};
+    state.notes = treeRes.notes || [];
+
+    document.getElementById('nav-badge-notes').textContent = statsRes.notesCount || 0;
+    document.getElementById('nav-badge-chats').textContent = statsRes.conversationsCount || 0;
+    document.getElementById('nav-badge-facts').textContent = statsRes.activeFactsCount || 0;
+    const codeBadge = document.getElementById('nav-badge-code');
+    if (codeBadge) {
+      const openQ = statsRes.openCodeQuestionsCount || 0;
+      const cnt = statsRes.codeProjectsCount || 0;
+      codeBadge.textContent = openQ > 0 ? `${cnt} · ${openQ}?` : `${cnt}`;
+      codeBadge.classList.toggle('has-alert', openQ > 0);
+      codeBadge.title = openQ > 0 ? `${openQ} açık AI sorusu yanıt bekliyor` : `${cnt} kod projesi`;
+    }
+    document.getElementById('stats-mini').textContent = `${statsRes.notesCount}`;
+
+    renderSidebarProjects();
+    renderVaultTree();
+    populateProjectSelects();
+  }
+
+  function renderSidebarProjects() {
+    const list = document.getElementById('sidebar-projects');
+    list.innerHTML = '';
+
+    const allRow = document.createElement('button');
+    allRow.className = `proj-row ${state.activeProject === 'all' ? 'active' : ''}`;
+    allRow.innerHTML = `<span class="proj-dot" style="background:var(--text-muted)"></span><span class="proj-row-name">Tüm Projeler</span>`;
+    allRow.onclick = () => selectActiveProject('all');
+    list.appendChild(allRow);
+
+    for (const p of state.projects) {
+      const row = document.createElement('button');
+      row.className = `proj-row ${state.activeProject === p.slug ? 'active' : ''}`;
+      const total = p.noteCount + p.conversationCount;
+      row.innerHTML = `
+        <span class="proj-dot" style="background:${escapeHtml(p.color || '#9a968e')}"></span>
+        <span class="proj-row-name">${escapeHtml(p.name)}</span>
+        <span class="nav-count">${total}</span>
+      `;
+      row.onclick = () => selectActiveProject(p.slug);
+      list.appendChild(row);
+    }
+  }
+
+  function selectActiveProject(slug) {
+    state.activeProject = slug;
+    renderSidebarProjects();
+    renderVaultTree();
+    if (state.view === 'chats') loadChats();
+    if (state.view === 'memory') loadFacts();
+    if (state.view === 'graph') loadAndRenderGraph();
+  }
+
+  function populateProjectSelects() {
+    const selects = [
+      document.getElementById('ctx-project-select'),
+      document.getElementById('import-project-select'),
+    ];
+    for (const sel of selects) {
+      if (!sel) continue;
+      const prev = sel.value;
+      const isImport = sel.id === 'import-project-select';
+      sel.innerHTML = `<option value="${isImport ? '' : 'all'}">${isImport ? 'Otomatik proje seç' : 'Tüm Projeler'}</option>`;
+      for (const p of state.projects) {
+        const opt = document.createElement('option');
+        opt.value = p.slug;
+        opt.textContent = p.name;
+        sel.appendChild(opt);
+      }
+      if (prev) sel.value = prev;
+    }
+  }
+
+  function renderVaultTree() {
+    const container = document.getElementById('vault-tree');
+    container.innerHTML = '';
+
+    const folderLabels = {
+      '00-Merkez-Beyin': 'Merkez Beyin',
+      '01-Gunluk-Notlar': 'Günlük Notlar',
+      '02-Projeler': 'Projeler',
+      '03-Sohbet-Arsivi': 'Sohbet Arşivi',
+      '04-Bilgi-Bankasi': 'Bilgi Bankası',
+      '05-Sablonlar': 'Şablonlar',
+    };
+
+    for (const [folder, items] of Object.entries(state.treeFolders)) {
+      const filtered = state.activeProject === 'all'
+        ? items
+        : items.filter((n) => n.projectSlug === state.activeProject || folder === '00-Merkez-Beyin');
+
+      if (filtered.length === 0 && state.activeProject !== 'all') continue;
+
+      const collapsed = state.collapsedFolders.has(folder);
+      const grp = document.createElement('div');
+      grp.className = 'folder-group';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'folder-title';
+      titleEl.innerHTML = `
+        ${icon(collapsed ? 'chevron-right' : 'chevron-down', 12)}
+        <span class="folder-title-name">${escapeHtml(folderLabels[folder] || folder)}</span>
+        <span class="muted-xs">${filtered.length}</span>
+      `;
+      const listEl = document.createElement('div');
+      if (collapsed) listEl.classList.add('hidden');
+
+      titleEl.onclick = () => {
+        if (state.collapsedFolders.has(folder)) state.collapsedFolders.delete(folder);
+        else state.collapsedFolders.add(folder);
+        renderVaultTree();
+      };
+
+      for (const n of filtered) {
+        const item = document.createElement('div');
+        item.className = `tree-item ${n.path === state.currentNotePath ? 'active' : ''}`;
+        item.innerHTML = `${icon('file-text', 12)}<span>${escapeHtml(n.title || n.path.split('/').pop())}</span>`;
+        item.title = n.path;
+        item.onclick = () => openNote(n.path);
+        listEl.appendChild(item);
+      }
+      grp.append(titleEl, listEl);
+      container.appendChild(grp);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Notes View: Open Tabs, Clean Reading & Writing, Inspector
+  // ---------------------------------------------------------------------------
+  function renderOpenTabs() {
+    const bar = document.getElementById('open-tabs-bar');
+    bar.innerHTML = state.openTabs.map((t) => `
+      <div class="note-tab ${t.path === state.currentNotePath ? 'active' : ''}" data-path="${escapeHtml(t.path)}">
+        <span class="note-tab-title">${escapeHtml(t.title)}</span>
+        ${state.openTabs.length > 1 ? `<button class="note-tab-close" data-close="${escapeHtml(t.path)}" title="Kapat">${icon('close', 11)}</button>` : ''}
+      </div>
+    `).join('');
+
+    bar.querySelectorAll('.note-tab').forEach((tab) => {
+      tab.onclick = (e) => {
+        if (e.target.closest('.note-tab-close')) return;
+        openNote(tab.dataset.path);
+      };
+    });
+    bar.querySelectorAll('.note-tab-close').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const closePath = btn.dataset.close;
+        state.openTabs = state.openTabs.filter((t) => t.path !== closePath);
+        if (state.currentNotePath === closePath && state.openTabs.length > 0) {
+          openNote(state.openTabs[state.openTabs.length - 1].path);
+        } else {
+          renderOpenTabs();
+        }
+      };
+    });
+  }
+
+  function setEditorMode(mode) {
+    state.editorMode = mode;
+    document.getElementById('editor-panes').className = `mode-${mode}`;
+    document.getElementById('md-format-bar').classList.toggle('hidden', mode === 'preview');
+    document.getElementById('btn-toggle-edit-label').textContent = mode === 'preview' ? 'Düzenle' : 'Okuma';
+    document.getElementById('btn-toggle-edit').classList.toggle('active', mode === 'edit');
+    document.getElementById('btn-split-mode').classList.toggle('active', mode === 'split');
+    if (mode !== 'preview') {
+      document.getElementById('md-editor').focus();
+    }
+  }
+
+  async function openNote(relPath) {
+    if (state.dirty && state.currentNotePath) {
+      await saveCurrentNote(true);
+    }
+    const note = await api(`/api/notes?path=${encodeURIComponent(relPath)}`);
+    state.currentNotePath = note.path;
+    state.currentNoteRaw = note.content;
+    state.dirty = false;
+
+    if (!state.openTabs.some((t) => t.path === note.path)) {
+      state.openTabs.push({ path: note.path, title: note.title });
+      if (state.openTabs.length > 7) state.openTabs.shift();
+    } else {
+      const tab = state.openTabs.find((t) => t.path === note.path);
+      if (tab) tab.title = note.title;
+    }
+
+    const saveBadge = document.getElementById('editor-save-state');
+    saveBadge.textContent = '';
+    saveBadge.classList.remove('dirty');
+    document.getElementById('md-editor').value = note.content;
+
+    renderOpenTabs();
+    renderPreviewAndMeta(note);
+    renderVaultTree();
+    switchView('editor');
+    await loadInspector(note.path);
+  }
+
+  function renderPreviewAndMeta(note) {
+    const raw = document.getElementById('md-editor').value;
+    document.getElementById('md-preview').innerHTML = renderMarkdown(raw, { addHeadingIds: true });
+
+    const { props, body } = parseClientFrontmatter(raw);
+    const propsRow = document.getElementById('doc-props-row');
+    const parts = [];
+    const projSlug = note?.projectSlug || props.project || 'genel';
+    parts.push(`<span>${escapeHtml(state.currentNotePath)}</span>`);
+    parts.push(`<span>Proje: <b>${escapeHtml(projSlug)}</b></span>`);
+    for (const t of (note?.tags || [])) {
+      parts.push(`<span class="tag-inline">#${escapeHtml(t)}</span>`);
+    }
+    propsRow.innerHTML = parts.join('<span>·</span>');
+
+    const words = (body.trim().match(/\S+/g) || []).length;
+    document.getElementById('status-words').textContent = `${words} kelime`;
+  }
+
+  async function loadInspector(relPath) {
+    try {
+      const meta = await api(`/api/notes/meta?path=${encodeURIComponent(relPath)}`);
+      const linkTotal = (meta.backlinks?.length || 0) + (meta.unlinkedMentions?.length || 0);
+      document.getElementById('btn-right-label').textContent = linkTotal > 0 ? `Bağlantılar · ${linkTotal}` : 'Bağlantılar';
+
+      const blEl = document.getElementById('inspector-backlinks');
+      blEl.innerHTML = meta.backlinks.length
+        ? meta.backlinks.map((b) => `<div class="insp-item" data-path="${escapeHtml(b.path)}">${icon('link', 12)}<span>${escapeHtml(b.title)}</span></div>`).join('')
+        : '<div class="muted-xs">Geri bağlantı yok</div>';
+
+      const unEl = document.getElementById('inspector-unlinked');
+      unEl.innerHTML = meta.unlinkedMentions.length
+        ? meta.unlinkedMentions.map((u) => `
+            <div class="insp-mention">
+              <div><b>${escapeHtml(u.title)}</b></div>
+              <div class="muted-xs">...${escapeHtml(u.snippet)}...</div>
+              <button class="btn btn-sm link-mention-btn" data-src="${escapeHtml(u.path)}" data-target="${escapeHtml(u.targetName)}">Bağla</button>
+            </div>`).join('')
+        : '<div class="muted-xs">Bahsetme yok</div>';
+
+      const outEl = document.getElementById('inspector-outline');
+      outEl.innerHTML = meta.headings.length
+        ? meta.headings.map((h, idx) => `<div class="insp-item outline-jump" data-hidx="${idx}" style="padding-left:${6 + (h.level - 1) * 10}px">${escapeHtml(h.text)}</div>`).join('')
+        : '<div class="muted-xs">Başlık yok</div>';
+
+      const relEl = document.getElementById('inspector-related');
+      const relParts = [];
+      for (const c of (meta.relatedConversations || []).slice(0, 5)) {
+        relParts.push(`<div class="insp-item open-chat-insp" data-id="${escapeHtml(c.id)}">${sourceTagHtml(c.source)}<span>${escapeHtml(c.title)}</span></div>`);
+      }
+      for (const f of (meta.relatedFacts || []).slice(0, 5)) {
+        relParts.push(`<div class="insp-mention"><b>${escapeHtml(f.fact_key)}</b><span class="muted-xs">${escapeHtml(f.fact_value)}</span></div>`);
+      }
+      relEl.innerHTML = relParts.length ? relParts.join('') : '<div class="muted-xs">İlgili kayıt yok</div>';
+    } catch {
+      // ignore
+    }
+  }
+
+  async function saveCurrentNote(silent = false) {
+    if (!state.currentNotePath) return;
+    const content = document.getElementById('md-editor').value;
+    const saved = await api('/api/notes', {
+      method: 'POST',
+      body: { path: state.currentNotePath, content },
+    });
+    state.dirty = false;
+    state.currentNoteRaw = saved.content;
+    const saveBadge = document.getElementById('editor-save-state');
+    saveBadge.textContent = 'Kaydedildi';
+    saveBadge.classList.remove('dirty');
+    setTimeout(() => { if (!state.dirty) saveBadge.textContent = ''; }, 1800);
+    renderPreviewAndMeta(saved);
+    await refreshAllSidebarData();
+    await loadInspector(saved.path);
+    if (!silent) showToast('Not kaydedildi');
+  }
+
+  async function navigateWikilink(targetName) {
+    const lower = targetName.toLowerCase();
+    const hit = state.notes.find((n) =>
+      n.title.toLowerCase() === lower ||
+      n.path.replace(/\.md$/i, '').toLowerCase() === lower ||
+      n.path.split('/').pop().replace(/\.md$/i, '').toLowerCase() === lower
+    );
+    if (hit) {
+      await openNote(hit.path);
+      return;
+    }
+    const created = await api('/api/notes', {
+      method: 'POST',
+      body: { title: targetName, project: state.activeProject === 'all' ? 'genel' : state.activeProject },
+    });
+    await refreshAllSidebarData();
+    await openNote(created.path);
+    showToast(`Not oluşturuldu: ${created.title}`);
+  }
+
+  function insertFormatting(fmt) {
+    const ed = document.getElementById('md-editor');
+    const start = ed.selectionStart;
+    const end = ed.selectionEnd;
+    const sel = ed.value.slice(start, end);
+    let rep = sel;
+
+    if (fmt === 'bold') rep = `**${sel || 'kalın metin'}**`;
+    else if (fmt === 'italic') rep = `*${sel || 'italik metin'}*`;
+    else if (fmt === 'h2') rep = `\n## ${sel || 'Alt Başlık'}\n`;
+    else if (fmt === 'wikilink') rep = `[[${sel || 'Not Adı'}]]`;
+    else if (fmt === 'task') rep = `\n- [ ] ${sel || 'Görev'}`;
+    else if (fmt === 'code') rep = `\`${sel || 'kod'}\``;
+    else if (fmt === 'table') rep = `\n| Sütun 1 | Sütun 2 |\n| :--- | :--- |\n| Değer 1 | Değer 2 |\n`;
+
+    ed.value = ed.value.slice(0, start) + rep + ed.value.slice(end);
+    ed.focus();
+    ed.dispatchEvent(new Event('input'));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Conversations View
+  // ---------------------------------------------------------------------------
+  async function loadChats() {
+    const q = document.getElementById('chat-search-input').value.trim();
+    const res = await api(`/api/conversations?source=${encodeURIComponent(state.chatSourceFilter)}&project=${encodeURIComponent(state.activeProject)}&q=${encodeURIComponent(q)}`);
+    state.conversations = res.conversations || [];
+    renderChatList();
+    if (!state.selectedChatId && state.conversations.length > 0) {
+      openChatDetail(state.conversations[0].id);
+    } else if (state.conversations.length === 0) {
+      renderEmptyChatDetail();
+    }
+  }
+
+  function renderEmptyChatDetail() {
+    document.getElementById('chat-detail').innerHTML = `
+      <div class="empty-state">
+        ${icon('messages', 26)}
+        <div><b>Henüz sohbet kaydı yok</b></div>
+        <div class="muted" style="max-width:380px">ChatGPT, Gemini ve Claude sohbetlerini tarayıcı eklentisiyle otomatik aktarabilir, metin yapıştırabilir veya dışa aktarma dosyasını yükleyebilirsin.</div>
+        <div class="inline-row" style="margin-top:8px;">
+          <button class="btn btn-primary btn-sm" id="empty-paste-chat">Sohbet Yapıştır</button>
+          <button class="btn btn-sm" id="empty-go-connect">Arşiv Yükle / Eklenti Kur</button>
+        </div>
+      </div>
+    `;
+    const pBtn = document.getElementById('empty-paste-chat');
+    if (pBtn) pBtn.onclick = openPasteChatDialog;
+    const cBtn = document.getElementById('empty-go-connect');
+    if (cBtn) cBtn.onclick = () => switchView('connect');
+  }
+
+  function renderChatList() {
+    const el = document.getElementById('chat-list');
+    if (state.conversations.length === 0) {
+      el.innerHTML = '<div class="empty-state"><span class="muted">Sohbet bulunamadı</span></div>';
+      return;
+    }
+    el.innerHTML = state.conversations.map((c) => `
+      <div class="chat-row ${c.id === state.selectedChatId ? 'active' : ''}" data-id="${escapeHtml(c.id)}">
+        <div class="chat-row-meta">
+          ${sourceTagHtml(c.source)}
+          <span class="muted-xs">${escapeHtml(c.project_slug)} · ${c.message_count}</span>
+        </div>
+        <div class="chat-row-title">${escapeHtml(c.title)}</div>
+        <div class="muted-xs">${escapeHtml((c.summary || '').slice(0, 78))}</div>
+      </div>
+    `).join('');
+
+    el.querySelectorAll('.chat-row').forEach((row) => {
+      row.onclick = () => openChatDetail(row.dataset.id);
+    });
+  }
+
+  async function openChatDetail(convId) {
+    state.selectedChatId = convId;
+    renderChatList();
+    const conv = await api(`/api/conversations/${encodeURIComponent(convId)}`);
+    const detail = document.getElementById('chat-detail');
+
+    const projOptions = state.projects.map((p) =>
+      `<option value="${escapeHtml(p.slug)}" ${p.slug === conv.project_slug ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+    ).join('');
+
+    const msgsHtml = conv.messages.map((m) => {
+      const hasBrainUpdate = /<brain_update>[\s\S]*?<\/brain_update>/i.test(m.content);
+      const renderedBody = renderMarkdown(m.content, { readOnlyTasks: true });
+      const roleLabel = m.role === 'user' ? 'Sen' : (conv.source === 'chatgpt' ? 'ChatGPT' : conv.source === 'gemini' ? 'Gemini' : conv.source === 'claude' ? 'Claude' : 'Asistan');
+      return `
+        <div class="chat-turn ${escapeHtml(m.role)}">
+          <div class="chat-turn-role">${escapeHtml(roleLabel)}</div>
+          <div class="markdown-body">${renderedBody}</div>
+          ${hasBrainUpdate ? `<div class="brain-update-note">${icon('check', 12)}<span>Hafızaya otomatik bilgi işlendi</span></div>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    detail.innerHTML = `
+      <div class="chat-detail-inner">
+        <div class="chat-detail-header">
+          <div>
+            ${sourceTagHtml(conv.source)}
+            <h2>${escapeHtml(conv.title)}</h2>
+            <div class="muted-xs">${escapeHtml(conv.updated_at)} · ${conv.message_count} mesaj</div>
+          </div>
+          <div class="inline-row">
+            <select id="move-chat-proj" class="styled-select">${projOptions}</select>
+            <button class="btn btn-sm" id="btn-move-chat">Taşı</button>
+            <button class="btn btn-sm" id="btn-extract-chat">Bilgi Çıkar</button>
+            ${conv.note_path ? `<button class="btn btn-sm" id="btn-open-chat-md">Notu Aç</button>` : ''}
+          </div>
+        </div>
+        ${msgsHtml}
+      </div>
+    `;
+
+    document.getElementById('btn-move-chat').onclick = async () => {
+      const targetProj = document.getElementById('move-chat-proj').value;
+      await api(`/api/conversations/${encodeURIComponent(conv.id)}/project`, {
+        method: 'PATCH',
+        body: { project: targetProj },
+      });
+      await refreshAllSidebarData();
+      await loadChats();
+      await openChatDetail(conv.id);
+      showToast('Sohbet projeye taşındı');
+    };
+
+    document.getElementById('btn-extract-chat').onclick = async () => {
+      const res = await api(`/api/conversations/${encodeURIComponent(conv.id)}/extract`, { method: 'POST' });
+      showToast(`${res.extractedCount} bilgi hafızaya işlendi`);
+      await refreshAllSidebarData();
+    };
+
+    const mdBtn = document.getElementById('btn-open-chat-md');
+    if (mdBtn) mdBtn.onclick = () => openNote(conv.note_path);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Learned Memory View (Inline Add + Clean Rows)
+  // ---------------------------------------------------------------------------
+  async function loadFacts() {
+    const cat = document.getElementById('fact-cat-select').value || 'all';
+    const res = await api(`/api/facts?status=${encodeURIComponent(state.factStatusFilter)}&category=${encodeURIComponent(cat)}&project=${encodeURIComponent(state.activeProject)}`);
+    state.facts = res.facts || [];
+    renderFacts();
+  }
+
+  function renderFacts() {
+    const wrap = document.getElementById('facts-container');
+    const q = (document.getElementById('fact-search-input').value || '').trim().toLowerCase();
+    const visible = q
+      ? state.facts.filter((f) => f.fact_key.toLowerCase().includes(q) || f.fact_value.toLowerCase().includes(q))
+      : state.facts;
+
+    if (visible.length === 0) {
+      wrap.innerHTML = '<div class="empty-state"><span class="muted">Bu süzgeçte kayıtlı bilgi yok.</span></div>';
+      return;
+    }
+
+    const groups = new Map();
+    for (const f of visible) {
+      if (!groups.has(f.category)) groups.set(f.category, []);
+      groups.get(f.category).push(f);
+    }
+
+    wrap.innerHTML = '';
+    for (const [cat, items] of groups.entries()) {
+      const sec = document.createElement('div');
+      sec.className = 'fact-section';
+      sec.innerHTML = `<h3 class="fact-section-title">${escapeHtml(CATEGORY_TITLES[cat] || cat)} (${items.length})</h3>`;
+
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = `fact-row ${item.status === 'superseded' ? 'superseded' : ''}`;
+        row.innerHTML = `
+          <div class="fact-row-main">
+            <div class="fact-row-val">${escapeHtml(item.fact_value)}</div>
+            <div class="fact-row-sub">
+              <span>${escapeHtml(item.fact_key)}</span>
+              <span>·</span>
+              ${sourceTagHtml(item.source_ai)}
+              <span>·</span>
+              <span>${escapeHtml(item.project_slug)}</span>
+            </div>
+          </div>
+          <button class="icon-btn danger-hover del-fact" title="Sil">${icon('trash', 13)}</button>
+        `;
+        row.querySelector('.del-fact').onclick = async () => {
+          await api(`/api/facts/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+          await refreshAllSidebarData();
+          await loadFacts();
+          showToast('Bilgi silindi');
+        };
+        sec.appendChild(row);
+      }
+      wrap.appendChild(sec);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Knowledge Graph (World-Space Physics, Architectural Dot Grid, Curved Edges)
+  // ---------------------------------------------------------------------------
+  function canonicalGraphKind(kind) {
+    if (kind === 'daily') return 'note';
+    return kind || 'note';
+  }
+
+  function graphKindLabel(kind) {
+    const map = {
+      core: 'Merkez Beyin',
+      project: 'Proje',
+      daily: 'Günlük Not',
+      note: 'Not',
+      'chat-chatgpt': 'ChatGPT Sohbeti',
+      'chat-gemini': 'Gemini Sohbeti',
+      'chat-claude': 'Claude Sohbeti',
+    };
+    return map[kind] || 'Not';
+  }
+
+  function graphDotClass(kind) {
+    if (kind === 'core') return 'dot-core';
+    if (kind === 'project') return 'dot-project';
+    if (kind === 'chat-chatgpt') return 'dot-chatgpt';
+    if (kind === 'chat-gemini') return 'dot-gemini';
+    if (kind === 'chat-claude') return 'dot-claude';
+    return 'dot-note';
+  }
+
+  function graphNodeColor(n) {
+    if (n.kind === 'core') return state.theme === 'light' ? '#1c1b19' : '#eceae4';
+    if (n.kind === 'project') return state.theme === 'light' ? '#1d8f4b' : '#45b36b';
+    if (n.kind === 'chat-chatgpt') return '#10a37f';
+    if (n.kind === 'chat-gemini') return '#4c8bf5';
+    if (n.kind === 'chat-claude') return '#d97757';
+    return state.theme === 'light' ? '#7a766d' : '#959188';
+  }
+
+  function graphNodeRadius(n) {
+    const deg = n.degree || 0;
+    if (n.kind === 'core') return Math.min(13, 8.5 + Math.sqrt(deg) * 1.35);
+    if (n.kind === 'project') return Math.min(12, 7.5 + Math.sqrt(deg) * 1.25);
+    return Math.min(10.5, 5.5 + Math.sqrt(deg) * 1.2);
+  }
+
+  function getGraphCanvasMetrics() {
+    const canvas = document.getElementById('graph-canvas');
+    const dpr = window.devicePixelRatio || 1;
+    if (!canvas || !canvas.width) return { width: 800, height: 600, dpr };
+    return { width: canvas.width / dpr, height: canvas.height / dpr, dpr };
+  }
+
+  function resizeGraphCanvas() {
+    const canvas = document.getElementById('graph-canvas');
+    const wrap = canvas && canvas.parentElement;
+    if (!canvas || !wrap) return { width: 800, height: 600 };
+    const rect = wrap.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(400, Math.floor(rect.width));
+    const height = Math.max(300, Math.floor(rect.height));
+    const nextW = Math.floor(width * dpr);
+    const nextH = Math.floor(height * dpr);
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+    }
+    if (state.view === 'graph' && state.graphSimNodes.length > 0) {
+      drawGraph();
+    }
+    return { width, height };
+  }
+
+  function setGraphSettingsOpen(open) {
+    state.graphSettingsOpen = Boolean(open);
+    const panel = document.getElementById('graph-settings-panel');
+    const btn = document.getElementById('btn-graph-settings');
+    if (panel) panel.classList.toggle('hidden', !state.graphSettingsOpen);
+    if (btn) {
+      btn.classList.toggle('active', state.graphSettingsOpen);
+      btn.setAttribute('aria-expanded', state.graphSettingsOpen ? 'true' : 'false');
+    }
+  }
+
+  function compactGraphLabel(label, maxLen = 24) {
+    const clean = String(label || '')
+      .replace(/\s*[-–—]\s*(?:Google Gemini|ChatGPT|Claude)\s*$/i, '')
+      .trim() || String(label || '');
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+  }
+
+  function getGraphNeighbors(nodeId) {
+    const out = [];
+    const seen = new Set([nodeId]);
+    for (const e of state.graphEdges) {
+      if (e.a.id === nodeId && !seen.has(e.b.id)) {
+        seen.add(e.b.id);
+        out.push(e.b);
+      } else if (e.b.id === nodeId && !seen.has(e.a.id)) {
+        seen.add(e.a.id);
+        out.push(e.a);
+      }
+    }
+    return out;
+  }
+
+  function syncGraphSettingsFromControls() {
+    state.graphSettings.showChats = document.getElementById('graph-show-chats').checked;
+    state.graphSettings.showOrphans = document.getElementById('graph-show-orphans').checked;
+    state.graphSettings.showTemplates = document.getElementById('graph-show-templates').checked;
+    state.graphSettings.showArrows = document.getElementById('graph-show-arrows').checked;
+    state.graphSettings.repulsion = Number(document.getElementById('graph-repulsion').value) || 5600;
+    state.graphSettings.linkDist = Number(document.getElementById('graph-link-dist').value) || 230;
+  }
+
+  function rebuildGraphSimulation({ preservePositions = false, autoFit = true } = {}) {
+    syncGraphSettingsFromControls();
+    const prevPos = new Map();
+    if (preservePositions) {
+      for (const n of state.graphSimNodes) prevPos.set(n.id, { x: n.x, y: n.y });
+    }
+
+    const rawNodes = (state.graphData.nodes || []).filter((n) => {
+      if (!state.graphSettings.showTemplates && n.id.startsWith('05-Sablonlar/')) return false;
+      return true;
+    });
+    const allowedIds = new Set(rawNodes.map((n) => n.id));
+    const rawEdges = (state.graphData.edges || []).filter((e) => allowedIds.has(e.source) && allowedIds.has(e.target));
+
+    const degreeMap = new Map();
+    for (const e of rawEdges) {
+      degreeMap.set(e.source, (degreeMap.get(e.source) || 0) + 1);
+      degreeMap.set(e.target, (degreeMap.get(e.target) || 0) + 1);
+    }
+
+    const visibleNodes = rawNodes.filter((n) => {
+      const deg = degreeMap.get(n.id) || 0;
+      if (!state.graphSettings.showOrphans && deg === 0) return false;
+      return true;
+    });
+    const visibleIds = new Set(visibleNodes.map((n) => n.id));
+    const visibleEdges = rawEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
+
+    const connectedNodes = visibleNodes.filter((n) => (degreeMap.get(n.id) || 0) > 0);
+    const orphanNodes = visibleNodes.filter((n) => (degreeMap.get(n.id) || 0) === 0);
+    const goldenAngle = 2.399963229728653;
+    const orphanRadius = Math.max(195, Math.min(310, 155 + connectedNodes.length * 14));
+
+    // Order connected hubs near the center for fast, clean convergence
+    const orderedConnected = [...connectedNodes].sort((a, b) => {
+      const rank = (k) => (k === 'core' ? 0 : k === 'project' ? 1 : 2);
+      const rDiff = rank(a.kind) - rank(b.kind);
+      if (rDiff !== 0) return rDiff;
+      return (degreeMap.get(b.id) || 0) - (degreeMap.get(a.id) || 0);
+    });
+
+    const simNodes = [];
+    orderedConnected.forEach((n, idx) => {
+      const saved = prevPos.get(n.id);
+      const r = idx === 0 ? 18 : 115 + Math.sqrt(idx) * 96;
+      const theta = idx * goldenAngle;
+      simNodes.push({
+        ...n,
+        degree: degreeMap.get(n.id) || 0,
+        x: saved ? saved.x : Math.cos(theta) * r * 1.25,
+        y: saved ? saved.y : Math.sin(theta) * r,
+        vx: 0,
+        vy: 0,
+      });
+    });
+
+    orphanNodes.forEach((n, idx) => {
+      const saved = prevPos.get(n.id);
+      const theta = -Math.PI * 0.72 + (idx / Math.max(1, orphanNodes.length)) * Math.PI * 2;
+      simNodes.push({
+        ...n,
+        degree: 0,
+        x: saved ? saved.x : Math.cos(theta) * orphanRadius * 1.25,
+        y: saved ? saved.y : Math.sin(theta) * orphanRadius,
+        vx: 0,
+        vy: 0,
+      });
+    });
+
+    const nodeMap = new Map(simNodes.map((n) => [n.id, n]));
+    const dirSet = new Set(visibleEdges.map((e) => `${e.source}->${e.target}`));
+    state.graphSimNodes = simNodes;
+    state.graphEdges = visibleEdges
+      .map((e) => {
+        const a = nodeMap.get(e.source);
+        const b = nodeMap.get(e.target);
+        if (!a || !b) return null;
+        const bidirectional = dirSet.has(`${e.target}->${e.source}`);
+        return { a, b, curve: bidirectional ? 22 : 0 };
+      })
+      .filter(Boolean);
+
+    const statsEl = document.getElementById('graph-stats-pill');
+    if (statsEl) {
+      statsEl.textContent = `${state.graphSimNodes.length} düğüm · ${state.graphEdges.length} bağ`;
+    }
+
+    if (state.graphSelectedNode) {
+      const refreshed = nodeMap.get(state.graphSelectedNode.id) || null;
+      showGraphNodeCard(refreshed);
+    }
+
+    // Pre-warm layout synchronously so first paint is calm, balanced, and zero-overlap
+    state.graphAlpha = 1.0;
+    const preWarmTicks = preservePositions ? 55 : 200;
+    for (let t = 0; t < preWarmTicks; t++) {
+      stepGraphPhysics();
+    }
+
+    if (autoFit) fitGraphToView(false);
+    drawGraph();
+    scheduleGraphFrame();
+  }
+
+  function stepGraphPhysics() {
+    const nodes = state.graphSimNodes;
+    const edges = state.graphEdges;
+    const alpha = state.graphAlpha;
+    if (nodes.length === 0) return;
+
+    const repulsion = state.graphSettings.repulsion;
+    const linkDist = state.graphSettings.linkDist;
+    const connectedCount = nodes.reduce((acc, n) => acc + (n.degree > 0 ? 1 : 0), 0);
+    const orphanOrbit = Math.max(240, Math.min(380, 190 + connectedCount * 16));
+
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      if (a.degree > 0 || connectedCount === 0) {
+        // Gentle widescreen aspect gravity keeps hubs central and spacious horizontally
+        const gx = (a.kind === 'core' || a.kind === 'project') ? 0.014 : 0.009;
+        const gy = (a.kind === 'core' || a.kind === 'project') ? 0.020 : 0.014;
+        a.vx += (0 - a.x) * gx * alpha;
+        a.vy += (0 - a.y) * gy * alpha;
+      } else {
+        // Keep orphan nodes on a calm peripheral ellipse
+        const d = Math.hypot(a.x / 1.2, a.y) || 1;
+        const diff = orphanOrbit - d;
+        a.vx += (a.x / d) * diff * 0.036 * alpha;
+        a.vy += (a.y / d) * diff * 0.036 * alpha;
+      }
+
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        let distSq = dx * dx + dy * dy;
+        if (distSq < 0.01) {
+          dx = (i % 2 ? 1 : -1) * 0.5;
+          dy = (j % 2 ? 1 : -1) * 0.5;
+          distSq = dx * dx + dy * dy;
+        }
+        const dist = Math.sqrt(distSq);
+        const rep = Math.min(30, (repulsion / (distSq + 180)) * alpha);
+        const rx = (dx / dist) * rep;
+        const ry = (dy / dist) * rep;
+        a.vx += rx;
+        a.vy += ry;
+        b.vx -= rx;
+        b.vy -= ry;
+
+        // Anisotropic label-box separation guarantees legible non-overlapping below-node titles
+        const ox = 168 - Math.abs(dx);
+        const oy = 68 - Math.abs(dy);
+        if (ox > 0 && oy > 0 && !a.dragging && !b.dragging) {
+          if (oy * 1.5 < ox) {
+            const s = dy >= 0 ? 1 : -1;
+            const p = oy * 0.18;
+            a.y += s * p;
+            b.y -= s * p;
+          } else {
+            const s = dx >= 0 ? 1 : -1;
+            const p = ox * 0.15;
+            a.x += s * p;
+            b.x -= s * p;
+          }
+        }
+      }
+    }
+
+    for (const e of edges) {
+      const dx = e.b.x - e.a.x;
+      const dy = e.b.y - e.a.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      // Normalize spring stiffness by endpoint degrees so high-degree hubs stay airy
+      const strength = 0.042 / Math.sqrt(Math.max(1, (e.a.degree + e.b.degree) * 0.5));
+      const force = (dist - linkDist) * strength * alpha;
+      const fx = (dx / dist) * force;
+      const fy = (dy / dist) * force;
+      e.a.vx += fx;
+      e.a.vy += fy;
+      e.b.vx -= fx;
+      e.b.vy -= fy;
+    }
+
+    let anyDragging = false;
+    for (const n of nodes) {
+      if (n.dragging) {
+        anyDragging = true;
+        n.vx = 0;
+        n.vy = 0;
+        continue;
+      }
+      n.vx *= 0.74;
+      n.vy *= 0.74;
+      const stepX = Math.max(-28, Math.min(28, n.vx));
+      const stepY = Math.max(-28, Math.min(28, n.vy));
+      n.x += stepX;
+      n.y += stepY;
+    }
+
+    state.graphAlpha = anyDragging ? Math.max(alpha * 0.96, 0.16) : alpha * 0.974;
+    if (!anyDragging && state.graphAlpha < 0.002) {
+      state.graphAlpha = 0;
+    }
+  }
+
+  function fitGraphToView(animate = true) {
+    const { width, height } = getGraphCanvasMetrics();
+    const nodes = state.graphSimNodes;
+    if (!nodes.length) {
+      const target = { x: width / 2, y: height / 2, k: 1 };
+      state.graphTransform = target;
+      state.graphTargetTransform = null;
+      drawGraph();
+      return;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+
+    const padX = 88;
+    const padTop = 74;
+    const padBottom = 78;
+    const availW = Math.max(180, width - padX * 2);
+    const availH = Math.max(160, height - padTop - padBottom);
+    const spanW = Math.max(180, maxX - minX + 160);
+    const spanH = Math.max(140, maxY - minY + 95);
+    const k = Math.max(0.45, Math.min(1.25, Math.min(availW / spanW, availH / spanH)));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const target = {
+      x: padX + availW / 2 - cx * k,
+      y: padTop + availH / 2 - cy * k,
+      k,
+    };
+
+    if (animate) {
+      state.graphTargetTransform = target;
+      scheduleGraphFrame();
+    } else {
+      state.graphTransform = target;
+      state.graphTargetTransform = null;
+      drawGraph();
+    }
+  }
+
+  function zoomGraphAround(sx, sy, factor) {
+    state.graphTargetTransform = null;
+    const prevK = state.graphTransform.k;
+    const nextK = Math.max(0.28, Math.min(3.2, prevK * factor));
+    const ratio = nextK / prevK;
+    state.graphTransform.x = sx - (sx - state.graphTransform.x) * ratio;
+    state.graphTransform.y = sy - (sy - state.graphTransform.y) * ratio;
+    state.graphTransform.k = nextK;
+    scheduleGraphFrame();
+  }
+
+  function focusGraphNode(node) {
+    if (!node) return;
+    showGraphNodeCard(node);
+    const { width, height } = getGraphCanvasMetrics();
+    const k = Math.max(state.graphTransform.k, 1.05);
+    state.graphTargetTransform = {
+      x: width * 0.46 - node.x * k,
+      y: height * 0.48 - node.y * k,
+      k,
+    };
+    scheduleGraphFrame();
+  }
+
+  function drawGraphDotGrid(ctx, width, height) {
+    const { x, y, k } = state.graphTransform;
+    const baseStep = k < 0.55 ? 64 : 32;
+    const worldLeft = -x / k;
+    const worldTop = -y / k;
+    const worldRight = (width - x) / k;
+    const worldBottom = (height - y) / k;
+
+    const startX = Math.floor(worldLeft / baseStep) * baseStep;
+    const startY = Math.floor(worldTop / baseStep) * baseStep;
+    const dotSize = Math.max(1.4, 1.8 / Math.max(0.65, k));
+
+    ctx.fillStyle = state.theme === 'light'
+      ? 'rgba(28, 27, 25, 0.14)'
+      : 'rgba(236, 234, 228, 0.12)';
+
+    for (let gx = startX; gx <= worldRight; gx += baseStep) {
+      for (let gy = startY; gy <= worldBottom; gy += baseStep) {
+        ctx.fillRect(gx - dotSize * 0.5, gy - dotSize * 0.5, dotSize, dotSize);
+      }
+    }
+  }
+
+  function drawGraph() {
+    const canvas = document.getElementById('graph-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const { width, height, dpr } = getGraphCanvasMetrics();
+    const nodes = state.graphSimNodes;
+    const edges = state.graphEdges;
+    const q = (document.getElementById('graph-search').value || '').trim().toLowerCase();
+    const filterKind = state.graphFilterKind;
+    const focusId = state.graphHoveredId || (state.graphSelectedNode ? state.graphSelectedNode.id : null);
+
+    const neighbors = new Set();
+    if (focusId) {
+      neighbors.add(focusId);
+      for (const e of edges) {
+        if (e.a.id === focusId) neighbors.add(e.b.id);
+        if (e.b.id === focusId) neighbors.add(e.a.id);
+      }
+    }
+
+    const isLight = state.theme === 'light';
+    const strokeBg = isLight ? '#faf9f5' : '#1c1c1a';
+    const fgPrimary = isLight ? '#1c1b19' : '#eceae4';
+    const labelColor = isLight ? '#2b2926' : '#dcd8d0';
+    const k = state.graphTransform.k;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    ctx.save();
+    ctx.translate(state.graphTransform.x, state.graphTransform.y);
+    ctx.scale(k, k);
+
+    drawGraphDotGrid(ctx, width, height);
+
+    // 1. Edges (crisp lines or gently separated quadratic arcs + optional directional arrows)
+    const showArrows = state.graphSettings.showArrows;
+    for (const e of edges) {
+      const aHit = (!q || e.a.label.toLowerCase().includes(q)) && (!filterKind || canonicalGraphKind(e.a.kind) === filterKind);
+      const bHit = (!q || e.b.label.toLowerCase().includes(q)) && (!filterKind || canonicalGraphKind(e.b.kind) === filterKind);
+      const focusEdge = focusId && (e.a.id === focusId || e.b.id === focusId);
+      const filterActive = Boolean(q || filterKind);
+
+      let edgeAlpha = isLight ? 0.18 : 0.16;
+      if (focusId) edgeAlpha = focusEdge ? 0.78 : 0.045;
+      else if (filterActive) edgeAlpha = (aHit && bHit) ? 0.48 : (aHit || bHit) ? 0.14 : 0.04;
+
+      const dx = e.b.x - e.a.x;
+      const dy = e.b.y - e.a.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const rA = graphNodeRadius(e.a) + 2.5;
+      const rB = graphNodeRadius(e.b) + 3.5;
+      if (dist <= rA + rB + 2) continue;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const nx = -uy;
+      const ny = ux;
+
+      const sx = e.a.x + ux * rA;
+      const sy = e.a.y + uy * rA;
+      const tx = e.b.x - ux * rB;
+      const ty = e.b.y - uy * rB;
+
+      ctx.strokeStyle = isLight
+        ? `rgba(28, 27, 25, ${edgeAlpha})`
+        : `rgba(220, 216, 208, ${edgeAlpha})`;
+      ctx.lineWidth = (focusEdge ? 1.55 : 1.0) / Math.max(0.75, Math.min(1.4, k));
+
+      let endAngle = Math.atan2(ty - sy, tx - sx);
+      let arrowTipX = tx;
+      let arrowTipY = ty;
+
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      if (e.curve) {
+        const cx = (sx + tx) / 2 + nx * e.curve;
+        const cy = (sy + ty) / 2 + ny * e.curve;
+        ctx.quadraticCurveTo(cx, cy, tx, ty);
+        endAngle = Math.atan2(ty - cy, tx - cx);
+      } else {
+        ctx.lineTo(tx, ty);
+      }
+      ctx.stroke();
+
+      if (showArrows && edgeAlpha >= 0.12) {
+        const arrowLen = focusEdge ? 7 : 5.5;
+        const arrowHalf = focusEdge ? 2.9 : 2.2;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.beginPath();
+        ctx.moveTo(arrowTipX, arrowTipY);
+        ctx.lineTo(
+          arrowTipX - Math.cos(endAngle) * arrowLen + Math.sin(endAngle) * arrowHalf,
+          arrowTipY - Math.sin(endAngle) * arrowLen - Math.cos(endAngle) * arrowHalf
+        );
+        ctx.lineTo(
+          arrowTipX - Math.cos(endAngle) * arrowLen - Math.sin(endAngle) * arrowHalf,
+          arrowTipY - Math.sin(endAngle) * arrowLen + Math.cos(endAngle) * arrowHalf
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 2. Nodes
+    for (const n of nodes) {
+      const searchHit = !q || n.label.toLowerCase().includes(q) || (n.projectSlug || '').toLowerCase().includes(q);
+      const kindHit = !filterKind || canonicalGraphKind(n.kind) === filterKind;
+      const spotlightHit = !focusId || neighbors.has(n.id);
+      const isFocused = n.id === state.graphHoveredId || (state.graphSelectedNode && n.id === state.graphSelectedNode.id);
+      const active = searchHit && kindHit && spotlightHit;
+      const r = graphNodeRadius(n);
+      const col = graphNodeColor(n);
+
+      ctx.globalAlpha = active ? 1 : 0.16;
+
+      // Subtle architectural outer ring for core/project hubs
+      if (n.kind === 'core' || n.kind === 'project') {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = active ? 0.34 : 0.08;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.globalAlpha = active ? 1 : 0.16;
+      }
+
+      // Crisp focus ring on hover / selection
+      if (isFocused) {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 4.8, 0, Math.PI * 2);
+        ctx.strokeStyle = fgPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = strokeBg;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // 3. Centered Below-Node Labels with Background Halo (always drawn above nodes/edges)
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
+    for (const n of nodes) {
+      const searchHit = !q || n.label.toLowerCase().includes(q) || (n.projectSlug || '').toLowerCase().includes(q);
+      const kindHit = !filterKind || canonicalGraphKind(n.kind) === filterKind;
+      const spotlightHit = !focusId || neighbors.has(n.id);
+      const isFocused = n.id === state.graphHoveredId || (state.graphSelectedNode && n.id === state.graphSelectedNode.id);
+      const isHub = n.kind === 'core' || n.kind === 'project';
+      const active = searchHit && kindHit && spotlightHit;
+
+      if (k < 0.52 && !isFocused && !isHub && !(q && searchHit)) continue;
+
+      const r = graphNodeRadius(n);
+      const text = isFocused ? n.label : compactGraphLabel(n.label, 24);
+
+      ctx.globalAlpha = active ? (isFocused ? 1 : 0.92) : 0.14;
+      ctx.font = isFocused || isHub
+        ? '600 11.5px "Segoe UI Variable Text", "Segoe UI", sans-serif'
+        : '400 11px "Segoe UI Variable Text", "Segoe UI", sans-serif';
+
+      const ly = n.y + r + 6.5;
+      ctx.strokeStyle = strokeBg;
+      ctx.lineWidth = 3.6 / Math.max(0.6, k);
+      ctx.strokeText(text, n.x, ly);
+
+      ctx.fillStyle = isFocused ? fgPrimary : labelColor;
+      ctx.fillText(text, n.x, ly);
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  function scheduleGraphFrame() {
+    if (state.view !== 'graph') return;
+    if (state.graphAnimId) return;
+    state.graphAnimId = requestAnimationFrame(graphFrameTick);
+  }
+
+  function graphFrameTick() {
+    state.graphAnimId = null;
+    if (state.view !== 'graph') return;
+
+    let keepGoing = false;
+    if (state.graphAlpha > 0) {
+      stepGraphPhysics();
+      if (state.graphAlpha > 0) keepGoing = true;
+    }
+
+    if (state.graphTargetTransform) {
+      const t = state.graphTransform;
+      const g = state.graphTargetTransform;
+      const ease = 0.22;
+      t.x += (g.x - t.x) * ease;
+      t.y += (g.y - t.y) * ease;
+      t.k += (g.k - t.k) * ease;
+      if (Math.abs(g.x - t.x) < 0.4 && Math.abs(g.y - t.y) < 0.4 && Math.abs(g.k - t.k) < 0.003) {
+        state.graphTransform = { ...g };
+        state.graphTargetTransform = null;
+      } else {
+        keepGoing = true;
+      }
+    }
+
+    drawGraph();
+    if (keepGoing) scheduleGraphFrame();
+  }
+
+  async function loadAndRenderGraph() {
+    syncGraphSettingsFromControls();
+    const includeChats = state.graphSettings.showChats;
+    const data = await api(`/api/graph?project=${encodeURIComponent(state.activeProject)}&includeChats=${includeChats}`);
+    state.graphData = data;
+
+    // Wait until flex layout has finalized full width/height
+    await new Promise((r) => requestAnimationFrame(r));
+    await new Promise((r) => requestAnimationFrame(r));
+    resizeGraphCanvas();
+    rebuildGraphSimulation({ preservePositions: false, autoFit: true });
+  }
+
+  function showGraphNodeCard(node) {
+    state.graphSelectedNode = node;
+    const card = document.getElementById('graph-node-card');
+    if (!node) {
+      card.classList.add('hidden');
+      if (state.view === 'graph') drawGraph();
+      return;
+    }
+    document.getElementById('graph-node-title').textContent = node.label;
+    const metaParts = [graphKindLabel(node.kind), node.projectSlug, `${node.degree} bağ`];
+    if (node.wordCount) metaParts.push(`${node.wordCount} kelime`);
+    document.getElementById('graph-node-meta').textContent = metaParts.join(' · ');
+
+    const neighborsWrap = document.getElementById('graph-node-neighbors');
+    neighborsWrap.innerHTML = '';
+    const linked = getGraphNeighbors(node.id);
+    if (linked.length > 0) {
+      const lbl = document.createElement('div');
+      lbl.className = 'node-neighbors-label';
+      lbl.textContent = `Bağlı Düğümler (${linked.length})`;
+      neighborsWrap.appendChild(lbl);
+      for (const nb of linked.slice(0, 10)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'neighbor-chip';
+        chip.title = nb.label;
+        chip.innerHTML = `<i class="dot ${graphDotClass(nb.kind)}"></i><span>${escapeHtml(nb.label)}</span>`;
+        chip.onclick = () => focusGraphNode(nb);
+        neighborsWrap.appendChild(chip);
+      }
+    }
+
+    card.classList.remove('hidden');
+    if (state.view === 'graph') drawGraph();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code Projects View (Claude Code & Antigravity Shared Memory Hub)
+  // ---------------------------------------------------------------------------
+  function formatTokenCount(n) {
+    const v = Number(n || 0);
+    if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+    return String(v);
+  }
+
+  function toolLabel(tool) {
+    if (tool === 'claude-code' || tool === 'claude') return 'Claude Code';
+    if (tool === 'antigravity') return 'Antigravity';
+    return 'Manuel';
+  }
+
+  function decisionKindLabel(kind) {
+    const map = {
+      kisit: 'Kısıt',
+      mimari: 'Mimari',
+      karar: 'Karar',
+      'hata-cozumu': 'Hata Çözümü',
+    };
+    return map[kind] || 'Karar';
+  }
+
+  async function ensureSetupInfo() {
+    if (!state.setupInfoCache) {
+      state.setupInfoCache = await api('/api/setup-info');
+    }
+    return state.setupInfoCache;
+  }
+
+  function setCodeSubTab(tabName) {
+    state.codeSubTab = tabName;
+    document.querySelectorAll('#code-subtabs .u-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.ctab === tabName);
+    });
+    document.querySelectorAll('#view-code .code-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === `code-panel-${tabName}`);
+    });
+  }
+
+  async function loadCodeProjects(preferSlug = null) {
+    const res = await api('/api/code-projects');
+    state.codeProjects = res.projects || [];
+    renderCodeProjectsList();
+
+    const targetSlug = preferSlug || state.selectedCodeSlug;
+    const stillExists = targetSlug && state.codeProjects.some((p) => p.slug === targetSlug);
+    if (stillExists) {
+      await openCodeProjectDetail(targetSlug);
+    } else if (state.codeProjects.length > 0) {
+      await openCodeProjectDetail(state.codeProjects[0].slug);
+    } else {
+      state.selectedCodeSlug = null;
+      state.codeDetail = null;
+      document.getElementById('code-empty-state').classList.remove('hidden');
+      document.getElementById('code-detail-wrap').classList.add('hidden');
+    }
+  }
+
+  function renderCodeProjectsList() {
+    const list = document.getElementById('code-projects-list');
+    const q = (document.getElementById('code-proj-search').value || '').trim().toLowerCase();
+    const filtered = state.codeProjects.filter((p) => {
+      if (!q) return true;
+      return `${p.name} ${p.rootPath} ${(p.stack || []).join(' ')}`.toLowerCase().includes(q);
+    });
+
+    list.innerHTML = '';
+    if (filtered.length === 0) {
+      list.innerHTML = '<div class="muted-xs" style="padding:12px;">Henüz kayıtlı kod projesi yok.</div>';
+      return;
+    }
+
+    for (const p of filtered) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `code-proj-item ${state.selectedCodeSlug === p.slug ? 'active' : ''}`;
+      const stackText = (p.stack || []).slice(0, 2).join(' · ') || 'Kod';
+      const qBadge = p.openQuestionsCount > 0
+        ? `<span class="code-q-dot">${p.openQuestionsCount} soru</span>`
+        : '';
+      btn.innerHTML = `
+        <div class="code-proj-item-top">
+          <span class="code-proj-item-name">${escapeHtml(p.name)}</span>
+          ${qBadge}
+        </div>
+        <div class="code-proj-item-meta">
+          <span>${escapeHtml(stackText)}</span>
+          <span>${p.fileCount} dosya</span>
+          <span>%${p.savedPctEstimate || 0} tasarruf</span>
+        </div>
+      `;
+      btn.onclick = () => openCodeProjectDetail(p.slug);
+      list.appendChild(btn);
+    }
+  }
+
+  async function openCodeProjectDetail(slug, { preserveUi = false } = {}) {
+    const switchingProject = state.selectedCodeSlug !== slug;
+    state.selectedCodeSlug = slug;
+    renderCodeProjectsList();
+    const [detail, setupInfo] = await Promise.all([
+      api(`/api/code-projects/${encodeURIComponent(slug)}`),
+      ensureSetupInfo(),
+    ]);
+    state.codeDetail = detail;
+    const p = detail.project;
+
+    document.getElementById('code-empty-state').classList.add('hidden');
+    document.getElementById('code-detail-wrap').classList.remove('hidden');
+
+    document.getElementById('code-detail-title').textContent = p.name;
+    document.getElementById('code-detail-path').textContent = p.rootPath;
+    document.getElementById('code-detail-stack').innerHTML = (p.stack || [])
+      .map((s) => `<span class="stack-chip">${escapeHtml(s)}</span>`)
+      .join('');
+
+    const openQBadge = document.getElementById('code-tab-q-badge');
+    const openCount = (detail.questions || []).filter((item) => item.status === 'open').length;
+    openQBadge.textContent = String(openCount);
+    openQBadge.classList.toggle('hidden', openCount === 0);
+
+    // Overview metrics & brief
+    renderCodeBriefPanel(detail.brief, p);
+    document.getElementById('code-focus-input').value = p.activeFocus || '';
+    state.codeSelectedBudget = p.tokenBudget || 700;
+    updateCodeBudgetPills();
+
+    renderCodeCheckpoints(detail.checkpoints || []);
+    renderCodeQuestions(detail.questions || []);
+    renderCodeDecisions(detail.decisions || []);
+
+    const activeFileQuery = (document.getElementById('code-files-search').value || '').trim();
+    if (!preserveUi || !activeFileQuery) {
+      renderCodeFiles(detail.files || []);
+    }
+    if (switchingProject || !preserveUi) {
+      document.getElementById('code-slice-preview').classList.add('hidden');
+      document.getElementById('code-install-status').textContent = '';
+    }
+
+    // Setup tab snippets
+    document.getElementById('code-claude-mkt-add').textContent = setupInfo.claudeMarketplaceAddCmd || '';
+    document.getElementById('code-claude-mkt-install').textContent = setupInfo.claudeMarketplaceInstallCmd || '';
+    document.getElementById('code-claude-plugin-cmd').textContent = setupInfo.claudePluginCmd;
+    document.getElementById('code-claude-mcp-cmd').textContent = setupInfo.claudeMcpAddCmd;
+    document.getElementById('code-agy-plugin-path').textContent = setupInfo.antigravityPluginDir;
+    document.getElementById('code-agy-mcp-json').textContent = JSON.stringify(setupInfo.geminiMcpConfig, null, 2);
+  }
+
+  function updateCodeBudgetPills() {
+    const pills = document.querySelectorAll('#code-budget-pills .budget-pill');
+    let closest = null;
+    let bestDiff = Infinity;
+    pills.forEach((btn) => {
+      const v = Number(btn.dataset.budget);
+      const diff = Math.abs(v - state.codeSelectedBudget);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        closest = btn;
+      }
+    });
+    pills.forEach((btn) => btn.classList.toggle('active', btn === closest));
+  }
+
+  function renderCodeBriefPanel(brief, project) {
+    const b = brief || { approxTokens: 0, rawRepoTokens: project.rawTokensEstimate || 0, savedPct: 0, text: '' };
+    document.getElementById('code-m-capsule').textContent = `~${formatTokenCount(b.approxTokens)} token`;
+    document.getElementById('code-m-raw').textContent = `~${formatTokenCount(b.rawRepoTokens)} token`;
+    document.getElementById('code-m-saved').textContent = `%${b.savedPct || 0}`;
+    document.getElementById('code-m-index').textContent = `${project.fileCount} dosya · ${project.symbolCount} sembol`;
+    document.getElementById('code-brief-badge').textContent = `~${b.approxTokens} token · ${(b.text || '').length} karakter`;
+    document.getElementById('code-brief-output').value = b.text || '';
+  }
+
+  function renderCodeCheckpoints(checkpoints) {
+    const wrap = document.getElementById('code-checkpoints-list');
+    wrap.innerHTML = '';
+    if (checkpoints.length === 0) {
+      wrap.innerHTML = '<div class="muted-xs">Henüz daralma (PreCompact) veya manuel checkpoint kaydı yok.</div>';
+      return;
+    }
+    for (const c of checkpoints) {
+      const card = document.createElement('div');
+      card.className = 'code-card-row';
+      const dateStr = (c.createdAt || '').replace('T', ' ').slice(0, 16);
+      const nextHtml = c.nextSteps && c.nextSteps.length
+        ? `<div class="code-card-body">Sonraki: ${escapeHtml(c.nextSteps.join(' · '))}</div>`
+        : '';
+      const filesHtml = c.changedFiles && c.changedFiles.length
+        ? `<div class="code-card-meta"><span>Dosyalar: ${escapeHtml(c.changedFiles.slice(0, 5).join(', '))}</span></div>`
+        : '';
+      card.innerHTML = `
+        <div class="code-card-top">
+          <div class="code-card-title">${escapeHtml(c.summary)}</div>
+          <span class="kind-pill">${escapeHtml(c.triggerKind)}</span>
+        </div>
+        ${nextHtml}
+        ${filesHtml}
+        <div class="code-card-meta">
+          <span>${escapeHtml(toolLabel(c.sourceTool))}</span>
+          <span>${escapeHtml(dateStr)}</span>
+        </div>
+      `;
+      wrap.appendChild(card);
+    }
+  }
+
+  function renderCodeQuestions(questions) {
+    const wrap = document.getElementById('code-questions-list');
+    wrap.innerHTML = '';
+    if (questions.length === 0) {
+      wrap.innerHTML = '<div class="muted-xs">Henüz kayıtlı AI sorusu yok. Claude Code veya Antigravity `code_ask_user` aracını kullandığında sorular burada belirir.</div>';
+      return;
+    }
+
+    for (const q of questions) {
+      const isOpen = q.status === 'open';
+      const card = document.createElement('div');
+      card.className = `code-card-row ${isOpen ? 'open-question' : ''}`;
+      const dateStr = (q.createdAt || '').replace('T', ' ').slice(0, 16);
+      const statusLabel = isOpen ? 'Yanıt Bekliyor' : (q.status === 'promoted' ? 'Karara Sabitlendi' : 'Yanıtlandı');
+
+      card.innerHTML = `
+        <div class="code-card-top">
+          <div class="code-card-title">${escapeHtml(q.question)}</div>
+          <span class="kind-pill ${isOpen ? 'kind-kisit' : 'kind-hata-cozumu'}">${escapeHtml(statusLabel)}</span>
+        </div>
+        ${q.contextHint ? `<div class="code-card-body">${escapeHtml(q.contextHint)}</div>` : ''}
+        ${q.retrievedContext ? `
+          <details class="code-q-context-details">
+            <summary>Otomatik getirilen düşük tokenli proje bağlamı (~${q.tokenEstimate} token)</summary>
+            <pre>${escapeHtml(q.retrievedContext)}</pre>
+          </details>
+        ` : ''}
+        ${isOpen ? `
+          <form class="code-q-answer-form">
+            <input type="text" class="code-q-ans-inp" placeholder="Kısa ve net yanıtını yaz (Claude Code / Antigravity doğrudan okuyabilir)..." required />
+            <button type="submit" class="btn btn-primary btn-sm">Yanıtla</button>
+          </form>
+        ` : `
+          <div class="code-card-body"><strong>Yanıt:</strong> ${escapeHtml(q.answer)}</div>
+          <div class="inline-row">
+            <button type="button" class="btn btn-sm btn-copy-q-ans">${icon('copy', 12)}<span>Yanıt + Bağlamı Kopyala</span></button>
+            ${q.status !== 'promoted' ? `<button type="button" class="btn btn-sm btn-promote-q">${icon('check', 12)}<span>Karar Olarak Sabitle</span></button>` : ''}
+          </div>
+        `}
+        <div class="code-card-meta">
+          <span>${escapeHtml(toolLabel(q.sourceTool))}</span>
+          <span>${escapeHtml(dateStr)}</span>
+          <span class="mono-xs">${escapeHtml(q.id)}</span>
+        </div>
+      `;
+
+      const ansForm = card.querySelector('.code-q-answer-form');
+      if (ansForm) {
+        ansForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const val = ansForm.querySelector('.code-q-ans-inp').value.trim();
+          if (!val) return;
+          await api(`/api/code-projects/questions/${encodeURIComponent(q.id)}/answer`, {
+            method: 'POST',
+            body: { answer: val },
+          });
+          await refreshAllSidebarData();
+          await openCodeProjectDetail(state.selectedCodeSlug);
+          showToast('Soru yanıtlandı ve hafızaya işlendi');
+        });
+      }
+
+      const copyBtn = card.querySelector('.btn-copy-q-ans');
+      if (copyBtn) {
+        copyBtn.onclick = async () => {
+          const payload = `Soru: ${q.question}\nYanıtım: ${q.answer}\n\n${q.retrievedContext || ''}`.trim();
+          await navigator.clipboard.writeText(payload);
+          showToast('Yanıt ve kompakt bağlam kopyalandı');
+        };
+      }
+
+      const promoteBtn = card.querySelector('.btn-promote-q');
+      if (promoteBtn) {
+        promoteBtn.onclick = async () => {
+          await api(`/api/code-projects/questions/${encodeURIComponent(q.id)}/promote`, {
+            method: 'POST',
+            body: { kind: 'karar' },
+          });
+          await openCodeProjectDetail(state.selectedCodeSlug);
+          showToast('Kalıcı mimari karar olarak sabitlendi');
+        };
+      }
+
+      wrap.appendChild(card);
+    }
+  }
+
+  function renderCodeDecisions(decisions) {
+    const wrap = document.getElementById('code-decisions-list');
+    wrap.innerHTML = '';
+    if (decisions.length === 0) {
+      wrap.innerHTML = '<div class="muted-xs">Henüz mimari karar veya kısıt eklenmedi.</div>';
+      return;
+    }
+
+    for (const d of decisions) {
+      const card = document.createElement('div');
+      card.className = 'code-card-row';
+      const filesStr = (d.files || []).length ? `Dosyalar: ${d.files.join(', ')}` : '';
+      card.innerHTML = `
+        <div class="code-card-top">
+          <div class="inline-row">
+            <span class="kind-pill kind-${escapeHtml(d.kind)}">${escapeHtml(decisionKindLabel(d.kind))}</span>
+            <span class="code-card-title">${escapeHtml(d.title)}</span>
+          </div>
+          <button type="button" class="icon-btn danger-hover btn-del-dec" title="Sil">${icon('trash', 13)}</button>
+        </div>
+        ${d.rationale ? `<div class="code-card-body">${escapeHtml(d.rationale)}</div>` : ''}
+        <div class="code-card-meta">
+          <span>${escapeHtml(toolLabel(d.sourceTool))}</span>
+          ${filesStr ? `<span class="mono-xs">${escapeHtml(filesStr)}</span>` : ''}
+        </div>
+      `;
+      card.querySelector('.btn-del-dec').onclick = async () => {
+        await api(`/api/code-projects/decisions/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
+        await openCodeProjectDetail(state.selectedCodeSlug);
+        showToast('Karar silindi');
+      };
+      wrap.appendChild(card);
+    }
+  }
+
+  function renderCodeFiles(files) {
+    const wrap = document.getElementById('code-files-list');
+    document.getElementById('code-files-count').textContent = `${files.length} dosya gösteriliyor`;
+    wrap.innerHTML = '';
+    if (files.length === 0) {
+      wrap.innerHTML = '<div class="muted-xs">Eşleşen indekslenmiş dosya bulunamadı.</div>';
+      return;
+    }
+
+    for (const f of files) {
+      const row = document.createElement('div');
+      row.className = 'code-file-row';
+      const symsHtml = (f.symbols || []).slice(0, 10).map((s) => (
+        `<button type="button" class="symbol-chip" data-slice-path="${escapeHtml(f.relPath)}" data-slice-line="${s.line}">${escapeHtml(s.name)}:L${s.line}</button>`
+      )).join('');
+
+      row.innerHTML = `
+        <div class="code-file-top">
+          <button type="button" class="code-file-path" data-slice-path="${escapeHtml(f.relPath)}" data-slice-line="1">${escapeHtml(f.relPath)}</button>
+          <span class="muted-xs code-file-stats">${f.lineCount} satır · ~${formatTokenCount(f.approxTokens)}t</span>
+        </div>
+        <div class="muted-xs">${escapeHtml(f.summary)}</div>
+        ${symsHtml ? `<div class="code-file-symbols">${symsHtml}</div>` : ''}
+      `;
+      wrap.appendChild(row);
+    }
+  }
+
+  async function previewCodeSlice(relPath, startLine) {
+    if (!state.selectedCodeSlug) return;
+    const s = Math.max(1, startLine - 3);
+    const e = s + 42;
+    try {
+      const slice = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/slice`, {
+        method: 'POST',
+        body: { relPath, startLine: s, endLine: e },
+      });
+      document.getElementById('code-slice-title').textContent = `${slice.relPath} · L${slice.startLine}–L${slice.endLine} / ${slice.totalLines} satır (~${slice.approxTokens} token)`;
+      document.getElementById('code-slice-body').textContent = slice.content;
+      const box = document.getElementById('code-slice-preview');
+      box.classList.remove('hidden');
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      showToast(`Dosya dilimi açılamadı: ${err.message}`);
+    }
+  }
+
+  function openAddCodeProjectDialog(prefillPath = '', prefillName = '') {
+    openDialog('Kod Projesi Ekle', `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <input id="cp-name" type="text" placeholder="Proje adı (örn. SaaS Backend)" value="${escapeHtml(prefillName)}" />
+        <input id="cp-path" type="text" placeholder="Yerel klasör yolu (örn. C:\\Users\\...\\projem)" value="${escapeHtml(prefillPath)}" />
+        <input id="cp-focus" type="text" placeholder="Aktif odak / kilometre taşı (opsiyonel)" />
+        <select id="cp-budget" class="styled-select">
+          <option value="400">Sıkı Token Bütçesi (~400 token)</option>
+          <option value="700" selected>Dengeli Token Bütçesi (~700 token)</option>
+          <option value="1300">Detaylı Token Bütçesi (~1300 token)</option>
+        </select>
+        <button type="button" class="btn btn-primary" id="cp-submit">İndeksle ve Ekle</button>
+      </div>
+    `, (body) => {
+      const pathInp = body.querySelector('#cp-path');
+      const nameInp = body.querySelector('#cp-name');
+      (prefillPath ? nameInp : pathInp).focus();
+      body.querySelector('#cp-submit').onclick = async () => {
+        const rootPath = pathInp.value.trim();
+        if (!rootPath) {
+          showToast('Lütfen yerel klasör yolu girin');
+          return;
+        }
+        const name = nameInp.value.trim();
+        const activeFocus = body.querySelector('#cp-focus').value.trim();
+        const tokenBudget = Number(body.querySelector('#cp-budget').value) || 700;
+        try {
+          const res = await api('/api/code-projects', {
+            method: 'POST',
+            body: { name, rootPath, activeFocus, tokenBudget },
+          });
+          closeDialog();
+          await refreshAllSidebarData();
+          await loadCodeProjects(res.project.slug);
+          showToast(`${res.project.name} indekslendi (${res.indexStats.fileCount} dosya)`);
+        } catch (err) {
+          showToast(`Hata: ${err.message}`);
+        }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Connect / Settings View
+  // ---------------------------------------------------------------------------
+  async function loadConnectTab() {
+    const info = await api('/api/setup-info');
+    document.getElementById('setup-ext-path').textContent = info.extensionDir;
+    document.getElementById('setup-mcp-json').textContent = JSON.stringify(info.claudeDesktopConfig, null, 2);
+    document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
+    document.getElementById('setup-vault-path').textContent = info.vaultDir;
+    document.getElementById('setup-db-path').textContent = info.dbPath;
+    await generateContextPack();
+  }
+
+  async function generateContextPack() {
+    const proj = document.getElementById('ctx-project-select').value || 'all';
+    const q = document.getElementById('ctx-query-input').value.trim();
+    const res = await api(`/api/context-pack?project=${encodeURIComponent(proj)}&q=${encodeURIComponent(q)}`);
+    document.getElementById('ctx-output').value = res.text;
+    const approxTokens = Math.ceil((res.text || '').length / 3.8);
+    document.getElementById('ctx-token-badge').textContent = `~${approxTokens} token · ${(res.text || '').length} karakter`;
+  }
+
+  async function handleExportFile(file) {
+    const statusBox = document.getElementById('import-result');
+    statusBox.textContent = `"${file.name}" işleniyor...`;
+    const sourceHint = document.getElementById('import-source-hint').value;
+    const project = document.getElementById('import-project-select').value;
+
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    const contentBase64 = btoa(binary);
+
+    try {
+      const res = await api('/api/ingest/export', {
+        method: 'POST',
+        body: { filename: file.name, contentBase64, sourceHint, project },
+      });
+      statusBox.textContent = `${res.importedCount} sohbet içe aktarıldı.`;
+      await refreshAllSidebarData();
+      showToast(`${res.importedCount} sohbet aktarıldı`);
+    } catch (err) {
+      statusBox.textContent = `Hata: ${err.message}`;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modals & Keyboard-Navigable Command Palette
+  // ---------------------------------------------------------------------------
+  function openDialog(title, bodyHtml, onMount) {
+    document.getElementById('dialog-title').textContent = title;
+    const body = document.getElementById('dialog-body');
+    body.innerHTML = bodyHtml;
+    document.getElementById('dialog-modal').classList.remove('hidden');
+    if (onMount) onMount(body);
+  }
+
+  function closeDialog() {
+    document.getElementById('dialog-modal').classList.add('hidden');
+  }
+
+  function openNewNoteDialog() {
+    const opts = state.projects.map((p) => `<option value="${escapeHtml(p.slug)}" ${p.slug === state.activeProject ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+    openDialog('Yeni Not', `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <input id="nn-title" type="text" placeholder="Not başlığı" />
+        <select id="nn-proj" class="styled-select">${opts}</select>
+        <input id="nn-tags" type="text" placeholder="Etiketler (virgülle)" />
+        <button class="btn btn-primary" id="nn-submit">Oluştur</button>
+      </div>
+    `, (body) => {
+      const inp = body.querySelector('#nn-title');
+      inp.focus();
+      const submit = async () => {
+        const title = inp.value.trim();
+        if (!title) return;
+        const project = body.querySelector('#nn-proj').value;
+        const tags = body.querySelector('#nn-tags').value.split(',').map((s) => s.trim()).filter(Boolean);
+        const created = await api('/api/notes', { method: 'POST', body: { title, project, tags } });
+        closeDialog();
+        await refreshAllSidebarData();
+        await openNote(created.path);
+        setEditorMode('edit');
+      };
+      body.querySelector('#nn-submit').onclick = submit;
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    });
+  }
+
+  function openPasteChatDialog() {
+    const opts = state.projects.map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join('');
+    openDialog('Sohbet Ekle', `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="inline-row">
+          <select id="pc-src" class="styled-select">
+            <option value="chatgpt">ChatGPT</option>
+            <option value="gemini">Gemini</option>
+            <option value="claude">Claude</option>
+          </select>
+          <select id="pc-proj" class="styled-select"><option value="">Otomatik proje seç</option>${opts}</select>
+        </div>
+        <textarea id="pc-text" rows="8" placeholder="User: ...&#10;Claude: ..."></textarea>
+        <button class="btn btn-primary" id="pc-submit">Kaydet</button>
+      </div>
+    `, (body) => {
+      body.querySelector('#pc-submit').onclick = async () => {
+        const text = body.querySelector('#pc-text').value.trim();
+        if (!text) return;
+        const sourceHint = body.querySelector('#pc-src').value;
+        const project = body.querySelector('#pc-proj').value;
+        const res = await api('/api/ingest/export', { method: 'POST', body: { text, sourceHint, project } });
+        closeDialog();
+        await refreshAllSidebarData();
+        if (state.view === 'chats') await loadChats();
+        showToast(`${res.importedCount} sohbet kaydedildi`);
+      };
+    });
+  }
+
+  function openPalette() {
+    document.getElementById('palette-modal').classList.remove('hidden');
+    const inp = document.getElementById('palette-input');
+    inp.value = '';
+    state.paletteIndex = 0;
+    inp.focus();
+    runPaletteSearch('');
+  }
+
+  function updatePaletteSelection() {
+    const items = document.querySelectorAll('#palette-results .palette-item');
+    items.forEach((el, idx) => el.classList.toggle('selected', idx === state.paletteIndex));
+  }
+
+  async function runPaletteSearch(q) {
+    const out = document.getElementById('palette-results');
+    state.paletteIndex = 0;
+    if (!q.trim()) {
+      out.innerHTML = state.notes.slice(0, 12).map((n) => `
+        <div class="palette-item" data-type="note" data-path="${escapeHtml(n.path)}">
+          <div class="palette-item-left">${icon('file-text', 14)}<span>${escapeHtml(n.title)}</span></div>
+          <span class="muted-xs">${escapeHtml(n.projectSlug)}</span>
+        </div>
+      `).join('');
+    } else {
+      const res = await api(`/api/search?q=${encodeURIComponent(q)}&limit=10`);
+      const items = [
+        ...res.notes.map((n) => `<div class="palette-item" data-type="note" data-path="${escapeHtml(n.path)}"><div class="palette-item-left">${icon('file-text', 14)}<span>${escapeHtml(n.title)}</span></div><span class="muted-xs">${escapeHtml(n.projectSlug)}</span></div>`),
+        ...res.conversations.map((c) => `<div class="palette-item" data-type="chat" data-id="${escapeHtml(c.id)}"><div class="palette-item-left">${sourceTagHtml(c.source)}<span>${escapeHtml(c.title)}</span></div><span class="muted-xs">${escapeHtml(c.projectSlug)}</span></div>`),
+        ...res.facts.map((f) => `<div class="palette-item" data-type="fact"><div class="palette-item-left">${icon('layers', 14)}<span>${escapeHtml(f.fact_value)}</span></div><span class="muted-xs">${escapeHtml(f.source_ai)}</span></div>`),
+      ];
+      out.innerHTML = items.length ? items.join('') : '<div class="muted" style="padding:10px">Sonuç bulunamadı</div>';
+    }
+
+    out.querySelectorAll('.palette-item').forEach((el) => {
+      el.onclick = () => activatePaletteItem(el);
+    });
+    updatePaletteSelection();
+  }
+
+  function activatePaletteItem(el) {
+    document.getElementById('palette-modal').classList.add('hidden');
+    if (el.dataset.type === 'note') openNote(el.dataset.path);
+    else if (el.dataset.type === 'chat') {
+      switchView('chats');
+      openChatDetail(el.dataset.id);
+    } else {
+      switchView('memory');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Resizable Sidebar + Event Wiring
+  // ---------------------------------------------------------------------------
+  function initSidebarResizer() {
+    const resizer = document.getElementById('sidebar-resizer');
+    const savedW = Number(localStorage.getItem('cv_sidebar_w') || 244);
+    document.documentElement.style.setProperty('--sidebar-w', `${Math.max(190, Math.min(360, savedW))}px`);
+
+    let resizing = false;
+    resizer.addEventListener('mousedown', () => {
+      resizing = true;
+      document.body.style.cursor = 'col-resize';
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!resizing) return;
+      const w = Math.max(190, Math.min(360, e.clientX));
+      document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+      localStorage.setItem('cv_sidebar_w', String(w));
+    });
+    window.addEventListener('mouseup', () => {
+      if (resizing) {
+        resizing = false;
+        document.body.style.cursor = '';
+      }
+    });
+  }
+
+  function wireEvents() {
+    initSidebarResizer();
+
+    document.querySelectorAll('button[data-view]').forEach((btn) => {
+      btn.onclick = () => switchView(btn.dataset.view);
+    });
+
+    const shell = document.getElementById('app-shell');
+    document.getElementById('btn-toggle-left').onclick = () => shell.classList.toggle('left-collapsed');
+    document.getElementById('btn-toggle-right').onclick = () => shell.classList.toggle('right-collapsed');
+    document.getElementById('btn-theme-toggle').onclick = (e) => {
+      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      e.currentTarget.blur();
+    };
+    window.addEventListener('resize', () => {
+      if (state.view === 'graph') resizeGraphCanvas();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.view === 'graph' && state.graphSimNodes.length > 0) {
+        drawGraph();
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (state.view === 'graph' && state.graphSimNodes.length > 0) {
+        drawGraph();
+      }
+    });
+    const graphWrap = document.getElementById('graph-canvas')?.parentElement;
+    if (graphWrap && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (state.view === 'graph') resizeGraphCanvas();
+      }).observe(graphWrap);
+    }
+
+    document.getElementById('btn-daily').onclick = async () => {
+      const daily = await api('/api/daily');
+      await refreshAllSidebarData();
+      await openNote(daily.path);
+    };
+
+    const copyActiveContext = async () => {
+      const res = await api(`/api/context-pack?project=${encodeURIComponent(state.activeProject || 'all')}`);
+      await navigator.clipboard.writeText(res.text);
+      showToast('Bağlam paketi kopyalandı');
+    };
+    document.getElementById('btn-quick-copy-ctx').onclick = copyActiveContext;
+    document.getElementById('btn-other-copy-ctx').onclick = copyActiveContext;
+
+    document.getElementById('btn-new-note').onclick = openNewNoteDialog;
+    document.getElementById('btn-paste-chat').onclick = openPasteChatDialog;
+    document.getElementById('btn-palette').onclick = openPalette;
+    document.getElementById('dialog-close').onclick = closeDialog;
+    document.getElementById('palette-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'palette-modal') e.target.classList.add('hidden');
+    });
+    document.getElementById('dialog-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'dialog-modal') closeDialog();
+    });
+
+    const palInp = document.getElementById('palette-input');
+    palInp.addEventListener('input', (e) => runPaletteSearch(e.target.value));
+    palInp.addEventListener('keydown', (e) => {
+      const items = document.querySelectorAll('#palette-results .palette-item');
+      if (e.key === 'ArrowDown' && items.length) {
+        e.preventDefault();
+        state.paletteIndex = (state.paletteIndex + 1) % items.length;
+        updatePaletteSelection();
+      } else if (e.key === 'ArrowUp' && items.length) {
+        e.preventDefault();
+        state.paletteIndex = (state.paletteIndex - 1 + items.length) % items.length;
+        updatePaletteSelection();
+      } else if (e.key === 'Enter' && items[state.paletteIndex]) {
+        e.preventDefault();
+        activatePaletteItem(items[state.paletteIndex]);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openPalette();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        openNewNoteDialog();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (state.view === 'editor') {
+          e.preventDefault();
+          saveCurrentNote(false);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        shell.classList.toggle('left-collapsed');
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        if (state.view === 'editor') {
+          e.preventDefault();
+          setEditorMode(state.editorMode === 'preview' ? 'edit' : 'preview');
+        }
+      } else if (e.key === 'Escape') {
+        document.getElementById('palette-modal').classList.add('hidden');
+        closeDialog();
+        document.getElementById('wikilink-autocomplete').classList.add('hidden');
+        setGraphSettingsOpen(false);
+        if (state.view === 'graph' && state.graphSelectedNode) showGraphNodeCard(null);
+      }
+    });
+
+    // Editor toggles
+    document.getElementById('btn-toggle-edit').onclick = () => {
+      setEditorMode(state.editorMode === 'preview' ? 'edit' : 'preview');
+    };
+    document.getElementById('btn-split-mode').onclick = () => {
+      setEditorMode(state.editorMode === 'split' ? 'preview' : 'split');
+    };
+    document.querySelectorAll('.fmt-btn').forEach((btn) => {
+      btn.onclick = () => insertFormatting(btn.dataset.fmt);
+    });
+
+    const editor = document.getElementById('md-editor');
+    let autosaveTimer = null;
+    editor.addEventListener('input', () => {
+      state.dirty = true;
+      const saveBadge = document.getElementById('editor-save-state');
+      saveBadge.textContent = 'Kaydedilmedi';
+      saveBadge.classList.add('dirty');
+      renderPreviewAndMeta({ tags: [], projectSlug: state.activeProject });
+      clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(() => saveCurrentNote(true), 1200);
+
+      const pos = editor.selectionStart;
+      const before = editor.value.slice(0, pos);
+      const match = before.match(/\[\[([^\[\]\n]{0,30})$/);
+      const menu = document.getElementById('wikilink-autocomplete');
+      if (match) {
+        const q = match[1].toLowerCase();
+        const hits = state.notes.filter((n) => n.title.toLowerCase().includes(q)).slice(0, 7);
+        if (hits.length > 0) {
+          menu.innerHTML = hits.map((n) => `<div class="ac-item" data-title="${escapeHtml(n.title)}">${icon('file-text', 12)}<span>${escapeHtml(n.title)}</span></div>`).join('');
+          menu.classList.remove('hidden');
+          menu.querySelectorAll('.ac-item').forEach((item) => {
+            item.onclick = () => {
+              const replacement = `[[${item.dataset.title}]]`;
+              editor.value = before.slice(0, match.index) + replacement + editor.value.slice(pos);
+              menu.classList.add('hidden');
+              editor.dispatchEvent(new Event('input'));
+              editor.focus();
+            };
+          });
+          return;
+        }
+      }
+      menu.classList.add('hidden');
+    });
+
+    document.getElementById('md-preview').addEventListener('click', async (e) => {
+      const copyBtn = e.target.closest('.code-copy-inline');
+      if (copyBtn) {
+        const code = copyBtn.parentElement.querySelector('code')?.textContent || '';
+        await navigator.clipboard.writeText(code);
+        showToast('Kod kopyalandı');
+        return;
+      }
+      const wl = e.target.closest('.wikilink');
+      if (wl) {
+        e.preventDefault();
+        await navigateWikilink(wl.dataset.target);
+        return;
+      }
+      if (e.target.classList.contains('task-chk')) {
+        const lineIdx = Number(e.target.dataset.line);
+        const fmMatch = editor.value.match(/^---\n[\s\S]*?\n---(?:\n|$)/);
+        const prefix = fmMatch ? fmMatch[0] : '';
+        const taskText = e.target.nextElementSibling?.textContent?.trim();
+        const rawLines = editor.value.slice(prefix.length).split('\n');
+        let targetIdx = rawLines.findIndex((l) => /^\s*[-*]\s+\[[ xX]\]/.test(l) && taskText && l.includes(taskText));
+        if (targetIdx === -1 && rawLines[lineIdx] !== undefined) targetIdx = lineIdx;
+        if (targetIdx !== -1 && rawLines[targetIdx] !== undefined) {
+          rawLines[targetIdx] = e.target.checked
+            ? rawLines[targetIdx].replace(/\[ \]/, '[x]')
+            : rawLines[targetIdx].replace(/\[[xX]\]/, '[ ]');
+          editor.value = prefix + rawLines.join('\n');
+          await saveCurrentNote(true);
+        }
+      }
+    });
+
+    // Inspector tabs & outline jump
+    document.querySelectorAll('.inspector-tabs .u-tab').forEach((tab) => {
+      tab.onclick = () => {
+        document.querySelectorAll('.inspector-tabs .u-tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.inspector-panel').forEach((p) => p.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById(`inspector-panel-${tab.dataset.tab}`).classList.add('active');
+      };
+    });
+
+    document.getElementById('sidebar-right').addEventListener('click', async (e) => {
+      const outlineJump = e.target.closest('.outline-jump');
+      if (outlineJump) {
+        const target = document.querySelector(`#md-preview [data-hidx="${outlineJump.dataset.hidx}"]`);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      const linkBtn = e.target.closest('.link-mention-btn');
+      if (linkBtn) {
+        await api('/api/notes/link-mention', {
+          method: 'POST',
+          body: { sourcePath: linkBtn.dataset.src, targetTitle: linkBtn.dataset.target },
+        });
+        await loadInspector(state.currentNotePath);
+        showToast('Bağlantı eklendi');
+        return;
+      }
+      const inspItem = e.target.closest('.insp-item');
+      if (inspItem && inspItem.dataset.path) {
+        openNote(inspItem.dataset.path);
+      } else if (inspItem && inspItem.dataset.id) {
+        switchView('chats');
+        openChatDetail(inspItem.dataset.id);
+      }
+    });
+
+    document.getElementById('btn-save-note').onclick = () => saveCurrentNote(false);
+    document.getElementById('btn-delete-note').onclick = async () => {
+      if (!state.currentNotePath) return;
+      if (!confirm(`"${state.currentNotePath}" silinsin mi?`)) return;
+      await api(`/api/notes?path=${encodeURIComponent(state.currentNotePath)}`, { method: 'DELETE' });
+      state.openTabs = state.openTabs.filter((t) => t.path !== state.currentNotePath);
+      await refreshAllSidebarData();
+      if (state.notes[0]) await openNote(state.notes[0].path);
+      showToast('Not silindi');
+    };
+
+    document.getElementById('btn-new-project').onclick = () => {
+      openDialog('Yeni Proje', `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <input id="np-name" type="text" placeholder="Proje adı" />
+          <input id="np-desc" type="text" placeholder="Kısa açıklama" />
+          <input id="np-kw" type="text" placeholder="Anahtar kelimeler (virgülle)" />
+          <button class="btn btn-primary" id="np-submit">Oluştur</button>
+        </div>
+      `, (body) => {
+        body.querySelector('#np-name').focus();
+        body.querySelector('#np-submit').onclick = async () => {
+          const name = body.querySelector('#np-name').value.trim();
+          if (!name) return;
+          const description = body.querySelector('#np-desc').value.trim();
+          const keywords = body.querySelector('#np-kw').value.split(',').map((s) => s.trim()).filter(Boolean);
+          await api('/api/projects', { method: 'POST', body: { name, description, keywords } });
+          closeDialog();
+          await refreshAllSidebarData();
+          showToast(`"${name}" oluşturuldu`);
+        };
+      });
+    };
+
+    // Inline Quick Fact Add
+    document.getElementById('quick-fact-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('quick-fact-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      const category = document.getElementById('quick-fact-cat').value;
+      await api('/api/facts', {
+        method: 'POST',
+        body: {
+          category,
+          value: val,
+          sourceAi: 'manual',
+          project: state.activeProject === 'all' ? 'genel' : state.activeProject,
+        },
+      });
+      inp.value = '';
+      await refreshAllSidebarData();
+      await loadFacts();
+      showToast('Hafızaya kaydedildi');
+    });
+
+    // Graph interactions
+    const canvas = document.getElementById('graph-canvas');
+    let dragNode = null;
+    let panning = false;
+    let panMoved = false;
+    let panStart = { x: 0, y: 0 };
+
+    const toWorld = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (e.clientX - rect.left - state.graphTransform.x) / state.graphTransform.k,
+        y: (e.clientY - rect.top - state.graphTransform.y) / state.graphTransform.k,
+      };
+    };
+
+    const hitTestNode = (pt) => {
+      const invScale = 1 / Math.min(1, state.graphTransform.k);
+      for (let i = state.graphSimNodes.length - 1; i >= 0; i--) {
+        const n = state.graphSimNodes[i];
+        const hitR = Math.max(13, graphNodeRadius(n) + 5) * invScale;
+        if (Math.hypot(n.x - pt.x, n.y - pt.y) <= hitR) return n;
+      }
+      return null;
+    };
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.target !== canvas) return;
+      state.graphTargetTransform = null;
+      const pt = toWorld(e);
+      const hit = hitTestNode(pt);
+      if (hit) {
+        dragNode = hit;
+        hit.dragging = true;
+        state.graphAlpha = Math.max(state.graphAlpha, 0.28);
+        showGraphNodeCard(hit);
+        canvas.style.cursor = 'grabbing';
+        scheduleGraphFrame();
+      } else {
+        panning = true;
+        panMoved = false;
+        panStart = { x: e.clientX - state.graphTransform.x, y: e.clientY - state.graphTransform.y };
+        canvas.style.cursor = 'grabbing';
+      }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (dragNode) {
+        const pt = toWorld(e);
+        dragNode.x = pt.x;
+        dragNode.y = pt.y;
+        state.graphAlpha = Math.max(state.graphAlpha, 0.22);
+        scheduleGraphFrame();
+        return;
+      }
+      if (panning) {
+        const nextX = e.clientX - panStart.x;
+        const nextY = e.clientY - panStart.y;
+        if (Math.abs(nextX - state.graphTransform.x) > 2 || Math.abs(nextY - state.graphTransform.y) > 2) {
+          panMoved = true;
+        }
+        state.graphTransform.x = nextX;
+        state.graphTransform.y = nextY;
+        drawGraph();
+        return;
+      }
+      const pt = toWorld(e);
+      const hit = hitTestNode(pt);
+      const nextHover = hit ? hit.id : null;
+      if (nextHover !== state.graphHoveredId) {
+        state.graphHoveredId = nextHover;
+        drawGraph();
+      }
+      canvas.style.cursor = hit ? 'pointer' : 'grab';
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (dragNode) {
+        dragNode.dragging = false;
+        dragNode = null;
+        canvas.style.cursor = 'grab';
+        scheduleGraphFrame();
+      }
+      if (panning) {
+        panning = false;
+        canvas.style.cursor = 'grab';
+        if (!panMoved && e.target === canvas) {
+          setGraphSettingsOpen(false);
+          if (state.graphSelectedNode) showGraphNodeCard(null);
+        }
+      }
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+      if (state.graphHoveredId) {
+        state.graphHoveredId = null;
+        drawGraph();
+      }
+    });
+
+    canvas.addEventListener('dblclick', (e) => {
+      const hit = hitTestNode(toWorld(e));
+      if (hit) openNote(hit.id);
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      zoomGraphAround(sx, sy, factor);
+      drawGraph();
+    }, { passive: false });
+
+    document.getElementById('graph-search').addEventListener('input', () => drawGraph());
+    document.getElementById('graph-show-chats').onchange = loadAndRenderGraph;
+    document.getElementById('graph-show-orphans').onchange = () => rebuildGraphSimulation({ preservePositions: true, autoFit: true });
+    document.getElementById('graph-show-templates').onchange = () => rebuildGraphSimulation({ preservePositions: true, autoFit: true });
+    document.getElementById('graph-show-arrows').onchange = () => {
+      syncGraphSettingsFromControls();
+      drawGraph();
+    };
+    document.getElementById('graph-repulsion').addEventListener('input', () => {
+      syncGraphSettingsFromControls();
+      state.graphAlpha = Math.max(state.graphAlpha, 0.55);
+      scheduleGraphFrame();
+    });
+    document.getElementById('graph-link-dist').addEventListener('input', () => {
+      syncGraphSettingsFromControls();
+      state.graphAlpha = Math.max(state.graphAlpha, 0.55);
+      scheduleGraphFrame();
+    });
+
+    const settingsBtn = document.getElementById('btn-graph-settings');
+    const settingsPanel = document.getElementById('graph-settings-panel');
+    settingsBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    settingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setGraphSettingsOpen(!state.graphSettingsOpen);
+    });
+    settingsPanel.addEventListener('mousedown', (e) => e.stopPropagation());
+    settingsPanel.addEventListener('click', (e) => e.stopPropagation());
+
+    document.getElementById('btn-graph-reheat').onclick = () => rebuildGraphSimulation({ preservePositions: false, autoFit: true });
+    document.getElementById('btn-graph-zoom-in').onclick = () => {
+      const { width, height } = getGraphCanvasMetrics();
+      zoomGraphAround(width / 2, height / 2, 1.24);
+      drawGraph();
+    };
+    document.getElementById('btn-graph-zoom-out').onclick = () => {
+      const { width, height } = getGraphCanvasMetrics();
+      zoomGraphAround(width / 2, height / 2, 0.8);
+      drawGraph();
+    };
+    document.getElementById('btn-graph-center').onclick = () => fitGraphToView(true);
+    document.getElementById('graph-node-close').onclick = () => showGraphNodeCard(null);
+    document.getElementById('graph-node-open').onclick = () => {
+      if (state.graphSelectedNode) openNote(state.graphSelectedNode.id);
+    };
+
+    document.querySelectorAll('#graph-legend .legend-chip').forEach((chip) => {
+      chip.onclick = () => {
+        const kind = chip.dataset.kind;
+        state.graphFilterKind = state.graphFilterKind === kind ? null : kind;
+        document.querySelectorAll('#graph-legend .legend-chip').forEach((c) => {
+          const isMatch = state.graphFilterKind && c.dataset.kind === state.graphFilterKind;
+          c.classList.toggle('active', Boolean(isMatch));
+          c.classList.toggle('dimmed', Boolean(state.graphFilterKind && !isMatch));
+        });
+        drawGraph();
+      };
+    });
+
+    document.querySelectorAll('#chat-source-tabs .u-tab').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#chat-source-tabs .u-tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.chatSourceFilter = btn.dataset.source;
+        loadChats();
+      };
+    });
+    document.getElementById('chat-search-input').oninput = loadChats;
+
+    document.querySelectorAll('#fact-status-pills .u-tab').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#fact-status-pills .u-tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.factStatusFilter = btn.dataset.status;
+        loadFacts();
+      };
+    });
+    document.getElementById('fact-cat-select').onchange = loadFacts;
+    document.getElementById('fact-search-input').oninput = renderFacts;
+    document.getElementById('btn-open-profile-md').onclick = () => openNote('00-Merkez-Beyin/Benim-Profilim.md');
+
+    // Code Projects View wiring
+    document.getElementById('btn-add-code-project').onclick = () => openAddCodeProjectDialog();
+    document.getElementById('btn-code-empty-add').onclick = () => openAddCodeProjectDialog();
+    document.getElementById('btn-code-index-self').onclick = async () => {
+      try {
+        const info = await ensureSetupInfo();
+        const res = await api('/api/code-projects', {
+          method: 'POST',
+          body: {
+            name: 'Ortak Beyin',
+            rootPath: info.rootDir,
+            activeFocus: 'Claude Code & Antigravity paylaşımlı yerel kod hafızası',
+            tokenBudget: 700,
+          },
+        });
+        await refreshAllSidebarData();
+        await loadCodeProjects(res.project.slug);
+        showToast(`Ortak Beyin indekslendi (${res.indexStats.fileCount} dosya)`);
+      } catch (err) {
+        showToast(`Hata: ${err.message}`);
+      }
+    };
+    document.getElementById('code-proj-search').oninput = renderCodeProjectsList;
+
+    document.querySelectorAll('#code-subtabs .u-tab').forEach((btn) => {
+      btn.onclick = () => setCodeSubTab(btn.dataset.ctab);
+    });
+
+    document.querySelectorAll('#code-budget-pills .budget-pill').forEach((btn) => {
+      btn.onclick = () => {
+        state.codeSelectedBudget = Number(btn.dataset.budget) || 700;
+        updateCodeBudgetPills();
+      };
+    });
+
+    document.getElementById('btn-code-save-meta').onclick = async () => {
+      if (!state.selectedCodeSlug) return;
+      const activeFocus = document.getElementById('code-focus-input').value.trim();
+      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}`, {
+        method: 'PATCH',
+        body: { activeFocus, tokenBudget: state.codeSelectedBudget },
+      });
+      await loadCodeProjects(state.selectedCodeSlug);
+      showToast('Proje odağı ve token bütçesi kaydedildi');
+    };
+
+    document.getElementById('btn-code-reindex').onclick = async () => {
+      if (!state.selectedCodeSlug) return;
+      const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/index`, { method: 'POST' });
+      await loadCodeProjects(state.selectedCodeSlug);
+      showToast(`İndeks güncellendi (${res.stats.updatedCount} değişen, ${res.stats.fileCount} toplam dosya)`);
+    };
+
+    document.getElementById('btn-code-copy-brief').onclick = async () => {
+      const txt = document.getElementById('code-brief-output').value;
+      await navigator.clipboard.writeText(txt);
+      showToast('Düşük tokenli proje kapsülü kopyalandı');
+    };
+
+    document.getElementById('btn-code-delete').onclick = async () => {
+      if (!state.selectedCodeSlug) return;
+      if (!confirm('Bu kod projesi indeksten kaldırılsın mı? (Yerel kaynak dosyalarınıza dokunulmaz)')) return;
+      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}`, { method: 'DELETE' });
+      state.selectedCodeSlug = null;
+      await refreshAllSidebarData();
+      await loadCodeProjects();
+      showToast('Kod projesi indeksten kaldırıldı');
+    };
+
+    document.getElementById('btn-code-refresh-brief').onclick = async () => {
+      if (!state.selectedCodeSlug || !state.codeDetail) return;
+      const q = document.getElementById('code-brief-query').value.trim();
+      const brief = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/brief?maxTokens=${state.codeSelectedBudget}&q=${encodeURIComponent(q)}`);
+      renderCodeBriefPanel(brief, state.codeDetail.project);
+    };
+
+    document.getElementById('code-checkpoint-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.selectedCodeSlug) return;
+      const sumInp = document.getElementById('code-chk-summary');
+      const nextInp = document.getElementById('code-chk-next');
+      const summary = sumInp.value.trim();
+      if (!summary) return;
+      const nextSteps = nextInp.value.split(',').map((s) => s.trim()).filter(Boolean);
+      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/checkpoints`, {
+        method: 'POST',
+        body: { summary, nextSteps, triggerKind: 'milestone', sourceTool: 'manual' },
+      });
+      sumInp.value = '';
+      nextInp.value = '';
+      await openCodeProjectDetail(state.selectedCodeSlug);
+      showToast('Checkpoint kaydedildi');
+    });
+
+    document.getElementById('btn-code-analyze-q').onclick = async () => {
+      if (!state.selectedCodeSlug) return;
+      const question = document.getElementById('code-ask-input').value.trim();
+      if (!question) return;
+      const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/analyze-question`, {
+        method: 'POST',
+        body: { question, maxTokens: Math.min(600, state.codeSelectedBudget) },
+      });
+      document.getElementById('code-analyze-output').value = res.compactContext;
+      document.getElementById('code-analyze-stats').textContent = `~${res.approxTokens} token (Ham depoya göre %${res.savedPct} tasarruf)`;
+      document.getElementById('code-analyze-result').classList.remove('hidden');
+    };
+
+    document.getElementById('btn-code-create-q').onclick = async () => {
+      if (!state.selectedCodeSlug) return;
+      const inp = document.getElementById('code-ask-input');
+      const question = inp.value.trim();
+      if (!question) return;
+      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/questions`, {
+        method: 'POST',
+        body: { question, sourceTool: 'claude-code' },
+      });
+      inp.value = '';
+      await refreshAllSidebarData();
+      await openCodeProjectDetail(state.selectedCodeSlug);
+      showToast('Soru kuyruğa eklendi');
+    };
+
+    document.getElementById('btn-code-copy-analysis').onclick = async () => {
+      const txt = document.getElementById('code-analyze-output').value;
+      await navigator.clipboard.writeText(txt);
+      showToast('Kompakt soru bağlamı kopyalandı');
+    };
+
+    document.getElementById('code-decision-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.selectedCodeSlug) return;
+      const kind = document.getElementById('code-dec-kind').value;
+      const titleInp = document.getElementById('code-dec-title');
+      const ratInp = document.getElementById('code-dec-rationale');
+      const filesInp = document.getElementById('code-dec-files');
+      const title = titleInp.value.trim();
+      if (!title) return;
+      const files = filesInp.value.split(',').map((s) => s.trim()).filter(Boolean);
+      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/decisions`, {
+        method: 'POST',
+        body: { kind, title, rationale: ratInp.value.trim(), files, sourceTool: 'manual' },
+      });
+      titleInp.value = '';
+      ratInp.value = '';
+      filesInp.value = '';
+      await openCodeProjectDetail(state.selectedCodeSlug);
+      showToast('Mimari karar kaydedildi');
+    });
+
+    let codeFileSearchTimer = null;
+    document.getElementById('code-files-search').addEventListener('input', (e) => {
+      clearTimeout(codeFileSearchTimer);
+      codeFileSearchTimer = setTimeout(async () => {
+        if (!state.selectedCodeSlug) return;
+        const q = e.target.value.trim();
+        const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/files?q=${encodeURIComponent(q)}&limit=35`);
+        renderCodeFiles(res.files || []);
+      }, 160);
+    });
+    document.getElementById('code-files-list').addEventListener('click', (e) => {
+      const trigger = e.target.closest('[data-slice-path]');
+      if (!trigger) return;
+      previewCodeSlice(trigger.dataset.slicePath, Number(trigger.dataset.sliceLine || 1));
+    });
+    document.getElementById('btn-code-slice-close').onclick = () => {
+      document.getElementById('code-slice-preview').classList.add('hidden');
+    };
+
+    document.getElementById('btn-code-install-proj').onclick = async () => {
+      if (!state.selectedCodeSlug || !state.codeDetail) return;
+      const root = state.codeDetail.project.rootPath;
+      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json ve .agents/skills/ortak-beyin-code-memory/SKILL.md kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
+      try {
+        const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/install-integration`, {
+          method: 'POST',
+          body: { includeMcp: true, includeClaudeHooks: true, includeAntigravitySkill: true },
+        });
+        document.getElementById('code-install-status').textContent = `${res.written.length} dosya kuruldu`;
+        showToast('Claude Code & Antigravity proje kurulumu tamamlandı');
+      } catch (err) {
+        showToast(`Hata: ${err.message}`);
+      }
+    };
+
+    document.getElementById('btn-build-context').onclick = generateContextPack;
+    document.getElementById('btn-copy-context').onclick = async () => {
+      await navigator.clipboard.writeText(document.getElementById('ctx-output').value);
+      showToast('Bağlam paketi kopyalandı');
+    };
+
+    document.querySelectorAll('.copy-code-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        const txt = document.getElementById(btn.dataset.target).textContent;
+        await navigator.clipboard.writeText(txt);
+        showToast('Panoya kopyalandı');
+      };
+    });
+
+    document.getElementById('btn-shutdown-server').onclick = async () => {
+      if (!confirm('Yerel Ortak Beyin arka plan sunucusu durdurulsun mu?')) return;
+      try {
+        await api('/api/app/shutdown', { method: 'POST' });
+        showToast('Sunucu durduruldu');
+        setTimeout(() => window.close(), 400);
+      } catch {
+        showToast('Sunucu kapatıldı');
+      }
+    };
+
+    const dz = document.getElementById('import-dropzone');
+    const fileInp = document.getElementById('import-file-input');
+    dz.onclick = () => fileInp.click();
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+    dz.ondragleave = () => dz.classList.remove('dragover');
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files[0]) handleExportFile(e.dataTransfer.files[0]);
+    };
+    fileInp.onchange = () => {
+      if (fileInp.files[0]) handleExportFile(fileInp.files[0]);
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live SSE Updates
+  // ---------------------------------------------------------------------------
+  function connectLiveEvents() {
+    const es = new EventSource('/api/events');
+    es.onmessage = async (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.type === 'connected') return;
+        await refreshAllSidebarData();
+        if (state.view === 'chats') await loadChats();
+        if (state.view === 'memory') await loadFacts();
+        if (state.view === 'graph') await loadAndRenderGraph();
+        if (state.view === 'code' && String(data.type || '').startsWith('code-')) {
+          if (state.selectedCodeSlug) await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
+          else await loadCodeProjects();
+        }
+        if (state.view === 'editor' && state.currentNotePath && !state.dirty) {
+          const note = await api(`/api/notes?path=${encodeURIComponent(state.currentNotePath)}`);
+          if (note.content !== state.currentNoteRaw) {
+            state.currentNoteRaw = note.content;
+            document.getElementById('md-editor').value = note.content;
+            renderPreviewAndMeta(note);
+          }
+          await loadInspector(state.currentNotePath);
+        }
+        if (data.type === 'code-question') {
+          showToast(`${toolLabel(data.source)} yeni bir soru sordu (Kod Projeleri)`);
+        } else if (data.type === 'code-checkpoint') {
+          showToast(`${toolLabel(data.source)} checkpoint kaydetti`);
+        } else if (data.type === 'auto-update' || data.type === 'conversation') {
+          showToast(`${data.source || 'AI'} üzerinden beyin güncellendi`);
+        }
+      } catch {
+        // ignore
+      }
+    };
+  }
+
+  async function boot() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    hydrateIcons();
+    applyTheme(state.theme);
+    wireEvents();
+    await refreshAllSidebarData();
+    await openNote(state.currentNotePath);
+    connectLiveEvents();
+  }
+
+  boot().catch((err) => {
+    console.error(err);
+    showToast(`Hata: ${err.message}`);
+  });
+})();
