@@ -32,7 +32,7 @@ function notifyLocalUi(payload) {
 const MCP_TOOLS = [
   {
     name: 'brain_get_context',
-    description: 'Ortak Beyin (Obsidian Vault) hafızasından kullanıcı profili, aktif projeler, ilgili notlar ve son sohbetlerden oluşan kompakt bağlam paketini getirir.',
+    description: 'OmniBase (Obsidian Vault) hafızasından kullanıcı profili, aktif projeler, ilgili notlar ve son sohbetlerden oluşan kompakt bağlam paketini getirir.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -159,7 +159,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'code_log_decision',
-    description: 'Kod projesinde alınan mimari kararı, değişmez kısıtı veya çözülen hata dersini Ortak Beyin hafızasına kaydeder (hem Claude Code hem Antigravity paylaşır).',
+    description: 'Kod projesinde alınan mimari kararı, değişmez kısıtı veya çözülen hata dersini OmniBase hafızasına kaydeder (hem Claude Code hem Antigravity paylaşır).',
     inputSchema: {
       type: 'object',
       required: ['title'],
@@ -209,7 +209,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'code_ask_user',
-    description: 'Kullanıcının karar vermesi gereken soruyu Ortak Beyin uygulamasındaki Kod Projeleri > Sorular & Köprü sekmesine gönderir (ilgili proje geçmişiyle birlikte). Mevcut bir sorunun yanıtlanıp yanıtlanmadığını kontrol etmek için questionId parametresini ver.',
+    description: 'Kullanıcının karar vermesi gereken soruyu OmniBase uygulamasındaki Kod Projeleri > Sorular & Köprü sekmesine gönderir (ilgili proje geçmişiyle birlikte). Mevcut bir sorunun yanıtlanıp yanıtlanmadığını kontrol etmek için questionId parametresini ver.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -227,7 +227,7 @@ const MCP_TOOLS = [
 const MCP_RESOURCES = [
   {
     uri: 'brain://profile',
-    name: 'Benim Profilim (Ortak Beyin)',
+    name: 'Benim Profilim (OmniBase)',
     description: 'Tüm yapay zekaların öğrendiği kalıcı kullanıcı profili',
     mimeType: 'text/markdown',
   },
@@ -288,7 +288,7 @@ function handleMcpJsonRpc(brain, req) {
             resources: {},
           },
           serverInfo: {
-            name: 'cortexvault-ortak-beyin',
+            name: 'omnibase',
             version: '1.0.0',
           },
         },
@@ -410,7 +410,7 @@ function handleMcpJsonRpc(brain, req) {
             result: {
               content: [{
                 type: 'text',
-                text: `Bu klasör için kayıtlı kod projesi bulunamadı (${key}). Kayıtlı projeler: ${all.join(', ') || 'Yok'}. Ortak Beyin > Kod Projeleri ekranından projeyi ekleyebilirsin.`,
+                text: `Bu klasör için kayıtlı kod projesi bulunamadı (${key}). Kayıtlı projeler: ${all.join(', ') || 'Yok'}. OmniBase > Kod Projeleri ekranından projeyi ekleyebilirsin.`,
               }],
             },
           };
@@ -545,7 +545,7 @@ function handleMcpJsonRpc(brain, req) {
                 status: q.status,
                 projectSlug: q.projectSlug,
                 uiUrl: 'http://127.0.0.1:3847/',
-                instruction: 'Soru Ortak Beyin > Kod Projeleri > Sorular & Köprü sekmesine iletildi. Kullanıcı yanıtladığında aynı aracı questionId ile çağırarak yanıtı alabilirsin.',
+                instruction: 'Soru OmniBase > Kod Projeleri > Sorular & Köprü sekmesine iletildi. Kullanıcı yanıtladığında aynı aracı questionId ile çağırarak yanıtı alabilirsin.',
                 instantMemoryContext: q.retrievedContext,
               }, null, 2),
             }],

@@ -1891,7 +1891,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     });
 
     const parts = [];
-    parts.push('### 🧠 ORTAK BEYİN BAĞLAM PAKETİ (Lokal Hafıza)');
+    parts.push('### OMNIBASE BAĞLAM PAKETİ (Lokal Hafıza)');
     parts.push(`Tarih: ${formatLocalDate(new Date())} | Odak Proje: ${projSlug === 'all' ? 'Tüm Projeler' : projSlug}`);
     parts.push('');
 
@@ -2750,7 +2750,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     if (!fs.existsSync(proj.rootPath)) throw new Error(`Klasör bulunamadı: ${proj.rootPath}`);
 
     const mcpScript = path.resolve(this.rootDir, 'server', 'mcp-server.js');
-    const hookScript = path.resolve(this.rootDir, 'claude-code-plugin', 'hooks', 'ortak-beyin-hook.js');
+    const hookScript = path.resolve(this.rootDir, 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
     const written = [];
 
     if (includeMcp) {
@@ -2760,7 +2760,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         try { existing = JSON.parse(fs.readFileSync(mcpPath, 'utf8')); } catch { existing = { mcpServers: {} }; }
       }
       if (!existing.mcpServers || typeof existing.mcpServers !== 'object') existing.mcpServers = {};
-      existing.mcpServers['ortak-beyin'] = {
+      existing.mcpServers.omnibase = {
         command: 'node',
         args: ['--no-warnings', mcpScript],
       };
@@ -2784,7 +2784,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       const ensureHookEntry = (eventName, matcher, command) => {
         const list = Array.isArray(cfg.hooks[eventName]) ? cfg.hooks[eventName] : [];
         const exists = list.some((entry) =>
-          Array.isArray(entry.hooks) && entry.hooks.some((h) => String(h.command || '').includes('ortak-beyin-hook.js'))
+          Array.isArray(entry.hooks) && entry.hooks.some((h) => String(h.command || '').includes('omnibase-hook.js'))
         );
         if (!exists) {
           list.push({
@@ -2802,13 +2802,13 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     }
 
     if (includeAntigravitySkill) {
-      const skillDir = path.join(proj.rootPath, '.agents', 'skills', 'ortak-beyin-code-memory');
+      const skillDir = path.join(proj.rootPath, '.agents', 'skills', 'omnibase-code-memory');
       fs.mkdirSync(skillDir, { recursive: true });
       const skillPath = path.join(skillDir, 'SKILL.md');
-      const skillSrc = path.resolve(this.rootDir, 'antigravity-plugin', 'ortak-beyin', 'skills', 'ortak-beyin-code-memory', 'SKILL.md');
+      const skillSrc = path.resolve(this.rootDir, 'antigravity-plugin', 'omnibase', 'skills', 'omnibase-code-memory', 'SKILL.md');
       const content = fs.existsSync(skillSrc)
         ? fs.readFileSync(skillSrc, 'utf8')
-        : `---\nname: ortak-beyin-code-memory\ndescription: Token-frugal local project memory shared with Claude Code via Ortak Beyin MCP.\n---\n\n# Ortak Beyin Kod Hafızası\n\n1. Görev başında tüm depoyu taramak yerine \`code_get_brief\` aracını çağır.\n2. Sembol ve satır numarası bulmak için \`code_search_symbols\`, sadece gerekli satırları okumak için \`code_read_slice\` kullan.\n3. Önemli mimari kararları \`code_log_decision\`, büyük ilerlemeleri \`code_save_checkpoint\` ile kaydet.\n4. Kullanıcıya sormadan önce \`code_ask_memory\` ile geçmiş kararları kontrol et.\n`;
+        : `---\nname: omnibase-code-memory\ndescription: Token-frugal local project memory shared with Claude Code via OmniBase MCP.\n---\n\n# OmniBase Kod Hafızası\n\n1. Görev başında tüm depoyu taramak yerine \`code_get_brief\` aracını çağır.\n2. Sembol ve satır numarası bulmak için \`code_search_symbols\`, sadece gerekli satırları okumak için \`code_read_slice\` kullan.\n3. Önemli mimari kararları \`code_log_decision\`, büyük ilerlemeleri \`code_save_checkpoint\` ile kaydet.\n4. Kullanıcıya sormadan önce \`code_ask_memory\` ile geçmiş kararları kontrol et.\n`;
       fs.writeFileSync(skillPath, content, 'utf8');
       written.push(skillPath);
     }

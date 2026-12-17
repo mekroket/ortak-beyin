@@ -1,15 +1,54 @@
-'use strict';
+/* OmniBase PWA Service Worker */
+const CACHE_NAME = 'omnibase-shell-v1';
+const SHELL_ASSETS = [
+  '/',
+  '/styles.css',
+  '/icons.js',
+  '/app.js',
+  '/manifest.json',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+];
 
-// Minimal Service Worker enabling native Edge/Chrome Desktop App installation
-// while always serving live local data from 127.0.0.1:3847.
-self.addEventListener('install', () => {
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
+  );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
-  event.respondWith(fetch(event.request));
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Never cache API, SSE, or MCP calls — always go to network
+  if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') {
+    return;
+  }
+
+  // Network-first with cache fallback for app shell & static assets
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
+  );
 });

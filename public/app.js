@@ -277,8 +277,17 @@
   // ---------------------------------------------------------------------------
   // Navigation & Sidebar
   // ---------------------------------------------------------------------------
+  function setMobileDrawer(open) {
+    const shell = document.getElementById('app-shell');
+    const backdrop = document.getElementById('mobile-backdrop');
+    if (!shell || !backdrop) return;
+    shell.classList.toggle('mobile-drawer-open', Boolean(open));
+    backdrop.classList.toggle('hidden', !open);
+  }
+
   function switchView(viewName) {
     state.view = viewName;
+    setMobileDrawer(false);
     document.getElementById('app-shell').setAttribute('data-view', viewName);
     document.querySelectorAll('button[data-view]').forEach((b) => {
       b.classList.toggle('active', b.dataset.view === viewName);
@@ -2124,7 +2133,15 @@
     });
 
     const shell = document.getElementById('app-shell');
-    document.getElementById('btn-toggle-left').onclick = () => shell.classList.toggle('left-collapsed');
+    const mobileBackdrop = document.getElementById('mobile-backdrop');
+    if (mobileBackdrop) mobileBackdrop.onclick = () => setMobileDrawer(false);
+    document.getElementById('btn-toggle-left').onclick = () => {
+      if (window.innerWidth <= 820) {
+        setMobileDrawer(!shell.classList.contains('mobile-drawer-open'));
+      } else {
+        shell.classList.toggle('left-collapsed');
+      }
+    };
     document.getElementById('btn-toggle-right').onclick = () => shell.classList.toggle('right-collapsed');
     document.getElementById('btn-theme-toggle').onclick = (e) => {
       applyTheme(state.theme === 'dark' ? 'light' : 'dark');
@@ -2597,15 +2614,15 @@
         const res = await api('/api/code-projects', {
           method: 'POST',
           body: {
-            name: 'Ortak Beyin',
+            name: 'OmniBase',
             rootPath: info.rootDir,
-            activeFocus: 'Claude Code & Antigravity paylaşımlı yerel kod hafızası',
+            activeFocus: 'Claude Code & Antigravity paylaşımlı kod hafızası',
             tokenBudget: 700,
           },
         });
         await refreshAllSidebarData();
         await loadCodeProjects(res.project.slug);
-        showToast(`Ortak Beyin indekslendi (${res.indexStats.fileCount} dosya)`);
+        showToast(`OmniBase indekslendi (${res.indexStats.fileCount} dosya)`);
       } catch (err) {
         showToast(`Hata: ${err.message}`);
       }
@@ -2759,7 +2776,7 @@
     document.getElementById('btn-code-install-proj').onclick = async () => {
       if (!state.selectedCodeSlug || !state.codeDetail) return;
       const root = state.codeDetail.project.rootPath;
-      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json ve .agents/skills/ortak-beyin-code-memory/SKILL.md kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
+      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json ve .agents/skills/omnibase-code-memory/SKILL.md kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
       try {
         const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/install-integration`, {
           method: 'POST',
@@ -2787,7 +2804,7 @@
     });
 
     document.getElementById('btn-shutdown-server').onclick = async () => {
-      if (!confirm('Yerel Ortak Beyin arka plan sunucusu durdurulsun mu?')) return;
+      if (!confirm('Yerel OmniBase arka plan sunucusu durdurulsun mu?')) return;
       try {
         await api('/api/app/shutdown', { method: 'POST' });
         showToast('Sunucu durduruldu');
@@ -2851,6 +2868,40 @@
     };
   }
 
+  async function ensureAuthenticated() {
+    try {
+      const status = await api('/api/auth/status');
+      if (!status.authRequired || status.authenticated) return true;
+    } catch {
+      return true;
+    }
+
+    const overlay = document.getElementById('auth-overlay');
+    const form = document.getElementById('auth-form');
+    const input = document.getElementById('auth-password-input');
+    const errEl = document.getElementById('auth-error');
+    overlay.classList.remove('hidden');
+    input.value = '';
+    errEl.classList.add('hidden');
+    setTimeout(() => input.focus(), 60);
+
+    return new Promise((resolve) => {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        errEl.classList.add('hidden');
+        try {
+          await api('/api/auth/login', { method: 'POST', body: { password: input.value } });
+          overlay.classList.add('hidden');
+          resolve(true);
+        } catch (err) {
+          errEl.textContent = err.message || 'Giriş başarısız';
+          errEl.classList.remove('hidden');
+          input.select();
+        }
+      };
+    });
+  }
+
   async function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -2858,6 +2909,7 @@
     hydrateIcons();
     applyTheme(state.theme);
     wireEvents();
+    await ensureAuthenticated();
     await refreshAllSidebarData();
     await openNote(state.currentNotePath);
     connectLiveEvents();

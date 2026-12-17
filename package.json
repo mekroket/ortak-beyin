@@ -1,7 +1,7 @@
 {
-  "name": "cortexvault-ortak-beyin",
+  "name": "omnibase",
   "version": "1.0.0",
-  "description": "Local-first Obsidian-compatible Second Brain and Cross-AI Memory Hub for ChatGPT, Gemini, and Claude",
+  "description": "OmniBase — Local-first Obsidian-compatible Second Brain and Cross-AI Code & Memory Hub for ChatGPT, Gemini, Claude, Claude Code, and Antigravity",
   "type": "commonjs",
   "main": "server/index.js",
   "scripts": {
@@ -9,6 +9,9 @@
     "app": "node --no-warnings desktop/launch-app.js",
     "mcp": "node --no-warnings server/mcp-server.js",
     "test": "node --no-warnings --test tests/brain.test.js tests/ui.test.js"
+  },
+  "optionalDependencies": {
+    "mysql2": "^3.11.5"
   },
   "engines": {
     "node": ">=22.13.0"

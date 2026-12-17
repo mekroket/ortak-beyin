@@ -1,21 +1,21 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
-  "name": "ortak-beyin-marketplace",
+  "name": "omnibase-marketplace",
   "owner": {
-    "name": "Ortak Beyin"
+    "name": "OmniBase"
   },
   "metadata": {
-    "description": "Ortak Beyin — Claude Code ve Antigravity için token-tasarruflu 3 katmanlı yerel kod hafızası, PreCompact bağlam koruması ve Soru Köprüsü",
+    "description": "OmniBase — Token-efficient shared AI & code memory hub for Claude Code, Antigravity, ChatGPT, and Gemini",
     "version": "1.0.0"
   },
   "plugins": [
     {
-      "name": "ortak-beyin",
+      "name": "omnibase",
       "source": "./claude-code-plugin",
-      "description": "Token-tasarruflu yerel kod hafızası (MCP + SessionStart & PreCompact hook'ları + /ortak-beyin:* komutları + Skill).",
+      "description": "Token-efficient 3-tier local/hosted code memory (MCP + SessionStart & PreCompact hooks + /omnibase:* commands + Skill).",
       "version": "1.0.0",
       "category": "productivity",
-      "keywords": ["memory", "obsidian", "mcp", "compaction", "antigravity", "code-index"]
+      "keywords": ["memory", "obsidian", "mcp", "compaction", "antigravity", "code-index", "omnibase"]
     }
   ]
 }

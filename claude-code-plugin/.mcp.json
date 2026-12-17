@@ -1,11 +1,11 @@
 {
   "mcpServers": {
-    "ortak-beyin": {
+    "omnibase": {
       "command": "node",
       "args": ["--no-warnings", "C:/Users/oguz9/Desktop/obsidian/server/mcp-server.js"],
       "env": {
-        "ORTAK_BEYIN_ROOT": "C:/Users/oguz9/Desktop/obsidian",
-        "ORTAK_BEYIN_PORT": "3847"
+        "OMNIBASE_ROOT": "C:/Users/oguz9/Desktop/obsidian",
+        "OMNIBASE_PORT": "3847"
       }
     }
   }

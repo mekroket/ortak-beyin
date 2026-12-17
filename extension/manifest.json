@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Ortak Beyin — ChatGPT, Gemini, Claude Köprüsü",
-  "version": "1.1.0",
-  "description": "ChatGPT, Gemini ve Claude sohbetlerini tek bir yerel Obsidian uyumlu beyne baglar.",
+  "name": "OmniBase — ChatGPT, Gemini, Claude Bridge",
+  "version": "1.2.0",
+  "description": "Syncs ChatGPT, Gemini, and Claude conversations with your OmniBase memory hub.",
   "icons": {
     "32": "icons/icon-32.png",
     "128": "icons/icon-128.png"
@@ -26,7 +26,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Ortak Beyin",
+    "default_title": "OmniBase",
     "default_icon": {
       "32": "icons/icon-32.png",
       "128": "icons/icon-128.png"

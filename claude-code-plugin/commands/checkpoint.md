@@ -2,7 +2,7 @@
 description: Bağlam daralması veya oturum bitimi öncesi kompakt ilerleme kaydı (checkpoint) oluşturur.
 ---
 
-Şu ana kadarki ilerlemeyi `code_save_checkpoint` MCP aracıyla Ortak Beyin'e kaydet.
+Şu ana kadarki ilerlemeyi `code_save_checkpoint` MCP aracıyla OmniBase'e kaydet.
 
 Ek not: `$ARGUMENTS`
 

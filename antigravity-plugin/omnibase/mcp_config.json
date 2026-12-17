@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "ortak-beyin": {
+    "omnibase": {
       "command": "node",
       "args": ["--no-warnings", "C:/Users/oguz9/Desktop/obsidian/server/mcp-server.js"]
     }

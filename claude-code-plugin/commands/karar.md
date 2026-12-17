@@ -1,8 +1,8 @@
 ---
-description: Mimari kararı, değişmez kısıtı veya çözülen hata dersini Ortak Beyin hafızasına kaydeder.
+description: Mimari kararı, değişmez kısıtı veya çözülen hata dersini OmniBase hafızasına kaydeder.
 ---
 
-Kullanıcının ilettiği veya bu oturumda netleşen kararı `code_log_decision` MCP aracıyla Ortak Beyin'e kaydet.
+Kullanıcının ilettiği veya bu oturumda netleşen kararı `code_log_decision` MCP aracıyla OmniBase'e kaydet.
 
 Girdi: `$ARGUMENTS`
 

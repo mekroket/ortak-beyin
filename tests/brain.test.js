@@ -354,7 +354,7 @@ test('4. HTTP API server: search, graph, backlinks/unlinked mentions, context pa
     // Context pack
     const ctxRes = await fetch(`${base}/api/context-pack?q=${encodeURIComponent('Kuantum')}`);
     const ctxData = await ctxRes.json();
-    assert.ok(ctxData.text.includes('ORTAK BEYİN BAĞLAM PAKETİ'));
+    assert.ok(ctxData.text.includes('OMNIBASE BAĞLAM PAKETİ'));
     assert.ok(ctxData.text.includes('<brain_update>'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -370,7 +370,7 @@ test('5. MCP JSON-RPC protocol (in-process + stdio server spawn)', async () => {
 
   try {
     const initResp = handleMcpJsonRpc(brain, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
-    assert.equal(initResp.result.serverInfo.name, 'cortexvault-ortak-beyin');
+    assert.equal(initResp.result.serverInfo.name, 'omnibase');
 
     const toolsResp = handleMcpJsonRpc(brain, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     const toolNames = toolsResp.result.tools.map((t) => t.name);
@@ -619,7 +619,72 @@ test('6. Code Projects memory: local indexing, token-budgeted brief, question br
     assert.equal(inst.written.length, 3);
     assert.ok(fs.existsSync(path.join(sampleRepo, '.mcp.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.claude', 'settings.local.json')));
-    assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'skills', 'ortak-beyin-code-memory', 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'skills', 'omnibase-code-memory', 'SKILL.md')));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('7. Hosting auth protection, Bearer token, cookie session, and custom domain origin check', async () => {
+  const { getAuthConfig } = require('../server/auth');
+  const { isOriginAllowed } = require('../server/index');
+
+  assert.equal(isOriginAllowed('https://omnibase.example.com', 'omnibase.example.com'), true);
+  assert.equal(isOriginAllowed('https://evil.example.com', 'omnibase.example.com'), false);
+
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const authConfig = getAuthConfig({
+    OMNIBASE_AUTH_PASSWORD: 'test-secret-password',
+    OMNIBASE_API_TOKEN: 'test-api-token',
+  });
+  const server = createBrainServer(brain, { authConfig });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Public health & auth status work without login
+    const healthRes = await fetch(`${base}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.authRequired, true);
+
+    // Protected route blocked when unauthenticated
+    const unauthRes = await fetch(`${base}/api/stats`);
+    assert.equal(unauthRes.status, 401);
+
+    // Bearer token grants access
+    const bearerRes = await fetch(`${base}/api/stats`, {
+      headers: { Authorization: 'Bearer test-api-token' },
+    });
+    assert.equal(bearerRes.status, 200);
+
+    // Password login returns Set-Cookie which grants access
+    const badLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    const goodLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'test-secret-password' }),
+    });
+    assert.equal(goodLogin.status, 200);
+    const setCookie = goodLogin.headers.get('set-cookie');
+    assert.ok(setCookie && setCookie.includes('omnibase_session='));
+
+    const cookieHeader = setCookie.split(';')[0];
+    const authedRes = await fetch(`${base}/api/stats`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(authedRes.status, 200);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Ortak Beyin",
-  "short_name": "Ortak Beyin",
-  "description": "Yerel Obsidian uyumlu bilgi ve AI hafıza uygulaması",
+  "name": "OmniBase",
+  "short_name": "OmniBase",
+  "description": "Cross-AI second brain, Obsidian-compatible vault, and token-efficient code memory hub",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

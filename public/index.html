@@ -2,14 +2,18 @@
 <html lang="tr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ortak Beyin</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>OmniBase</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#1C1C1A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OmniBase" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -19,7 +23,7 @@
       <div class="sidebar-header">
         <div class="app-brand">
           <img src="/icon.svg" alt="" class="app-logo" width="20" height="20" />
-          <span class="app-name">Ortak Beyin</span>
+          <span class="app-name">OmniBase</span>
         </div>
         <div class="header-icon-group">
           <button class="icon-btn" id="btn-palette" title="Hızlı Ara (Ctrl+K)" data-icon="search" data-size="15"></button>
@@ -316,7 +320,7 @@
                 <div class="empty-desc">Yazılım projelerini yerel sembol haritası, mimari kararlar ve bağlam daralması (PreCompact) kayıtlarıyla indeksle; düşük tokenle yüksek proje netliği sağla.</div>
                 <div class="inline-row">
                   <button type="button" class="btn btn-primary btn-sm" id="btn-code-empty-add">Kod Projesi Ekle</button>
-                  <button type="button" class="btn btn-sm" id="btn-code-index-self">Bu Projeyi (Ortak Beyin) İndeksle</button>
+                  <button type="button" class="btn btn-sm" id="btn-code-index-self">Bu Projeyi (OmniBase) İndeksle</button>
                 </div>
               </div>
 
@@ -454,7 +458,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2>Gelen AI Soruları & Karar Akışı</h2>
-                          <p class="muted-xs">Claude Code (`code_ask_user` / `/ortak-beyin:soru`) veya Antigravity'den gelen sorular burada anlık görünür; yanıtını kalıcı karara çevirebilirsin.</p>
+                          <p class="muted-xs">Claude Code (`code_ask_user` / `/omnibase:soru`) veya Antigravity'den gelen sorular burada anlık görünür; yanıtını kalıcı karara çevirebilirsin.</p>
                         </div>
                       </div>
                       <div id="code-questions-list" class="code-list"></div>
@@ -517,7 +521,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2>Tek Tıkla Bu Kod Projesine Kur</h2>
-                          <p class="muted-xs">Proje klasörüne mevcut ayarları bozmadan <code>.mcp.json</code>, Claude Code <code>.claude/settings.local.json</code> (SessionStart + PreCompact hook) ve Antigravity <code>.agents/skills/ortak-beyin-code-memory/SKILL.md</code> ekler.</p>
+                          <p class="muted-xs">Proje klasörüne mevcut ayarları bozmadan <code>.mcp.json</code>, Claude Code <code>.claude/settings.local.json</code> (SessionStart + PreCompact hook) ve Antigravity <code>.agents/skills/omnibase-code-memory/SKILL.md</code> ekler.</p>
                         </div>
                       </div>
                       <div class="inline-row">
@@ -533,7 +537,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2>Claude Code Marketplace (Tüm Projelerde Kalıcı Kurulum)</h2>
-                          <p class="muted-xs">Yerel Marketplace olarak bir kez eklendiğinde tüm Claude Code oturumlarında (`--scope user`) otomatik çalışır: <code>/ortak-beyin:beyin</code>, <code>/ortak-beyin:karar</code>, <code>/ortak-beyin:checkpoint</code>, <code>/ortak-beyin:soru</code> + <code>PreCompact</code> &amp; <code>SessionStart</code> hook'ları.</p>
+                          <p class="muted-xs">Yerel Marketplace olarak bir kez eklendiğinde tüm Claude Code oturumlarında (`--scope user`) otomatik çalışır: <code>/omnibase:beyin</code>, <code>/omnibase:karar</code>, <code>/omnibase:checkpoint</code>, <code>/omnibase:soru</code> + <code>PreCompact</code> &amp; <code>SessionStart</code> hook'ları.</p>
                         </div>
                       </div>
                       <div class="code-row">
@@ -721,6 +725,45 @@
       </div>
       <div id="dialog-body"></div>
     </div>
+  </div>
+
+  <!-- Mobile Sidebar Backdrop & Bottom Nav -->
+  <div id="mobile-backdrop" class="mobile-backdrop hidden"></div>
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobil Gezinme">
+    <button class="mobile-nav-btn active" data-view="editor">
+      <span data-icon="file-text" data-size="18"></span>
+      <span>Notlar</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="chats">
+      <span data-icon="messages" data-size="18"></span>
+      <span>Sohbet</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="memory">
+      <span data-icon="layers" data-size="18"></span>
+      <span>Hafıza</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="code">
+      <span data-icon="code" data-size="18"></span>
+      <span>Kod</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="connect">
+      <span data-icon="plug" data-size="18"></span>
+      <span>Bağlantı</span>
+    </button>
+  </nav>
+
+  <!-- Hosting Login Overlay (shown only when OMNIBASE_AUTH_PASSWORD is enabled) -->
+  <div id="auth-overlay" class="modal auth-overlay hidden">
+    <form id="auth-form" class="modal-card auth-card">
+      <div class="auth-brand">
+        <img src="/icon.svg" alt="" width="24" height="24" />
+        <span>OmniBase</span>
+      </div>
+      <p class="auth-subtitle">Kişisel hafızana erişmek için şifreni gir.</p>
+      <input id="auth-password-input" type="password" autocomplete="current-password" placeholder="Erişim şifresi" required />
+      <div id="auth-error" class="auth-error hidden"></div>
+      <button type="submit" class="btn primary auth-submit">Giriş Yap</button>
+    </form>
   </div>
 
   <div id="toast" class="toast hidden"></div>

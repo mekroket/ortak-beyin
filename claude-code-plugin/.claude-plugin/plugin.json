@@ -1,8 +1,8 @@
 {
-  "name": "ortak-beyin",
+  "name": "omnibase",
   "version": "1.0.0",
-  "description": "Token-tasarruflu yerel kod hafızası, bağlam daralması (PreCompact) koruması, mimari karar kaydı ve Ortak Beyin Soru Köprüsü (Claude Code & Antigravity ortak hafızası).",
+  "description": "OmniBase — Token-efficient shared code memory, PreCompact checkpointing, architectural decisions, and Question Bridge for Claude Code & Antigravity.",
   "author": {
-    "name": "Ortak Beyin"
+    "name": "OmniBase"
   }
 }

@@ -9,6 +9,16 @@ const { BrainEngine } = require('./brain');
 const { parseBrainUpdateBlocks, parseExportPayload } = require('./intelligence');
 const { slugify } = require('./markdown');
 const { handleMcpJsonRpc } = require('./mcp-server');
+const { loadEnvFile } = require('./env');
+const {
+  safeEqual,
+  getAuthConfig,
+  createSessionToken,
+  isRequestAuthenticated,
+  buildSessionCookieHeader,
+  buildClearCookieHeader,
+} = require('./auth');
+const { MySqlSyncStore } = require('./mysql-store');
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
@@ -30,21 +40,40 @@ const ALLOWED_EXACT_ORIGINS = new Set([
 ]);
 
 /**
- * Checks if an Origin header is trusted (localhost, 127.0.0.1, browser extension, or supported AI web app).
+ * Checks if an Origin header is trusted (localhost, 127.0.0.1, browser extension,
+ * supported AI web app, same-host deployed domain, or OMNIBASE_ALLOWED_ORIGINS).
  * @param {string|undefined} origin
+ * @param {string|undefined} [reqHost]
  * @returns {boolean}
  */
-function isOriginAllowed(origin) {
+function isOriginAllowed(origin, reqHost) {
   if (!origin) return true; // Same-origin, curl, CLI, or MCP
   if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
   if (/^(chrome-extension|moz-extension|extension|ms-browser-extension):\/\/[a-z0-9_-]+$/i.test(origin)) return true;
+
+  if (reqHost) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host.toLowerCase() === String(reqHost).toLowerCase()) return true;
+    } catch {
+      // ignore invalid origin
+    }
+  }
+
+  const extra = String(process.env.OMNIBASE_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (extra.includes(origin)) return true;
+
   return false;
 }
 
-function setCorsHeaders(res, origin) {
-  if (origin && isOriginAllowed(origin)) {
+function setCorsHeaders(res, origin, reqHost) {
+  if (origin && isOriginAllowed(origin, reqHost)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
   } else {
     res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:3847');
@@ -54,9 +83,11 @@ function setCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
 }
 
-function sendJson(res, statusCode, payload, origin) {
-  setCorsHeaders(res, origin);
-  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+function sendJson(res, statusCode, payload, origin, extraHeaders = null, reqHost = undefined) {
+  setCorsHeaders(res, origin, reqHost);
+  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+  if (extraHeaders) Object.assign(headers, extraHeaders);
+  res.writeHead(statusCode, headers);
   res.end(JSON.stringify(payload));
 }
 
@@ -87,10 +118,13 @@ async function readJsonBody(req) {
 /**
  * Creates the HTTP server bound to a BrainEngine instance.
  * @param {BrainEngine} brain
+ * @param {{ mysqlStore?: MySqlSyncStore, authConfig?: ReturnType<typeof getAuthConfig> }} [options]
  * @returns {http.Server}
  */
-function createBrainServer(brain) {
+function createBrainServer(brain, options = {}) {
   const sseClients = new Set();
+  const mysqlStore = options.mysqlStore || null;
+  const authConfig = options.authConfig || getAuthConfig(process.env);
 
   const onBrainChange = (evt) => {
     const line = `data: ${JSON.stringify(evt)}\n\n`;
@@ -106,28 +140,101 @@ function createBrainServer(brain) {
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
-    if (!isOriginAllowed(origin)) {
+    const reqHost = req.headers.host;
+    if (!isOriginAllowed(origin, reqHost)) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'İzin verilmeyen Origin' }));
       return;
     }
 
     if (req.method === 'OPTIONS') {
-      setCorsHeaders(res, origin);
+      setCorsHeaders(res, origin, reqHost);
       res.writeHead(204);
       res.end();
       return;
     }
 
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1:3847'}`);
+    const url = new URL(req.url || '/', `http://${reqHost || '127.0.0.1:3847'}`);
     const pathname = decodeURIComponent(url.pathname);
 
     try {
       // -----------------------------------------------------------------------
+      // Public Auth & Health Endpoints (always reachable for PWA login screen)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          name: 'OmniBase',
+          authRequired: authConfig.enabled,
+          storage: mysqlStore ? mysqlStore.getStatus() : { mode: 'sqlite', connected: false },
+          stats: authConfig.enabled && !isRequestAuthenticated(req, authConfig) ? undefined : brain.getStats(),
+        }, origin, null, reqHost);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/status') {
+        return sendJson(res, 200, {
+          authRequired: authConfig.enabled,
+          authenticated: isRequestAuthenticated(req, authConfig),
+        }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/login') {
+        if (!authConfig.enabled) {
+          return sendJson(res, 200, { ok: true, authRequired: false }, origin, null, reqHost);
+        }
+        const body = await readJsonBody(req);
+        const candidate = String(body.password || body.token || '').trim();
+        const valid =
+          (authConfig.password && safeEqual(candidate, authConfig.password)) ||
+          (authConfig.apiToken && safeEqual(candidate, authConfig.apiToken));
+        if (!valid) {
+          return sendJson(res, 401, { error: 'Hatalı şifre veya erişim anahtarı' }, origin, null, reqHost);
+        }
+        const token = createSessionToken(authConfig.secret);
+        return sendJson(
+          res,
+          200,
+          { ok: true, authenticated: true },
+          origin,
+          { 'Set-Cookie': buildSessionCookieHeader(token, req) },
+          reqHost
+        );
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/logout') {
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          origin,
+          { 'Set-Cookie': buildClearCookieHeader(req) },
+          reqHost
+        );
+      }
+
+      // Auth Gate for all protected API and MCP routes when OMNIBASE_AUTH_PASSWORD/TOKEN is configured
+      if (authConfig.enabled && (pathname.startsWith('/api/') || pathname === '/mcp')) {
+        if (!isRequestAuthenticated(req, authConfig)) {
+          return sendJson(res, 401, { error: 'Oturum gerekli', authRequired: true }, origin, null, reqHost);
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/sync/mysql') {
+        if (!mysqlStore || !mysqlStore.connected) {
+          return sendJson(res, 200, {
+            ok: false,
+            storage: mysqlStore ? mysqlStore.getStatus() : { mode: 'sqlite', connected: false },
+          }, origin, null, reqHost);
+        }
+        const result = await mysqlStore.pushToMySql();
+        return sendJson(res, 200, { ok: result.synced, ...result, storage: mysqlStore.getStatus() }, origin, null, reqHost);
+      }
+
+      // -----------------------------------------------------------------------
       // SSE Live Updates
       // -----------------------------------------------------------------------
       if (req.method === 'GET' && pathname === '/api/events') {
-        setCorsHeaders(res, origin);
+        setCorsHeaders(res, origin, reqHost);
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache',
@@ -140,11 +247,8 @@ function createBrainServer(brain) {
       }
 
       // -----------------------------------------------------------------------
-      // Health, Stats & Setup Info
+      // App Shutdown, Stats & Setup Info
       // -----------------------------------------------------------------------
-      if (req.method === 'GET' && pathname === '/api/health') {
-        return sendJson(res, 200, { ok: true, name: 'Ortak Beyin', stats: brain.getStats() }, origin);
-      }
 
       if (req.method === 'POST' && pathname === '/api/app/shutdown') {
         sendJson(res, 200, { ok: true, message: 'Sunucu kapatılıyor' }, origin);
@@ -166,7 +270,7 @@ function createBrainServer(brain) {
         const mcpScriptPath = path.join(rootDir, 'server', 'mcp-server.js');
         const extensionDir = path.join(rootDir, 'extension');
         const claudePluginDir = path.join(rootDir, 'claude-code-plugin');
-        const antigravityPluginDir = path.join(rootDir, 'antigravity-plugin', 'ortak-beyin');
+        const antigravityPluginDir = path.join(rootDir, 'antigravity-plugin', 'omnibase');
         const port = server.address() ? server.address().port : 3847;
         const serverUrl = `http://127.0.0.1:${port}`;
         return sendJson(res, 200, {
@@ -178,13 +282,13 @@ function createBrainServer(brain) {
           claudePluginDir,
           antigravityPluginDir,
           claudeMarketplaceAddCmd: `claude plugin marketplace add "${rootDir}"`,
-          claudeMarketplaceInstallCmd: 'claude plugin install ortak-beyin@ortak-beyin-marketplace --scope user',
+          claudeMarketplaceInstallCmd: 'claude plugin install omnibase@omnibase-marketplace --scope user',
           claudePluginCmd: `claude --plugin-dir "${claudePluginDir}"`,
-          claudeMcpAddCmd: `claude mcp add ortak-beyin -- node --no-warnings "${mcpScriptPath}"`,
+          claudeMcpAddCmd: `claude mcp add omnibase -- node --no-warnings "${mcpScriptPath}"`,
           serverUrl,
           claudeDesktopConfig: {
             mcpServers: {
-              'ortak-beyin': {
+              omnibase: {
                 command: 'node',
                 args: ['--no-warnings', mcpScriptPath],
               },
@@ -192,13 +296,13 @@ function createBrainServer(brain) {
           },
           geminiMcpConfig: {
             mcpServers: {
-              'ortak-beyin': {
+              omnibase: {
                 command: 'node',
                 args: ['--no-warnings', mcpScriptPath],
               },
             },
           },
-          systemPromptSnippet: `Sen benim yerel Ortak Beyin (CortexVault) sistemime bağlı bir uzmansın. Her yanıtın sonunda benim hakkımda veya aktif proje hakkında yeni bir kalıcı bilgi, tercih, kısıt, hedef ya da karar öğrendiysen aşağıdaki formatta JSON bloğu üret:\n<brain_update>\n{"project":"genel","summary":"Özet","facts":[{"category":"tercih|teknoloji|kisit|hedef|kimlik|karar","key":"kisa-anahtar","value":"Net bilgi"}],"decisions":[],"tasks":[]}\n</brain_update>`,
+          systemPromptSnippet: `Sen benim OmniBase yerel ortak hafıza sistemime bağlı bir uzmansın. Her yanıtın sonunda benim hakkımda veya aktif proje hakkında yeni bir kalıcı bilgi, tercih, kısıt, hedef ya da karar öğrendiysen aşağıdaki formatta JSON bloğu üret:\n<brain_update>\n{"project":"genel","summary":"Özet","facts":[{"category":"tercih|teknoloji|kisit|hedef|kimlik|karar","key":"kisa-anahtar","value":"Net bilgi"}],"decisions":[],"tasks":[]}\n</brain_update>`,
         }, origin);
       }
 
@@ -717,27 +821,39 @@ function createBrainServer(brain) {
 
 function startServer() {
   const rootDir = path.resolve(__dirname, '..');
+  loadEnvFile(rootDir);
+
   const brain = new BrainEngine({ rootDir });
   brain.init();
   brain.startWatcher();
 
-  const port = Number(process.env.PORT || 3847);
-  const server = createBrainServer(brain);
+  const mysqlStore = new MySqlSyncStore(brain, process.env);
+  const authConfig = getAuthConfig(process.env);
 
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`CortexVault (Ortak Beyin) çalışıyor: http://127.0.0.1:${port}`);
+  const port = Number(process.env.PORT || 3847);
+  const host = String(process.env.HOST || '127.0.0.1').trim();
+  const server = createBrainServer(brain, { mysqlStore, authConfig });
+
+  mysqlStore.init().catch((err) => {
+    console.warn(`[OmniBase MySQL] Başlatma uyarısı: ${err && err.message ? err.message : err}`);
+  });
+
+  server.listen(port, host, () => {
+    console.log(`OmniBase çalışıyor: http://${host}:${port}`);
     console.log(`Obsidian Vault Dizini: ${brain.vaultDir}`);
+    console.log(`Veritabanı Modu: ${mysqlStore.mode}${authConfig.enabled ? ' | Oturum Koruması: AKTİF' : ' | Oturum Koruması: Yerel (kapalı)'}`);
   });
 
   const shutdown = () => {
-    server.close(() => {
+    server.close(async () => {
+      try { await mysqlStore.stop(); } catch { /* ignore */ }
       brain.stop();
       process.exit(0);
     });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  return { server, brain };
+  return { server, brain, mysqlStore };
 }
 
 if (require.main === module) {
@@ -747,4 +863,5 @@ if (require.main === module) {
 module.exports = {
   createBrainServer,
   isOriginAllowed,
+  startServer,
 };

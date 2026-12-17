@@ -1,5 +1,5 @@
 ---
-description: Ortak Beyin'den aktif kod projesinin düşük tokenli özet kapsülünü getirir.
+description: OmniBase'den aktif kod projesinin düşük tokenli özet kapsülünü getirir.
 ---
 
 `code_get_brief` MCP aracını mevcut çalışma klasörü (`cwd`) ve kullanıcının verdiği ek odak (`$ARGUMENTS`) ile çağır.

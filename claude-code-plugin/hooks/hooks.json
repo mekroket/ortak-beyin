@@ -1,5 +1,5 @@
 {
-  "description": "Ortak Beyin oturum başı ve bağlam daralması (PreCompact) token-bütçeli hafıza hook'ları",
+  "description": "OmniBase oturum başı ve bağlam daralması (PreCompact) token-bütçeli hafıza hook'ları",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/ortak-beyin-hook.js\" session-start",
+            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/omnibase-hook.js\" session-start",
             "timeout": 5
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/ortak-beyin-hook.js\" pre-compact",
+            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/hooks/omnibase-hook.js\" pre-compact",
             "timeout": 5
           }
         ]

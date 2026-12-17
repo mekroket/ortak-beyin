@@ -2,18 +2,19 @@
 'use strict';
 
 /**
- * Ortak Beyin Claude Code Hook Runner (Zero-Dependency, Fail-Open)
+ * OmniBase Claude Code Hook Runner (Zero-Dependency, Fail-Open)
  * - session-start: Injects ONLY a tight token-budgeted Project Capsule (~350-550 tokens)
- *   for the current working directory when registered in Ortak Beyin.
+ *   for the current working directory when registered in OmniBase.
  * - pre-compact: Auto-saves a compaction checkpoint (branch + changed files) before
  *   Claude Code compacts its context window so progress and decisions are never lost.
  */
 
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const PORT = Number(process.env.ORTAK_BEYIN_PORT || 3847);
+const PORT = Number(process.env.OMNIBASE_PORT || process.env.ORTAK_BEYIN_PORT || 3847);
 const MODE = process.argv[2] || 'session-start';
 
 function readStdinJson() {
@@ -102,14 +103,14 @@ function getGitSnapshot(cwd) {
 }
 
 function loadLocalEngineFallback() {
-  const fs = require('node:fs');
   const candidates = [
+    process.env.OMNIBASE_ROOT,
     process.env.ORTAK_BEYIN_ROOT,
     path.resolve(__dirname, '..', '..'),
     'C:\\Users\\oguz9\\Desktop\\obsidian',
   ].filter(Boolean);
   const rootDir = candidates.find((dir) => fs.existsSync(path.join(dir, 'server', 'brain.js')));
-  if (!rootDir) throw new Error('Ortak Beyin rootDir not found');
+  if (!rootDir) throw new Error('OmniBase rootDir not found');
   const { BrainEngine } = require(path.join(rootDir, 'server', 'brain.js'));
   const brain = new BrainEngine({ rootDir });
   brain.init();
@@ -130,7 +131,6 @@ async function runSessionStart(hookInput) {
       brief = res.data;
     }
   } catch {
-    // Offline fallback: read SQLite directly so Claude Code works even if desktop UI is closed
     try {
       const brain = loadLocalEngineFallback();
       brief = brain.buildCodeProjectBrief(cwd, { maxTokens, mode: briefMode });
@@ -143,8 +143,8 @@ async function runSessionStart(hookInput) {
   if (!brief || !brief.text) return;
 
   const header = isCompactResume
-    ? '[Ortak Beyin — Bağlam Daralması Sonrası Kompakt Hafıza]'
-    : '[Ortak Beyin — Token-Bütçeli Kod Projesi Hafızası]';
+    ? '[OmniBase — Bağlam Daralması Sonrası Kompakt Hafıza]'
+    : '[OmniBase — Token-Bütçeli Kod Projesi Hafızası]';
   const footer = `[Tasarruf: ~${brief.approxTokens} token / Ham depo ~${brief.rawRepoTokens} token (%${brief.savedPct})]`;
 
   process.stdout.write(JSON.stringify({

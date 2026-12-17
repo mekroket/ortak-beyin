@@ -15,6 +15,10 @@ const ROOT = path.resolve(__dirname, '..');
 
 test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files', () => {
   const files = [
+    path.join(ROOT, 'app.js'),
+    path.join(ROOT, 'server', 'env.js'),
+    path.join(ROOT, 'server', 'auth.js'),
+    path.join(ROOT, 'server', 'mysql-store.js'),
     path.join(ROOT, 'public', 'icons.js'),
     path.join(ROOT, 'public', 'app.js'),
     path.join(ROOT, 'public', 'sw.js'),
@@ -157,16 +161,16 @@ test('UI 5. Extension manifest, icons, popup DOM IDs, and Trusted Types safety (
 
 test('UI 6. Claude Code Marketplace, plugin bundles, hooks, and commands are valid', () => {
   const marketplace = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
-  assert.equal(marketplace.name, 'ortak-beyin-marketplace');
-  assert.ok(Array.isArray(marketplace.plugins) && marketplace.plugins.some((p) => p.name === 'ortak-beyin' && p.source === './claude-code-plugin'));
+  assert.equal(marketplace.name, 'omnibase-marketplace');
+  assert.ok(Array.isArray(marketplace.plugins) && marketplace.plugins.some((p) => p.name === 'omnibase' && p.source === './claude-code-plugin'));
 
   const claudeManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'claude-code-plugin', '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.equal(claudeManifest.name, 'ortak-beyin');
+  assert.equal(claudeManifest.name, 'omnibase');
 
   const claudeMcp = JSON.parse(fs.readFileSync(path.join(ROOT, 'claude-code-plugin', '.mcp.json'), 'utf8'));
-  assert.ok(claudeMcp.mcpServers['ortak-beyin']);
+  assert.ok(claudeMcp.mcpServers.omnibase);
   assert.equal(
-    claudeMcp.mcpServers['ortak-beyin'].args.some((a) => String(a).includes('..')),
+    claudeMcp.mcpServers.omnibase.args.some((a) => String(a).includes('..')),
     false,
     '.mcp.json must use absolute path so cached Marketplace installs resolve server/mcp-server.js'
   );
@@ -175,19 +179,19 @@ test('UI 6. Claude Code Marketplace, plugin bundles, hooks, and commands are val
   assert.ok(Array.isArray(claudeHooks.hooks.SessionStart));
   assert.ok(Array.isArray(claudeHooks.hooks.PreCompact));
 
-  const hookJs = path.join(ROOT, 'claude-code-plugin', 'hooks', 'ortak-beyin-hook.js');
+  const hookJs = path.join(ROOT, 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
   execFileSync(process.execPath, ['--check', hookJs], { stdio: 'pipe' });
   execFileSync(process.execPath, ['--check', path.join(ROOT, 'server', 'code-indexer.js')], { stdio: 'pipe' });
 
   for (const cmd of ['beyin.md', 'karar.md', 'checkpoint.md', 'soru.md']) {
     assert.ok(fs.existsSync(path.join(ROOT, 'claude-code-plugin', 'commands', cmd)), `Missing command ${cmd}`);
   }
-  assert.ok(fs.existsSync(path.join(ROOT, 'claude-code-plugin', 'skills', 'ortak-beyin-memory', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'claude-code-plugin', 'skills', 'omnibase-memory', 'SKILL.md')));
 
-  const agyManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'ortak-beyin', 'plugin.json'), 'utf8'));
-  assert.equal(agyManifest.name, 'ortak-beyin');
-  const agyMcp = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'ortak-beyin', 'mcp_config.json'), 'utf8'));
-  assert.ok(agyMcp.mcpServers['ortak-beyin']);
-  assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'ortak-beyin', 'rules', 'AGENTS.md')));
-  assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'ortak-beyin', 'skills', 'ortak-beyin-code-memory', 'SKILL.md')));
+  const agyManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'plugin.json'), 'utf8'));
+  assert.equal(agyManifest.name, 'omnibase');
+  const agyMcp = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'mcp_config.json'), 'utf8'));
+  assert.ok(agyMcp.mcpServers.omnibase);
+  assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'rules', 'AGENTS.md')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'skills', 'omnibase-code-memory', 'SKILL.md')));
 });

@@ -271,7 +271,7 @@
           title: document.title || `${SOURCE} Sohbeti`,
         });
         if (res.ok && res.data && res.data.updated) {
-          showToast(`Ortak Beyin güncellendi (+${res.data.factsProcessed})`);
+          showToast(`OmniBase güncellendi (+${res.data.factsProcessed})`);
         }
       }
     }
@@ -326,7 +326,7 @@
     if (pillDotEl) pillDotEl.className = `cv-dot ${online ? 'online' : 'offline'}`;
     updateStatusLine(online
       ? `Bağlı · ${health.data?.stats?.activeFactsCount || 0} hafıza kaydı`
-      : 'Sunucu kapalı (Ortak Beyin uygulamasını aç)');
+      : 'Sunucu kapalı (OmniBase uygulamasını aç)');
 
     if (online && projectSelectEl) {
       const projRes = await sendApi('/api/projects', 'GET');
@@ -349,7 +349,7 @@
     pillDotEl = document.createElement('span');
     pillDotEl.className = 'cv-dot';
     const pillLabel = document.createElement('span');
-    pillLabel.textContent = 'Ortak Beyin';
+    pillLabel.textContent = 'OmniBase';
     pill.append(pillDotEl, pillLabel);
 
     const panel = document.createElement('div');
@@ -364,7 +364,7 @@
     dotEl.className = 'cv-dot';
     dotEl.id = 'cv-panel-dot';
     const titleText = document.createElement('span');
-    titleText.textContent = `Ortak Beyin (${SOURCE.toUpperCase()})`;
+    titleText.textContent = `OmniBase (${SOURCE.toUpperCase()})`;
     titleWrap.append(dotEl, titleText);
 
     const closeBtn = document.createElement('button');
