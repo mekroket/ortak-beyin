@@ -2,39 +2,59 @@
 declare(strict_types=1);
 
 /**
- * OmniBase Cloud — Zero-Dependency PHP 8 + PDO MySQL Sync & Mobile PWA API
- * Works on standard cPanel shared hosting without Node.js.
+ * OmniBase Cloud — Hardened PHP 8 + PDO MySQL Sync & Full Web/PWA API
+ *
+ * Security controls:
+ *  - Server-side revocable sessions in MySQL (ob_sessions, 256-bit random token stored as SHA-256)
+ *  - HttpOnly + Secure + SameSite=Strict session cookie
+ *  - Per-session CSRF token validation (X-CSRF-Token) + Same-Origin check on all mutating calls
+ *  - Password hashing (password_verify supporting Argon2id/bcrypt) + timing-safe fallback
+ *  - Optional RFC 6238 TOTP 2FA support (Google Authenticator / Authy)
+ *  - IP-based brute-force rate limiting & 15-minute lockout (ob_auth_attempts)
+ *  - Security audit log (ob_audit_log) + "Logout All Devices" revocation
+ *  - Path traversal guard, PDO prepared statements (emulation disabled), strict no-store API headers
  */
 
+header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, private');
+header('Pragma: no-cache');
 header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: strict-origin-when-cross-origin');
 
 $configFile = __DIR__ . '/config.php';
 if (!is_file($configFile)) {
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'config.php bulunamadı. config.example.php dosyasını config.php olarak kopyalayın.']);
+    http_response_code(503);
+    echo json_encode(['ok' => false, 'error' => 'Sunucu yapılandırması eksik']);
     exit;
 }
 
 $config = require $configFile;
 $cookieName = 'omnibase_cloud_session';
-$sessionTtl = 60 * 60 * 24 * 30; // 30 days
+$sessionTtl = 60 * 60 * 24 * 14; // 14 days sliding session
+$maxAttempts = 5;
+$lockoutSeconds = 15 * 60; // 15 minutes
 
-// CORS for local OmniBase desktop app (127.0.0.1 / localhost) & own domain
+// CORS: allow ONLY own domain or local OmniBase desktop app (for Bearer sync)
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$hostHeader = preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''));
 if ($origin !== '') {
-    $host = $_SERVER['HTTP_HOST'] ?? '';
     $isLocal = (bool) preg_match('/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i', $origin);
-    $originHost = parse_url($origin, PHP_URL_HOST) ?: '';
-    $isSameDomain = $originHost !== '' && strcasecmp($originHost, preg_replace('/:\d+$/', '', $host)) === 0;
+    $originHost = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
+    $isSameDomain = $originHost !== '' && strcasecmp($originHost, $hostHeader) === 0;
     if ($isLocal || $isSameDomain) {
         header('Access-Control-Allow-Origin: ' . $origin);
         header('Access-Control-Allow-Credentials: true');
         header('Vary: Origin');
+    } else {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'İzin verilmeyen Origin']);
+        exit;
     }
 }
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token');
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     http_response_code(204);
@@ -54,8 +74,35 @@ function readJsonBody(): array
     if ($raw === false || trim($raw) === '') {
         return [];
     }
+    if (strlen($raw) > 32 * 1024 * 1024) {
+        sendJson(413, ['ok' => false, 'error' => 'İstek boyutu çok büyük']);
+    }
     $decoded = json_decode($raw, true);
     return is_array($decoded) ? $decoded : [];
+}
+
+function getClientIp(): string
+{
+    return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+}
+
+function maskIp(string $ip): string
+{
+    if (strpos($ip, ':') !== false) {
+        $parts = explode(':', $ip);
+        return implode(':', array_slice($parts, 0, 3)) . ':****';
+    }
+    $parts = explode('.', $ip);
+    if (count($parts) === 4) {
+        return $parts[0] . '.' . $parts[1] . '.*.*';
+    }
+    return 'masked';
+}
+
+function hashSecret(string $value, array $config): string
+{
+    $pepper = (string) ($config['session_secret'] ?? $config['sync_token'] ?? 'omnibase');
+    return hash_hmac('sha256', $value, $pepper);
 }
 
 function getBearerToken(): string
@@ -78,42 +125,70 @@ function getBearerToken(): string
     return '';
 }
 
-function createSessionToken(string $secret, int $ttl): string
+function verifyPassword(string $candidate, array $config): bool
 {
-    $exp = time() + $ttl;
-    $nonce = bin2hex(random_bytes(12));
-    $payload = $exp . '.' . $nonce;
-    $sig = hash_hmac('sha256', $payload, $secret);
-    return $payload . '.' . $sig;
+    if ($candidate === '') return false;
+    $hash = (string) ($config['auth_password_hash'] ?? '');
+    if ($hash !== '') {
+        return password_verify($candidate, $hash);
+    }
+    $plain = (string) ($config['auth_password'] ?? '');
+    return $plain !== '' && hash_equals($plain, $candidate);
 }
 
-function verifySessionToken(string $token, string $secret): bool
+function verifyTotp(string $base32Secret, string $code): bool
 {
-    $parts = explode('.', $token);
-    if (count($parts) !== 3) {
-        return false;
-    }
-    [$expStr, $nonce, $sig] = $parts;
-    if (!ctype_digit($expStr) || (int) $expStr < time()) {
-        return false;
-    }
-    $expected = hash_hmac('sha256', $expStr . '.' . $nonce, $secret);
-    return hash_equals($expected, $sig);
-}
+    $cleanCode = preg_replace('/\s+/', '', $code);
+    if (!preg_match('/^\d{6}$/', $cleanCode)) return false;
 
-function isAuthenticated(array $config, string $cookieName): bool
-{
-    $bearer = getBearerToken();
-    $syncToken = (string) ($config['sync_token'] ?? '');
-    if ($bearer !== '' && $syncToken !== '' && hash_equals($syncToken, $bearer)) {
-        return true;
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $secret = strtoupper(preg_replace('/[^A-Z2-7]/i', '', $base32Secret));
+    if ($secret === '') return false;
+
+    $bits = '';
+    for ($i = 0, $len = strlen($secret); $i < $len; $i++) {
+        $val = strpos($alphabet, $secret[$i]);
+        if ($val === false) return false;
+        $bits .= str_pad(decbin($val), 5, '0', STR_PAD_LEFT);
     }
-    $cookie = (string) ($_COOKIE[$cookieName] ?? '');
-    $secret = (string) ($config['session_secret'] ?? $syncToken);
-    if ($cookie !== '' && $secret !== '' && verifySessionToken($cookie, $secret)) {
-        return true;
+    $key = '';
+    for ($i = 0; $i + 8 <= strlen($bits); $i += 8) {
+        $key .= chr(bindec(substr($bits, $i, 8)));
+    }
+
+    $timeSlice = (int) floor(time() / 30);
+    for ($drift = -1; $drift <= 1; $drift++) {
+        $counter = pack('N*', 0) . pack('N*', $timeSlice + $drift);
+        $hmac = hash_hmac('sha1', $counter, $key, true);
+        $offset = ord(substr($hmac, -1)) & 0x0F;
+        $bin = (
+            ((ord($hmac[$offset]) & 0x7F) << 24) |
+            ((ord($hmac[$offset + 1]) & 0xFF) << 16) |
+            ((ord($hmac[$offset + 2]) & 0xFF) << 8) |
+            (ord($hmac[$offset + 3]) & 0xFF)
+        );
+        $otp = str_pad((string) ($bin % 1000000), 6, '0', STR_PAD_LEFT);
+        if (hash_equals($otp, $cleanCode)) {
+            return true;
+        }
     }
     return false;
+}
+
+function normalizeRelPath(string $relPath): string
+{
+    $cleaned = str_replace('\\', '/', trim($relPath));
+    $cleaned = ltrim($cleaned, '/');
+    if ($cleaned === '' || strpos($cleaned, "\0") !== false) {
+        sendJson(400, ['ok' => false, 'error' => 'Geçersiz dosya yolu']);
+    }
+    $parts = array_values(array_filter(explode('/', $cleaned), fn($p) => $p !== '' && $p !== '.'));
+    foreach ($parts as $p) {
+        if ($p === '..' || strlen($p) > 180) {
+            sendJson(400, ['ok' => false, 'error' => 'Geçersiz dosya yolu']);
+        }
+    }
+    return implode('/', $parts);
 }
 
 function connectDb(array $dbConfig): PDO
@@ -219,83 +294,274 @@ function ensureSchema(PDO $pdo): void
             meta_value TEXT NOT NULL,
             updated_at VARCHAR(64) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        "CREATE TABLE IF NOT EXISTS ob_sessions (
+            token_hash CHAR(64) NOT NULL PRIMARY KEY,
+            csrf_token CHAR(64) NOT NULL,
+            ip_masked VARCHAR(64) NOT NULL,
+            ua_summary VARCHAR(160) NOT NULL,
+            created_at INT NOT NULL,
+            last_seen_at INT NOT NULL,
+            expires_at INT NOT NULL,
+            INDEX idx_ob_sess_exp (expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        "CREATE TABLE IF NOT EXISTS ob_auth_attempts (
+            ip_hash CHAR(64) NOT NULL PRIMARY KEY,
+            fail_count INT NOT NULL DEFAULT 0,
+            first_fail_at INT NOT NULL,
+            locked_until INT NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        "CREATE TABLE IF NOT EXISTS ob_audit_log (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            event_type VARCHAR(64) NOT NULL,
+            ip_masked VARCHAR(64) NOT NULL,
+            ua_summary VARCHAR(160) NOT NULL,
+            detail VARCHAR(255) NULL,
+            created_at VARCHAR(64) NOT NULL,
+            INDEX idx_ob_audit_time (id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
     ];
     foreach ($ddls as $sql) {
         $pdo->exec($sql);
     }
 }
 
+function logAudit(PDO $pdo, string $eventType, string $detail = ''): void
+{
+    $ipMasked = maskIp(getClientIp());
+    $ua = substr(preg_replace('/[\r\n\t]+/', ' ', (string) ($_SERVER['HTTP_USER_AGENT'] ?? 'unknown')), 0, 155);
+    $stmt = $pdo->prepare('INSERT INTO ob_audit_log (event_type, ip_masked, ua_summary, detail, created_at) VALUES (?, ?, ?, ?, ?)');
+    $stmt->execute([$eventType, $ipMasked, $ua, substr($detail, 0, 250), gmdate('Y-m-d\TH:i:s\Z')]);
+    // Keep last 200 entries
+    $pdo->exec('DELETE FROM ob_audit_log WHERE id NOT IN (SELECT id FROM (SELECT id FROM ob_audit_log ORDER BY id DESC LIMIT 200) t)');
+}
+
+function getAuthContext(PDO $pdo, array $config, string $cookieName): array
+{
+    // 1. Bearer sync token (Local OmniBase desktop sync)
+    $bearer = getBearerToken();
+    $syncToken = (string) ($config['sync_token'] ?? '');
+    if ($bearer !== '' && $syncToken !== '' && hash_equals($syncToken, $bearer)) {
+        return ['authenticated' => true, 'mode' => 'bearer', 'csrfToken' => null, 'sessionHash' => null];
+    }
+
+    // 2. Server-side revocable session cookie (Web / Mobile PWA)
+    $cookie = (string) ($_COOKIE[$cookieName] ?? '');
+    if ($cookie !== '' && strlen($cookie) >= 32) {
+        $tokenHash = hash('sha256', $cookie);
+        $stmt = $pdo->prepare('SELECT token_hash, csrf_token, expires_at FROM ob_sessions WHERE token_hash = ? LIMIT 1');
+        $stmt->execute([$tokenHash]);
+        $row = $stmt->fetch();
+        if ($row && (int) $row['expires_at'] > time()) {
+            $pdo->prepare('UPDATE ob_sessions SET last_seen_at = ? WHERE token_hash = ?')->execute([time(), $tokenHash]);
+            return [
+                'authenticated' => true,
+                'mode' => 'cookie',
+                'csrfToken' => (string) $row['csrf_token'],
+                'sessionHash' => $tokenHash,
+            ];
+        }
+    }
+
+    return ['authenticated' => false, 'mode' => 'none', 'csrfToken' => null, 'sessionHash' => null];
+}
+
+function enforceCsrfIfCookie(array $auth, string $hostHeader): void
+{
+    if ($auth['mode'] !== 'cookie') {
+        return; // Bearer API calls are not vulnerable to cookie CSRF
+    }
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '') {
+        $originHost = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
+        if ($originHost === '' || strcasecmp($originHost, $hostHeader) !== 0) {
+            sendJson(403, ['ok' => false, 'error' => 'CSRF koruma engeli (Origin uyuşmuyor)']);
+        }
+    }
+    $clientCsrf = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    $expectedCsrf = (string) ($auth['csrfToken'] ?? '');
+    if ($clientCsrf === '' || $expectedCsrf === '' || !hash_equals($expectedCsrf, $clientCsrf)) {
+        sendJson(403, ['ok' => false, 'error' => 'Geçersiz CSRF anahtarı, sayfayı yenileyin']);
+    }
+}
+
+function setSessionCookie(string $cookieName, string $value, int $expires): void
+{
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    setcookie($cookieName, $value, [
+        'expires' => $expires,
+        'path' => '/',
+        'secure' => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Strict',
+    ]);
+}
+
 $route = trim((string) ($_GET['route'] ?? 'health'), '/');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 try {
-    // Public routes
+    $pdo = connectDb($config['db'] ?? []);
+    // Prune expired sessions occasionally
+    $pdo->prepare('DELETE FROM ob_sessions WHERE expires_at < ?')->execute([time()]);
+
+    // Minimal public health endpoint (never exposes DB errors or internals)
+    if ($route === 'health' && $method === 'GET') {
+        $pdo->query('SELECT 1');
+        sendJson(200, [
+            'ok' => true,
+            'name' => 'OmniBase Cloud',
+            'dbConnected' => true,
+            'authRequired' => true,
+        ]);
+    }
+
+    $auth = getAuthContext($pdo, $config, $cookieName);
+    $totpEnabled = trim((string) ($config['totp_secret'] ?? '')) !== '';
+
     if ($route === 'auth/status' && $method === 'GET') {
         sendJson(200, [
             'ok' => true,
             'authRequired' => true,
-            'authenticated' => isAuthenticated($config, $cookieName),
+            'authenticated' => $auth['authenticated'],
+            'totpRequired' => $totpEnabled,
+            'csrfToken' => $auth['authenticated'] ? $auth['csrfToken'] : null,
             'domain' => $config['domain'] ?? 'omnibase.com.tr',
         ]);
     }
 
     if ($route === 'auth/login' && $method === 'POST') {
-        $body = readJsonBody();
-        $pw = trim((string) ($body['password'] ?? ''));
-        $expectedPw = (string) ($config['auth_password'] ?? '');
-        $syncToken = (string) ($config['sync_token'] ?? '');
-        $valid = ($expectedPw !== '' && hash_equals($expectedPw, $pw))
-            || ($syncToken !== '' && hash_equals($syncToken, $pw));
-        if (!$valid) {
-            sendJson(401, ['ok' => false, 'error' => 'Hatalı şifre']);
+        $ipHash = hashSecret(getClientIp(), $config);
+        $now = time();
+
+        // Check brute-force lockout
+        $attStmt = $pdo->prepare('SELECT fail_count, first_fail_at, locked_until FROM ob_auth_attempts WHERE ip_hash = ?');
+        $attStmt->execute([$ipHash]);
+        $att = $attStmt->fetch();
+        if ($att && (int) $att['locked_until'] > $now) {
+            $retryAfter = (int) $att['locked_until'] - $now;
+            header('Retry-After: ' . $retryAfter);
+            sendJson(429, [
+                'ok' => false,
+                'error' => sprintf('Çok fazla hatalı deneme. %d dakika sonra tekrar deneyin.', (int) ceil($retryAfter / 60)),
+                'retryAfter' => $retryAfter,
+            ]);
         }
-        $secret = (string) ($config['session_secret'] ?? $syncToken);
-        $token = createSessionToken($secret, $sessionTtl);
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-        setcookie($cookieName, $token, [
-            'expires' => time() + $sessionTtl,
-            'path' => '/',
-            'secure' => $isHttps,
-            'httponly' => true,
-            'samesite' => 'Lax',
+
+        $body = readJsonBody();
+        $pw = (string) ($body['password'] ?? '');
+        $totpCode = trim((string) ($body['totp'] ?? ''));
+
+        $pwOk = verifyPassword($pw, $config);
+        $totpOk = !$totpEnabled || verifyTotp((string) $config['totp_secret'], $totpCode);
+
+        if (!$pwOk || !$totpOk) {
+            usleep(350000); // 350ms anti-brute-force delay
+            $failCount = ($att && ($now - (int) $att['first_fail_at']) < $lockoutSeconds)
+                ? ((int) $att['fail_count'] + 1)
+                : 1;
+            $firstFail = ($att && ($now - (int) $att['first_fail_at']) < $lockoutSeconds)
+                ? (int) $att['first_fail_at']
+                : $now;
+            $lockedUntil = ($failCount >= $maxAttempts) ? ($now + $lockoutSeconds) : 0;
+
+            $pdo->prepare(
+                'INSERT INTO ob_auth_attempts (ip_hash, fail_count, first_fail_at, locked_until)
+                 VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE fail_count = VALUES(fail_count), first_fail_at = VALUES(first_fail_at), locked_until = VALUES(locked_until)'
+            )->execute([$ipHash, $failCount, $firstFail, $lockedUntil]);
+
+            logAudit($pdo, $lockedUntil > 0 ? 'login_lockout' : 'login_failed', !$pwOk ? 'Hatalı şifre' : 'Hatalı 2FA kodu');
+
+            if ($lockedUntil > 0) {
+                header('Retry-After: ' . $lockoutSeconds);
+                sendJson(429, ['ok' => false, 'error' => '5 hatalı deneme nedeniyle IP 15 dakika kilitlendi.']);
+            }
+            $remaining = $maxAttempts - $failCount;
+            sendJson(401, [
+                'ok' => false,
+                'error' => (!$pwOk ? 'Hatalı şifre' : 'Hatalı 2FA doğrulama kodu') . " (Kalan deneme: {$remaining})",
+            ]);
+        }
+
+        // Reset failed attempts & issue fresh revocable session
+        $pdo->prepare('DELETE FROM ob_auth_attempts WHERE ip_hash = ?')->execute([$ipHash]);
+
+        $rawToken = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $rawToken);
+        $csrfToken = bin2hex(random_bytes(32));
+        $expiresAt = $now + $sessionTtl;
+        $ua = substr(preg_replace('/[\r\n\t]+/', ' ', (string) ($_SERVER['HTTP_USER_AGENT'] ?? 'unknown')), 0, 155);
+
+        $pdo->prepare(
+            'INSERT INTO ob_sessions (token_hash, csrf_token, ip_masked, ua_summary, created_at, last_seen_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$tokenHash, $csrfToken, maskIp(getClientIp()), $ua, $now, $now, $expiresAt]);
+
+        setSessionCookie($cookieName, $rawToken, $expiresAt);
+        logAudit($pdo, 'login_success', 'Web/PWA oturumu açıldı');
+
+        sendJson(200, [
+            'ok' => true,
+            'authenticated' => true,
+            'csrfToken' => $csrfToken,
         ]);
-        sendJson(200, ['ok' => true, 'authenticated' => true]);
     }
 
     if ($route === 'auth/logout' && $method === 'POST') {
-        setcookie($cookieName, '', ['expires' => time() - 3600, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
+        if ($auth['authenticated'] && $auth['sessionHash']) {
+            enforceCsrfIfCookie($auth, $hostHeader);
+            $pdo->prepare('DELETE FROM ob_sessions WHERE token_hash = ?')->execute([$auth['sessionHash']]);
+            logAudit($pdo, 'logout', 'Oturum kapatıldı');
+        }
+        setSessionCookie($cookieName, '', time() - 3600);
         sendJson(200, ['ok' => true]);
     }
 
-    if ($route === 'health' && $method === 'GET') {
-        $dbOk = false;
-        $dbErr = null;
-        try {
-            $pdo = connectDb($config['db'] ?? []);
-            $pdo->query('SELECT 1');
-            $dbOk = true;
-        } catch (Throwable $e) {
-            $dbErr = $e->getMessage();
-        }
-        sendJson(200, [
-            'ok' => $dbOk,
-            'name' => 'OmniBase Cloud',
-            'domain' => $config['domain'] ?? 'omnibase.com.tr',
-            'storage' => 'mysql',
-            'dbConnected' => $dbOk,
-            'dbError' => $dbErr,
-            'authRequired' => true,
-        ]);
-    }
-
-    // All remaining routes require authentication (session cookie or Bearer sync_token)
-    if (!isAuthenticated($config, $cookieName)) {
+    // -------------------------------------------------------------------------
+    // ALL ROUTES BELOW REQUIRE AUTHENTICATION
+    // -------------------------------------------------------------------------
+    if (!$auth['authenticated']) {
         sendJson(401, ['ok' => false, 'error' => 'Oturum gerekli', 'authRequired' => true]);
     }
 
-    $pdo = connectDb($config['db'] ?? []);
+    if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        enforceCsrfIfCookie($auth, $hostHeader);
+    }
+
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+
+    if ($route === 'auth/logout-all' && $method === 'POST') {
+        $pdo->exec('DELETE FROM ob_sessions');
+        logAudit($pdo, 'logout_all', 'Tüm cihazlardaki oturumlar sonlandırıldı');
+        setSessionCookie($cookieName, '', time() - 3600);
+        sendJson(200, ['ok' => true]);
+    }
+
+    if ($route === 'security/overview' && $method === 'GET') {
+        $sessions = $pdo->query('SELECT token_hash, ip_masked, ua_summary, created_at, last_seen_at, expires_at FROM ob_sessions ORDER BY last_seen_at DESC')->fetchAll();
+        $safeSessions = array_map(function ($s) use ($auth) {
+            return [
+                'id' => substr((string) $s['token_hash'], 0, 12),
+                'current' => $auth['sessionHash'] && hash_equals((string) $s['token_hash'], (string) $auth['sessionHash']),
+                'ip' => $s['ip_masked'],
+                'ua' => $s['ua_summary'],
+                'createdAt' => gmdate('Y-m-d\TH:i:s\Z', (int) $s['created_at']),
+                'lastSeenAt' => gmdate('Y-m-d\TH:i:s\Z', (int) $s['last_seen_at']),
+            ];
+        }, $sessions);
+        $logs = $pdo->query('SELECT event_type, ip_masked, ua_summary, detail, created_at FROM ob_audit_log ORDER BY id DESC LIMIT 40')->fetchAll();
+        sendJson(200, [
+            'ok' => true,
+            'totpEnabled' => $totpEnabled,
+            'passwordHashed' => trim((string) ($config['auth_password_hash'] ?? '')) !== '',
+            'sessions' => $safeSessions,
+            'auditLogs' => $logs,
+        ]);
+    }
 
     // -------------------------------------------------------------------------
     // SYNC PUSH (Local OmniBase -> MySQL Cloud Backup)
@@ -343,6 +609,7 @@ try {
             foreach (($body['notes'] ?? []) as $n) {
                 $relPath = (string) ($n['rel_path'] ?? $n['path'] ?? '');
                 if ($relPath === '') continue;
+                $relPath = normalizeRelPath($relPath);
                 $content = (string) ($n['content'] ?? '');
                 $stmtNote->execute([
                     $relPath,
@@ -387,10 +654,8 @@ try {
                 "INSERT INTO ob_conversations (id, external_id, source_ai, title, project_slug, summary, messages_json, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   title = VALUES(title),
-                   project_slug = VALUES(project_slug),
-                   summary = VALUES(summary),
-                   messages_json = VALUES(messages_json),
+                   title = VALUES(title), project_slug = VALUES(project_slug),
+                   summary = VALUES(summary), messages_json = VALUES(messages_json),
                    updated_at = GREATEST(updated_at, VALUES(updated_at))"
             );
             foreach (($body['conversations'] ?? []) as $c) {
@@ -462,12 +727,11 @@ try {
                 $counts['codeCheckpoints']++;
             }
 
-            $stmtMeta = $pdo->prepare(
+            $pdo->prepare(
                 "INSERT INTO ob_sync_meta (meta_key, meta_value, updated_at)
                  VALUES ('last_push_at', ?, ?)
                  ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value), updated_at = VALUES(updated_at)"
-            );
-            $stmtMeta->execute([$nowIso, $nowIso]);
+            )->execute([$nowIso, $nowIso]);
 
             $pdo->commit();
         } catch (Throwable $e) {
@@ -475,6 +739,7 @@ try {
             throw $e;
         }
 
+        logAudit($pdo, 'sync_push', sprintf('%d not, %d hafıza, %d sohbet', $counts['notes'], $counts['facts'], $counts['conversations']));
         sendJson(200, ['ok' => true, 'counts' => $counts, 'syncedAt' => $nowIso]);
     }
 
@@ -510,13 +775,13 @@ try {
     }
 
     // -------------------------------------------------------------------------
-    // MOBILE PWA ENDPOINTS
+    // FULL WEB / MOBILE PWA ENDPOINTS
     // -------------------------------------------------------------------------
     if ($route === 'bootstrap' && $method === 'GET') {
         $projects = $pdo->query('SELECT slug, name, description, status FROM ob_projects ORDER BY name ASC')->fetchAll();
         $notes = $pdo->query('SELECT rel_path, title, project_slug, updated_at FROM ob_notes ORDER BY updated_at DESC')->fetchAll();
         $facts = $pdo->query("SELECT id, category, fact_key, value, project_slug, source_ai, updated_at FROM ob_facts WHERE status = 'active' ORDER BY updated_at DESC")->fetchAll();
-        $conversations = $pdo->query('SELECT id, source_ai, title, project_slug, summary, updated_at FROM ob_conversations ORDER BY updated_at DESC LIMIT 200')->fetchAll();
+        $conversations = $pdo->query('SELECT id, source_ai, title, project_slug, summary, updated_at FROM ob_conversations ORDER BY updated_at DESC LIMIT 250')->fetchAll();
         $codeDecisions = $pdo->query("SELECT id, project_slug, kind, title, rationale, source_tool, updated_at FROM ob_code_decisions WHERE status = 'active' ORDER BY updated_at DESC LIMIT 150")->fetchAll();
         $codeCheckpoints = $pdo->query('SELECT id, project_slug, summary, next_steps_json, source_tool, created_at FROM ob_code_checkpoints ORDER BY created_at DESC LIMIT 80')->fetchAll();
         $metaRow = $pdo->query("SELECT meta_value FROM ob_sync_meta WHERE meta_key = 'last_push_at'")->fetch();
@@ -534,8 +799,7 @@ try {
     }
 
     if ($route === 'note' && $method === 'GET') {
-        $relPath = (string) ($_GET['path'] ?? '');
-        if ($relPath === '') sendJson(400, ['ok' => false, 'error' => 'path gerekli']);
+        $relPath = normalizeRelPath((string) ($_GET['path'] ?? ''));
         $stmt = $pdo->prepare('SELECT * FROM ob_notes WHERE rel_path = ?');
         $stmt->execute([$relPath]);
         $row = $stmt->fetch();
@@ -548,11 +812,13 @@ try {
         $title = trim((string) ($body['title'] ?? ''));
         $content = (string) ($body['content'] ?? '');
         $projectSlug = trim((string) ($body['project_slug'] ?? ''));
-        $relPath = trim((string) ($body['rel_path'] ?? ''));
-        if ($relPath === '') {
-            $slugTitle = preg_replace('/[^a-zA-Z0-9_-]+/', '-', $title ?: 'mobil-not');
+        $rawPath = trim((string) ($body['rel_path'] ?? ''));
+        if ($rawPath === '') {
+            $slugTitle = preg_replace('/[^a-zA-Z0-9_-]+/', '-', $title ?: 'not');
             $slugTitle = trim((string) $slugTitle, '-') ?: ('not-' . time());
             $relPath = '04-Bilgi-Bankasi/' . $slugTitle . '.md';
+        } else {
+            $relPath = normalizeRelPath($rawPath);
         }
         if ($title === '') {
             $title = basename($relPath, '.md');
@@ -569,6 +835,12 @@ try {
         sendJson(200, ['ok' => true, 'rel_path' => $relPath, 'updated_at' => $nowIso]);
     }
 
+    if ($route === 'note' && $method === 'DELETE') {
+        $relPath = normalizeRelPath((string) ($_GET['path'] ?? ''));
+        $pdo->prepare('DELETE FROM ob_notes WHERE rel_path = ?')->execute([$relPath]);
+        sendJson(200, ['ok' => true]);
+    }
+
     if ($route === 'fact' && $method === 'POST') {
         $body = readJsonBody();
         $value = trim((string) ($body['value'] ?? ''));
@@ -577,9 +849,9 @@ try {
         $projectSlug = trim((string) ($body['project_slug'] ?? ''));
         $factKey = trim((string) ($body['fact_key'] ?? ''));
         if ($factKey === '') {
-            $factKey = 'mobil-' . substr(hash('sha256', $value . $nowIso), 0, 12);
+            $factKey = 'web-' . substr(hash('sha256', $value . $nowIso), 0, 12);
         }
-        $id = 'fact_mob_' . bin2hex(random_bytes(8));
+        $id = 'fact_web_' . bin2hex(random_bytes(8));
         $stmt = $pdo->prepare(
             "INSERT INTO ob_facts (id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, 'manual', 0.95, 'active', ?, ?)"
@@ -589,7 +861,7 @@ try {
     }
 
     if ($route === 'conversation' && $method === 'GET') {
-        $id = (string) ($_GET['id'] ?? '');
+        $id = trim((string) ($_GET['id'] ?? ''));
         if ($id === '') sendJson(400, ['ok' => false, 'error' => 'id gerekli']);
         $stmt = $pdo->prepare('SELECT * FROM ob_conversations WHERE id = ?');
         $stmt->execute([$id]);
@@ -601,7 +873,8 @@ try {
         sendJson(200, ['ok' => true, 'conversation' => $row]);
     }
 
-    sendJson(404, ['ok' => false, 'error' => 'Endpoint bulunamadı: ' . $route]);
+    sendJson(404, ['ok' => false, 'error' => 'Endpoint bulunamadı']);
 } catch (Throwable $e) {
-    sendJson(500, ['ok' => false, 'error' => $e->getMessage()]);
+    // Never leak internal stack traces or DB credentials to public clients
+    sendJson(500, ['ok' => false, 'error' => 'Sunucu işlem hatası']);
 }

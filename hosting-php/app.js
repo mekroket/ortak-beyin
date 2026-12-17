@@ -1,11 +1,28 @@
 'use strict';
 
 (() => {
+  const { icon } = window.CVIcons;
+
+  const VIEW_TITLES = {
+    editor: 'Notlar',
+    chats: 'Sohbet Arşivi',
+    memory: 'Öğrenilen Hafıza',
+    code: 'Kod Projeleri',
+    security: 'Güvenlik & Oturumlar',
+  };
+
   const state = {
-    tab: 'notes',
+    view: 'editor',
+    editorMode: 'preview',
     theme: localStorage.getItem('ob_cloud_theme') || 'dark',
-    project: 'all',
-    query: '',
+    csrfToken: null,
+    activeProject: 'all',
+    chatSourceFilter: 'all',
+    chatQuery: '',
+    factQuery: '',
+    selectedChatId: null,
+    currentNotePath: '',
+    dirty: false,
     data: {
       lastSyncAt: null,
       projects: [],
@@ -15,34 +32,40 @@
       codeDecisions: [],
       codeCheckpoints: [],
     },
-    editingPath: '',
+    security: {
+      totpEnabled: false,
+      passwordHashed: false,
+      sessions: [],
+      auditLogs: [],
+    },
   };
 
   function el(id) {
     return document.getElementById(id);
   }
 
-  function toast(msg) {
+  function hydrateIcons() {
+    document.querySelectorAll('[data-icon]').forEach((node) => {
+      const name = node.getAttribute('data-icon');
+      const size = Number(node.getAttribute('data-size') || 15);
+      node.innerHTML = icon(name, size);
+    });
+  }
+
+  function showToast(msg) {
     const t = el('toast');
     t.textContent = msg;
     t.classList.remove('hidden');
-    clearTimeout(toast._t);
-    toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => t.classList.add('hidden'), 2800);
   }
 
-  async function api(route, opts = {}) {
-    const url = `/api.php?route=${encodeURIComponent(route)}${opts.qs ? '&' + opts.qs : ''}`;
-    const res = await fetch(url, {
-      method: opts.method || 'GET',
-      credentials: 'same-origin',
-      headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
-    const data = await res.json();
-    if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `HTTP ${res.status}`);
-    }
-    return data;
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   function fmtDate(iso) {
@@ -54,54 +77,198 @@
     }
   }
 
-  function matchesFilter(item, textFields) {
-    if (state.project !== 'all' && (item.project_slug || 'genel') !== state.project) {
-      return false;
+  async function api(route, opts = {}) {
+    const method = opts.method || 'GET';
+    const headers = {};
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    if (state.csrfToken && method !== 'GET') {
+      headers['X-CSRF-Token'] = state.csrfToken;
     }
-    if (!state.query) return true;
-    const q = state.query.toLowerCase();
-    return textFields.some((f) => String(f || '').toLowerCase().includes(q));
+    const url = `/api.php?route=${encodeURIComponent(route)}${opts.qs ? '&' + opts.qs : ''}`;
+    const res = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await res.json();
+    if (res.status === 401 && route !== 'auth/login' && route !== 'auth/status') {
+      showAuthGate();
+      throw new Error('Oturum süresi doldu, tekrar giriş yapın');
+    }
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
   }
 
-  function renderProjects() {
-    const sel = el('project-filter');
-    const prev = state.project;
-    sel.innerHTML = '';
-    const allOpt = document.createElement('option');
-    allOpt.value = 'all';
-    allOpt.textContent = 'Tüm Projeler';
-    sel.appendChild(allOpt);
+  // XSS-safe lightweight Markdown renderer
+  function renderMarkdown(md) {
+    const raw = String(md || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+    const codeBlocks = [];
+    let safe = raw.replace(/```([\w-]*)\r?\n([\s\S]*?)```/g, (_, _lang, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`);
+      return `@@CODEBLOCK_${idx}@@`;
+    });
+
+    const lines = safe.split(/\r?\n/);
+    const out = [];
+    let inList = false;
+
+    const inlineFmt = (txt) => {
+      let s = escapeHtml(txt);
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => {
+        return `<span class="wikilink" data-wikilink="${escapeHtml(target)}">${escapeHtml(label || target)}</span>`;
+      });
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      return s;
+    };
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(trimmed);
+        continue;
+      }
+      if (/^###\s+/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<h3>${inlineFmt(trimmed.replace(/^###\s+/, ''))}</h3>`);
+      } else if (/^##\s+/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<h2>${inlineFmt(trimmed.replace(/^##\s+/, ''))}</h2>`);
+      } else if (/^#\s+/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<h1>${inlineFmt(trimmed.replace(/^#\s+/, ''))}</h1>`);
+      } else if (/^>\s?/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<blockquote>${inlineFmt(trimmed.replace(/^>\s?/, ''))}</blockquote>`);
+      } else if (/^[-*]\s+/.test(trimmed)) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${inlineFmt(trimmed.replace(/^[-*]\s+/, ''))}</li>`);
+      } else if (trimmed === '') {
+        if (inList) { out.push('</ul>'); inList = false; }
+      } else {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<p>${inlineFmt(line)}</p>`);
+      }
+    }
+    if (inList) out.push('</ul>');
+
+    let html = out.join('\n');
+    codeBlocks.forEach((block, idx) => {
+      html = html.replace(`@@CODEBLOCK_${idx}@@`, block);
+    });
+    return html || '<p class="muted-xs">Bu not boş.</p>';
+  }
+
+  function setMobileDrawer(open) {
+    const shell = el('app-shell');
+    const backdrop = el('mobile-backdrop');
+    shell.classList.toggle('mobile-drawer-open', Boolean(open));
+    backdrop.classList.toggle('hidden', !open);
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme;
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('ob_cloud_theme', theme);
+    const btn = el('btn-theme-toggle');
+    if (btn) btn.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon', 14);
+  }
+
+  function switchView(viewName) {
+    state.view = viewName;
+    setMobileDrawer(false);
+    el('app-shell').setAttribute('data-view', viewName);
+    document.querySelectorAll('button[data-view]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === viewName);
+    });
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.toggle('active', v.id === `view-${viewName}`);
+    });
+    el('view-title').textContent = VIEW_TITLES[viewName] || 'OmniBase';
+    el('topbar-editor-actions').classList.toggle('hidden', viewName !== 'editor');
+    if (viewName === 'security') loadSecurityOverview();
+  }
+
+  function setEditorMode(mode) {
+    state.editorMode = mode;
+    const body = el('editor-body');
+    body.classList.remove('mode-preview', 'mode-split', 'mode-edit');
+    body.classList.add(`mode-${mode}`);
+    document.querySelectorAll('[data-editor-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.editorMode === mode);
+    });
+  }
+
+  function matchesProject(item) {
+    if (state.activeProject === 'all') return true;
+    return (item.project_slug || 'genel') === state.activeProject;
+  }
+
+  function renderSidebar() {
+    el('nav-badge-notes').textContent = String(state.data.notes.length);
+    el('nav-badge-chats').textContent = String(state.data.conversations.length);
+    el('nav-badge-facts').textContent = String(state.data.facts.length);
+    el('nav-badge-code').textContent = String(state.data.codeDecisions.length + state.data.codeCheckpoints.length);
+
+    el('sync-status-text').textContent = state.data.lastSyncAt
+      ? `Yedek: ${fmtDate(state.data.lastSyncAt)}`
+      : 'Bulut Yedek';
+
+    // Projects list
+    const projBox = el('projects-list');
+    projBox.innerHTML = '';
+    const allBtn = document.createElement('button');
+    allBtn.className = `tree-item${state.activeProject === 'all' ? ' active' : ''}`;
+    allBtn.innerHTML = `${icon('folder', 13)}<span>Tüm Projeler</span>`;
+    allBtn.onclick = () => { state.activeProject = 'all'; renderAllViews(); };
+    projBox.appendChild(allBtn);
+
     for (const p of state.data.projects) {
-      const o = document.createElement('option');
-      o.value = p.slug;
-      o.textContent = p.name;
-      sel.appendChild(o);
+      const btn = document.createElement('button');
+      btn.className = `tree-item${state.activeProject === p.slug ? ' active' : ''}`;
+      btn.innerHTML = `${icon('folder', 13)}<span>${escapeHtml(p.name)}</span>`;
+      btn.onclick = () => { state.activeProject = p.slug; renderAllViews(); };
+      projBox.appendChild(btn);
     }
-    sel.value = prev;
-  }
 
-  function renderNotes() {
-    const list = el('notes-list');
-    const items = state.data.notes.filter((n) => matchesFilter(n, [n.title, n.rel_path, n.project_slug]));
-    el('count-notes').textContent = String(items.length);
-    list.innerHTML = '';
-    if (!items.length) {
-      list.innerHTML = '<div class="empty-state">Henüz not yok veya eşleşen sonuç bulunamadı.</div>';
-      return;
+    // Folder tree for notes
+    const treeBox = el('file-tree');
+    treeBox.innerHTML = '';
+    const notes = state.data.notes.filter(matchesProject);
+    const folders = new Map();
+    for (const n of notes) {
+      const parts = String(n.rel_path || '').split('/');
+      const folder = parts.length > 1 ? parts[0] : 'Kök';
+      if (!folders.has(folder)) folders.set(folder, []);
+      folders.get(folder).push(n);
     }
-    for (const n of items) {
-      const card = document.createElement('div');
-      card.className = 'card';
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = n.title || n.rel_path;
-      const meta = document.createElement('div');
-      meta.className = 'card-meta';
-      meta.textContent = `${n.project_slug || 'genel'} · ${n.rel_path} · ${fmtDate(n.updated_at)}`;
-      card.appendChild(title);
-      card.appendChild(meta);
-      card.onclick = () => openNote(n.rel_path);
-      list.appendChild(card);
+
+    for (const [folderName, list] of folders.entries()) {
+      const fBtn = document.createElement('div');
+      fBtn.className = 'tree-folder-btn';
+      fBtn.innerHTML = `${icon('folder-open', 13)}<span>${escapeHtml(folderName)}</span>`;
+      treeBox.appendChild(fBtn);
+
+      const childWrap = document.createElement('div');
+      childWrap.className = 'tree-children';
+      for (const n of list) {
+        const item = document.createElement('button');
+        item.className = `tree-item${state.currentNotePath === n.rel_path ? ' active' : ''}`;
+        item.innerHTML = `${icon('file-text', 12)}<span>${escapeHtml(n.title || n.rel_path)}</span>`;
+        item.onclick = () => {
+          switchView('editor');
+          openNote(n.rel_path);
+        };
+        childWrap.appendChild(item);
+      }
+      treeBox.appendChild(childWrap);
     }
   }
 
@@ -109,243 +276,348 @@
     try {
       const res = await api('note', { qs: `path=${encodeURIComponent(relPath)}` });
       const n = res.note;
-      state.editingPath = n.rel_path;
+      state.currentNotePath = n.rel_path;
+      state.dirty = false;
       el('note-title-input').value = n.title || '';
-      el('note-path-meta').textContent = n.rel_path;
-      el('note-content-input').value = n.content || '';
-      el('notes-list').classList.add('hidden');
-      el('note-editor-panel').classList.remove('hidden');
+      el('note-path-label').textContent = n.rel_path;
+      el('md-editor').value = n.content || '';
+      el('md-preview').innerHTML = renderMarkdown(n.content || '');
+      el('note-dirty-indicator').classList.add('hidden');
+      renderSidebar();
     } catch (err) {
-      toast(err.message);
+      showToast(err.message);
+    }
+  }
+
+  function startNewNote() {
+    switchView('editor');
+    setEditorMode('edit');
+    state.currentNotePath = '';
+    state.dirty = true;
+    el('note-title-input').value = '';
+    el('note-path-label').textContent = 'Yeni not (kaydedince buluta ve lokale senkronlanır)';
+    el('md-editor').value = '';
+    el('md-preview').innerHTML = '';
+    el('note-dirty-indicator').classList.remove('hidden');
+    el('note-title-input').focus();
+  }
+
+  async function saveCurrentNote() {
+    try {
+      const title = el('note-title-input').value.trim();
+      const content = el('md-editor').value;
+      const res = await api('note', {
+        method: 'POST',
+        body: {
+          rel_path: state.currentNotePath,
+          title,
+          content,
+          project_slug: state.activeProject === 'all' ? '' : state.activeProject,
+        },
+      });
+      state.currentNotePath = res.rel_path;
+      state.dirty = false;
+      el('note-path-label').textContent = res.rel_path;
+      el('note-dirty-indicator').classList.add('hidden');
+      el('md-preview').innerHTML = renderMarkdown(content);
+      showToast('Not kaydedildi');
+      await loadBootstrap();
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
   function renderChats() {
-    const list = el('chats-list');
-    const items = state.data.conversations.filter((c) => matchesFilter(c, [c.title, c.summary, c.source_ai]));
-    el('count-chats').textContent = String(items.length);
-    list.innerHTML = '';
+    const box = el('chats-list');
+    const q = state.chatQuery.toLowerCase();
+    const items = state.data.conversations.filter((c) => {
+      if (!matchesProject(c)) return false;
+      if (state.chatSourceFilter !== 'all' && (c.source_ai || '') !== state.chatSourceFilter) return false;
+      if (q && !`${c.title} ${c.summary}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    box.innerHTML = '';
     if (!items.length) {
-      list.innerHTML = '<div class="empty-state">Yedeklenmiş sohbet bulunamadı.</div>';
+      box.innerHTML = '<div class="empty-state">Eşleşen sohbet yok.</div>';
       return;
     }
     for (const c of items) {
-      const card = document.createElement('div');
-      card.className = 'card';
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = c.title || 'Sohbet';
-      const meta = document.createElement('div');
-      meta.className = 'card-meta';
-      meta.textContent = `${c.source_ai || 'ai'} · ${c.project_slug || 'genel'} · ${fmtDate(c.updated_at)}`;
-      card.appendChild(title);
-      card.appendChild(meta);
-      card.onclick = () => openChat(c.id);
-      list.appendChild(card);
+      const row = document.createElement('div');
+      row.className = `chat-row${state.selectedChatId === c.id ? ' active' : ''}`;
+      const src = ['chatgpt', 'gemini', 'claude'].includes(c.source_ai) ? c.source_ai : 'manual';
+      row.innerHTML = `
+        <div class="chat-row-title">${escapeHtml(c.title || 'Sohbet')}</div>
+        <div class="chat-row-meta">
+          <span class="ai-dot ${src}"></span>
+          <span>${escapeHtml(src)}</span>
+          <span>·</span>
+          <span>${escapeHtml(fmtDate(c.updated_at))}</span>
+        </div>
+      `;
+      row.onclick = () => openChat(c.id);
+      box.appendChild(row);
     }
   }
 
   async function openChat(id) {
     try {
+      state.selectedChatId = id;
+      renderChats();
       const res = await api('conversation', { qs: `id=${encodeURIComponent(id)}` });
       const c = res.conversation;
+      el('chat-detail-empty').classList.add('hidden');
+      el('chat-detail-view').classList.remove('hidden');
+      el('view-chats').querySelector('.split-layout').classList.add('chat-open');
       el('chat-detail-title').textContent = c.title || 'Sohbet';
-      const box = el('chat-messages');
-      box.innerHTML = '';
+      el('chat-detail-meta').textContent = `${c.source_ai || 'ai'} · ${c.project_slug || 'genel'} · ${fmtDate(c.updated_at)}`;
+      const msgBox = el('chat-detail-messages');
+      msgBox.innerHTML = '';
       for (const m of c.messages || []) {
         const div = document.createElement('div');
-        div.className = 'msg';
-        const role = document.createElement('div');
-        role.className = 'msg-role';
-        role.textContent = m.role || 'user';
-        const txt = document.createElement('div');
-        txt.className = 'msg-text';
-        txt.textContent = m.content || '';
-        div.appendChild(role);
-        div.appendChild(txt);
-        box.appendChild(div);
+        div.className = `chat-msg role-${m.role === 'user' ? 'user' : 'assistant'}`;
+        div.innerHTML = `
+          <div class="chat-msg-role">${escapeHtml(m.role || 'user')}</div>
+          <div class="chat-msg-body">${escapeHtml(m.content || '')}</div>
+        `;
+        msgBox.appendChild(div);
       }
-      el('chats-list').classList.add('hidden');
-      el('chat-detail-panel').classList.remove('hidden');
     } catch (err) {
-      toast(err.message);
+      showToast(err.message);
     }
   }
 
   function renderFacts() {
-    const list = el('facts-list');
-    const items = state.data.facts.filter((f) => matchesFilter(f, [f.category, f.fact_key, f.value]));
-    el('count-facts').textContent = String(items.length);
-    list.innerHTML = '';
+    const box = el('facts-container');
+    const q = state.factQuery.toLowerCase();
+    const items = state.data.facts.filter((f) => {
+      if (!matchesProject(f)) return false;
+      if (q && !`${f.category} ${f.fact_key} ${f.value}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    box.innerHTML = '';
     if (!items.length) {
-      list.innerHTML = '<div class="empty-state">Henüz hafıza kaydı yok.</div>';
+      box.innerHTML = '<div class="empty-state">Henüz hafıza kaydı yok.</div>';
       return;
     }
     for (const f of items) {
       const card = document.createElement('div');
-      card.className = 'card';
-      const meta = document.createElement('div');
-      meta.className = 'card-meta';
-      meta.textContent = `${f.category} · ${f.project_slug || 'genel'} · ${f.source_ai || 'manual'}`;
-      const body = document.createElement('div');
-      body.className = 'card-body';
-      body.textContent = f.value;
-      card.appendChild(meta);
-      card.appendChild(body);
-      list.appendChild(card);
+      card.className = 'fact-card';
+      card.innerHTML = `
+        <div class="fact-meta">
+          <span class="cat-tag">${escapeHtml(f.category)}</span>
+          <span>${escapeHtml(f.source_ai || 'manual')} · ${escapeHtml(fmtDate(f.updated_at))}</span>
+        </div>
+        <div class="fact-val">${escapeHtml(f.value)}</div>
+      `;
+      box.appendChild(card);
     }
   }
 
   function renderCode() {
-    const list = el('code-list');
-    const decisions = state.data.codeDecisions.filter((d) => matchesFilter(d, [d.title, d.rationale, d.project_slug]));
-    const checkpoints = state.data.codeCheckpoints.filter((c) => matchesFilter(c, [c.summary, c.project_slug]));
-    el('count-code').textContent = String(decisions.length + checkpoints.length);
-    list.innerHTML = '';
-    if (!decisions.length && !checkpoints.length) {
-      list.innerHTML = '<div class="empty-state">Yedeklenmiş kod kararı veya checkpoint yok.</div>';
-      return;
-    }
-    for (const d of decisions) {
+    const decBox = el('code-decisions-list');
+    const cpBox = el('code-checkpoints-list');
+    const decs = state.data.codeDecisions.filter(matchesProject);
+    const cps = state.data.codeCheckpoints.filter(matchesProject);
+
+    decBox.innerHTML = decs.length ? '' : '<div class="empty-state">Kod kararı yok.</div>';
+    for (const d of decs) {
       const card = document.createElement('div');
       card.className = 'card';
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = `[${d.kind}] ${d.title}`;
-      const meta = document.createElement('div');
-      meta.className = 'card-meta';
-      meta.textContent = `${d.project_slug} · ${d.source_tool || 'manual'} · ${fmtDate(d.updated_at)}`;
-      const body = document.createElement('div');
-      body.className = 'card-body';
-      body.textContent = d.rationale || '';
-      card.appendChild(title);
-      card.appendChild(meta);
-      card.appendChild(body);
-      list.appendChild(card);
+      card.innerHTML = `
+        <div class="fact-meta">
+          <span class="cat-tag">${escapeHtml(d.kind)}</span>
+          <span>${escapeHtml(d.project_slug)} · ${escapeHtml(fmtDate(d.updated_at))}</span>
+        </div>
+        <div class="card-heading">${escapeHtml(d.title)}</div>
+        <div class="muted-xs">${escapeHtml(d.rationale || '')}</div>
+      `;
+      decBox.appendChild(card);
     }
-    for (const cp of checkpoints) {
+
+    cpBox.innerHTML = cps.length ? '' : '<div class="empty-state">Checkpoint yok.</div>';
+    for (const cp of cps) {
       const card = document.createElement('div');
       card.className = 'card';
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = `Checkpoint (${cp.project_slug})`;
-      const meta = document.createElement('div');
-      meta.className = 'card-meta';
-      meta.textContent = `${cp.source_tool || 'manual'} · ${fmtDate(cp.created_at)}`;
-      const body = document.createElement('div');
-      body.className = 'card-body';
-      body.textContent = cp.summary || '';
-      card.appendChild(title);
-      card.appendChild(meta);
-      card.appendChild(body);
-      list.appendChild(card);
+      card.innerHTML = `
+        <div class="fact-meta">
+          <span class="cat-tag">${escapeHtml(cp.project_slug)}</span>
+          <span>${escapeHtml(cp.source_tool || 'manual')} · ${escapeHtml(fmtDate(cp.created_at))}</span>
+        </div>
+        <div class="card-sub-body">${escapeHtml(cp.summary || '')}</div>
+      `;
+      cpBox.appendChild(card);
     }
   }
 
-  function renderAll() {
-    renderProjects();
-    renderNotes();
+  async function loadSecurityOverview() {
+    try {
+      const sec = await api('security/overview');
+      state.security = sec;
+      el('nav-badge-sessions').textContent = String((sec.sessions || []).length);
+
+      el('security-badges').innerHTML = `
+        <div class="sec-badge">
+          <div class="sec-badge-title">Şifre Saklama</div>
+          <div class="sec-badge-val ${sec.passwordHashed ? '' : 'warn'}">${sec.passwordHashed ? 'Bcrypt / Argon2 Hash' : 'Hash Önerilir'}</div>
+        </div>
+        <div class="sec-badge">
+          <div class="sec-badge-title">Oturum Koruması</div>
+          <div class="sec-badge-val">HttpOnly + SameSite=Strict</div>
+        </div>
+        <div class="sec-badge">
+          <div class="sec-badge-title">CSRF &amp; Brute-Force</div>
+          <div class="sec-badge-val">Aktif (5 Hata / 15 dk Kilit)</div>
+        </div>
+        <div class="sec-badge">
+          <div class="sec-badge-title">2FA (TOTP)</div>
+          <div class="sec-badge-val ${sec.totpEnabled ? '' : 'warn'}">${sec.totpEnabled ? 'Aktif' : 'Opsiyonel (Kapalı)'}</div>
+        </div>
+      `;
+
+      const sessBox = el('sessions-list');
+      sessBox.innerHTML = '';
+      for (const s of sec.sessions || []) {
+        const row = document.createElement('div');
+        row.className = 'card';
+        row.innerHTML = `
+          <div class="fact-meta">
+            <span class="cat-tag">${s.current ? 'Bu Cihaz' : 'Diğer Cihaz'}</span>
+            <span>IP: ${escapeHtml(s.ip)} · Son işlem: ${escapeHtml(fmtDate(s.lastSeenAt))}</span>
+          </div>
+          <div class="muted-xs mt-6">${escapeHtml(s.ua)}</div>
+        `;
+        sessBox.appendChild(row);
+      }
+
+      const logBox = el('audit-log-list');
+      logBox.innerHTML = '';
+      for (const l of sec.auditLogs || []) {
+        const row = document.createElement('div');
+        row.className = 'card';
+        row.innerHTML = `
+          <div class="fact-meta">
+            <span class="cat-tag">${escapeHtml(l.event_type)}</span>
+            <span>IP: ${escapeHtml(l.ip_masked)} · ${escapeHtml(fmtDate(l.created_at))}</span>
+          </div>
+          <div class="muted-xs mt-4">${escapeHtml(l.detail || '')}</div>
+        `;
+        logBox.appendChild(row);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function renderAllViews() {
+    renderSidebar();
     renderChats();
     renderFacts();
     renderCode();
-    const pill = el('sync-status-pill');
-    pill.textContent = state.data.lastSyncAt ? `Son yedek: ${fmtDate(state.data.lastSyncAt)}` : 'Bulut Yedek';
   }
 
-  async function loadData() {
+  async function loadBootstrap() {
     const res = await api('bootstrap');
     state.data = res;
-    renderAll();
-  }
-
-  function switchTab(tab) {
-    state.tab = tab;
-    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    el('note-editor-panel').classList.add('hidden');
-    el('notes-list').classList.remove('hidden');
-    el('chat-detail-panel').classList.add('hidden');
-    el('chats-list').classList.remove('hidden');
-  }
-
-  function applyTheme(t) {
-    state.theme = t;
-    document.documentElement.setAttribute('data-theme', t);
-    localStorage.setItem('ob_cloud_theme', t);
-  }
-
-  async function ensureLogin() {
-    const status = await api('auth/status');
-    if (status.authenticated) {
-      el('btn-logout').classList.remove('hidden');
-      return true;
+    renderAllViews();
+    if (!state.currentNotePath && state.data.notes.length > 0) {
+      await openNote(state.data.notes[0].rel_path);
     }
-    el('auth-overlay').classList.remove('hidden');
-    return new Promise((resolve) => {
-      el('auth-form').onsubmit = async (e) => {
-        e.preventDefault();
-        el('auth-error').classList.add('hidden');
-        try {
-          await api('auth/login', { method: 'POST', body: { password: el('auth-password').value } });
-          el('auth-overlay').classList.add('hidden');
-          el('btn-logout').classList.remove('hidden');
-          resolve(true);
-        } catch (err) {
-          el('auth-error').textContent = err.message;
-          el('auth-error').classList.remove('hidden');
-        }
-      };
-    });
   }
 
-  function wire() {
-    document.querySelectorAll('.nav-btn').forEach((b) => {
-      b.onclick = () => switchTab(b.dataset.tab);
+  function openPalette() {
+    el('palette-modal').classList.remove('hidden');
+    el('palette-input').value = '';
+    renderPaletteResults('');
+    setTimeout(() => el('palette-input').focus(), 40);
+  }
+
+  function renderPaletteResults(q) {
+    const query = q.trim().toLowerCase();
+    const box = el('palette-results');
+    box.innerHTML = '';
+    const hits = [];
+    for (const n of state.data.notes) {
+      if (!query || `${n.title} ${n.rel_path}`.toLowerCase().includes(query)) {
+        hits.push({ type: 'Not', label: n.title || n.rel_path, sub: n.rel_path, onClick: () => { switchView('editor'); openNote(n.rel_path); } });
+      }
+    }
+    for (const c of state.data.conversations) {
+      if (!query || `${c.title} ${c.summary}`.toLowerCase().includes(query)) {
+        hits.push({ type: 'Sohbet', label: c.title || 'Sohbet', sub: c.source_ai || '', onClick: () => { switchView('chats'); openChat(c.id); } });
+      }
+    }
+    for (const item of hits.slice(0, 20)) {
+      const div = document.createElement('div');
+      div.className = 'palette-item';
+      div.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="cat-tag">${escapeHtml(item.type)}</span>`;
+      div.onclick = () => {
+        el('palette-modal').classList.add('hidden');
+        item.onClick();
+      };
+      box.appendChild(div);
+    }
+  }
+
+  function showAuthGate(totpRequired = false) {
+    el('app-shell').classList.add('hidden');
+    el('mobile-bottom-nav').classList.add('hidden');
+    el('auth-gate').classList.remove('hidden');
+    el('auth-totp-wrap').classList.toggle('hidden', !totpRequired);
+    setTimeout(() => el('auth-password').focus(), 60);
+  }
+
+  function showAppShell() {
+    el('auth-gate').classList.add('hidden');
+    el('app-shell').classList.remove('hidden');
+    el('mobile-bottom-nav').classList.remove('hidden');
+  }
+
+  function wireEvents() {
+    document.querySelectorAll('button[data-view]').forEach((b) => {
+      b.onclick = () => switchView(b.dataset.view);
     });
-    el('search-input').oninput = (e) => { state.query = e.target.value.trim(); renderAll(); };
-    el('project-filter').onchange = (e) => { state.project = e.target.value; renderAll(); };
-    el('btn-refresh').onclick = () => loadData().then(() => toast('Güncellendi')).catch((e) => toast(e.message));
-    el('btn-theme').onclick = () => applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-    el('btn-logout').onclick = async () => {
-      await api('auth/logout', { method: 'POST' });
-      location.reload();
-    };
-    el('btn-new-note').onclick = () => {
-      state.editingPath = '';
-      el('note-title-input').value = '';
-      el('note-path-meta').textContent = 'Yeni mobil not (bilgisayara otomatik çekilir)';
-      el('note-content-input').value = '';
-      el('notes-list').classList.add('hidden');
-      el('note-editor-panel').classList.remove('hidden');
-    };
-    el('btn-note-back').onclick = () => {
-      el('note-editor-panel').classList.add('hidden');
-      el('notes-list').classList.remove('hidden');
-    };
-    el('btn-note-save').onclick = async () => {
-      try {
-        await api('note', {
-          method: 'POST',
-          body: {
-            rel_path: state.editingPath,
-            title: el('note-title-input').value.trim(),
-            content: el('note-content-input').value,
-            project_slug: state.project === 'all' ? '' : state.project,
-          },
-        });
-        toast('Not buluta kaydedildi');
-        el('note-editor-panel').classList.add('hidden');
-        el('notes-list').classList.remove('hidden');
-        await loadData();
-      } catch (err) {
-        toast(err.message);
+    document.querySelectorAll('[data-editor-mode]').forEach((b) => {
+      b.onclick = () => setEditorMode(b.dataset.editorMode);
+    });
+    el('btn-toggle-left').onclick = () => {
+      const shell = el('app-shell');
+      if (window.innerWidth <= 820) {
+        setMobileDrawer(!shell.classList.contains('mobile-drawer-open'));
+      } else {
+        shell.classList.toggle('left-collapsed');
       }
     };
-    el('btn-chat-back').onclick = () => {
-      el('chat-detail-panel').classList.add('hidden');
-      el('chats-list').classList.remove('hidden');
+    el('mobile-backdrop').onclick = () => setMobileDrawer(false);
+    el('btn-theme-toggle').onclick = () => applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    el('btn-refresh').onclick = () => loadBootstrap().then(() => showToast('Bulut yedeği yenilendi')).catch((e) => showToast(e.message));
+    el('btn-new-note').onclick = startNewNote;
+    el('btn-save-note').onclick = saveCurrentNote;
+    el('btn-palette').onclick = openPalette;
+
+    el('md-editor').oninput = () => {
+      state.dirty = true;
+      el('note-dirty-indicator').classList.remove('hidden');
+      el('md-preview').innerHTML = renderMarkdown(el('md-editor').value);
     };
-    el('btn-new-fact').onclick = () => el('fact-form').classList.toggle('hidden');
+    el('note-title-input').oninput = () => {
+      state.dirty = true;
+      el('note-dirty-indicator').classList.remove('hidden');
+    };
+
+    el('chat-search-input').oninput = (e) => { state.chatQuery = e.target.value; renderChats(); };
+    document.querySelectorAll('[data-chat-source]').forEach((b) => {
+      b.onclick = () => {
+        state.chatSourceFilter = b.dataset.chatSource;
+        document.querySelectorAll('[data-chat-source]').forEach((x) => x.classList.toggle('active', x === b));
+        renderChats();
+      };
+    });
+    el('btn-chat-back').onclick = () => {
+      el('view-chats').querySelector('.split-layout').classList.remove('chat-open');
+    };
+
+    el('fact-search-input').oninput = (e) => { state.factQuery = e.target.value; renderFacts(); };
+    el('btn-toggle-fact-form').onclick = () => el('fact-form').classList.toggle('hidden');
     el('fact-form').onsubmit = async (e) => {
       e.preventDefault();
       try {
@@ -353,16 +625,79 @@
           method: 'POST',
           body: {
             category: el('fact-category').value,
-            value: el('fact-value').value.trim(),
-            project_slug: state.project === 'all' ? '' : state.project,
+            value: el('fact-value-input').value.trim(),
+            project_slug: state.activeProject === 'all' ? '' : state.activeProject,
           },
         });
-        el('fact-value').value = '';
+        el('fact-value-input').value = '';
         el('fact-form').classList.add('hidden');
-        toast('Bilgi buluta eklendi');
-        await loadData();
+        showToast('Bilgi hafızaya eklendi');
+        await loadBootstrap();
       } catch (err) {
-        toast(err.message);
+        showToast(err.message);
+      }
+    };
+
+    el('btn-logout').onclick = async () => {
+      try { await api('auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+      state.csrfToken = null;
+      showAuthGate();
+      showToast('Oturum kapatıldı');
+    };
+
+    el('btn-logout-all').onclick = async () => {
+      if (!confirm('Tüm cihazlardaki aktif oturumlar sonlandırılsın mı?')) return;
+      try {
+        await api('auth/logout-all', { method: 'POST' });
+        state.csrfToken = null;
+        showAuthGate();
+        showToast('Tüm cihazlardan çıkış yapıldı');
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    el('palette-modal').onclick = (e) => {
+      if (e.target === el('palette-modal')) el('palette-modal').classList.add('hidden');
+    };
+    el('palette-input').oninput = (e) => renderPaletteResults(e.target.value);
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openPalette();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.view === 'editor') {
+        e.preventDefault();
+        saveCurrentNote();
+      } else if (e.key === 'Escape') {
+        el('palette-modal').classList.add('hidden');
+      }
+    });
+
+    el('auth-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = el('auth-error');
+      const btn = el('auth-submit-btn');
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const res = await api('auth/login', {
+          method: 'POST',
+          body: {
+            password: el('auth-password').value,
+            totp: el('auth-totp').value.trim(),
+          },
+        });
+        state.csrfToken = res.csrfToken;
+        el('auth-password').value = '';
+        el('auth-totp').value = '';
+        showAppShell();
+        await Promise.all([loadBootstrap(), loadSecurityOverview()]);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
       }
     };
   }
@@ -371,11 +706,22 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+    hydrateIcons();
     applyTheme(state.theme);
-    wire();
-    await ensureLogin();
-    await loadData();
+    wireEvents();
+
+    const status = await api('auth/status');
+    if (status.authenticated) {
+      state.csrfToken = status.csrfToken;
+      showAppShell();
+      await Promise.all([loadBootstrap(), loadSecurityOverview()]);
+    } else {
+      showAuthGate(Boolean(status.totpRequired));
+    }
   }
 
-  boot().catch((err) => toast(err.message));
+  boot().catch((err) => {
+    showAuthGate();
+    showToast(err.message);
+  });
 })();

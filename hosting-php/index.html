@@ -17,111 +17,293 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <img src="/icon.svg" alt="" width="20" height="20" />
-      <span>OmniBase</span>
-      <span class="sync-pill" id="sync-status-pill">Bulut Yedek</span>
-    </div>
-    <div class="topbar-actions">
-      <button id="btn-refresh" class="btn-ghost" title="Yenile">Yenile</button>
-      <button id="btn-theme" class="btn-ghost" title="Tema">Tema</button>
-      <button id="btn-logout" class="btn-ghost hidden" title="Çıkış">Çıkış</button>
-    </div>
-  </header>
-
-  <main class="main-shell">
-    <div class="toolbar">
-      <input id="search-input" type="search" placeholder="Not, sohbet, hafıza veya karar ara..." />
-      <select id="project-filter">
-        <option value="all">Tüm Projeler</option>
-      </select>
-    </div>
-
-    <!-- NOTES VIEW -->
-    <section id="view-notes" class="view active">
-      <div class="section-head">
-        <h2>Notlar <span class="count" id="count-notes">0</span></h2>
-        <button id="btn-new-note" class="btn-primary">Yeni Not</button>
-      </div>
-      <div id="notes-list" class="card-list"></div>
-      <div id="note-editor-panel" class="detail-panel hidden">
-        <div class="detail-head">
-          <button id="btn-note-back" class="btn-ghost">Geri</button>
-          <input id="note-title-input" type="text" placeholder="Not başlığı" />
-          <button id="btn-note-save" class="btn-primary">Kaydet</button>
+  <!-- Full-Screen Pre-Auth Vault Lock (app shell remains completely hidden until authenticated) -->
+  <section id="auth-gate" class="auth-gate">
+    <form id="auth-form" class="auth-card" autocomplete="on">
+      <div class="auth-header">
+        <img src="/icon.svg" alt="" width="28" height="28" />
+        <div>
+          <div class="auth-title">OmniBase</div>
+          <div class="auth-domain">omnibase.com.tr</div>
         </div>
-        <div class="detail-meta" id="note-path-meta"></div>
-        <textarea id="note-content-input" placeholder="Markdown not içeriği..."></textarea>
       </div>
-    </section>
-
-    <!-- CHATS VIEW -->
-    <section id="view-chats" class="view">
-      <div class="section-head">
-        <h2>Sohbet Arşivi <span class="count" id="count-chats">0</span></h2>
+      <p class="auth-desc">Kişisel bilgi tabanına erişmek için kasayı aç. Oturumlar sunucu tarafında doğrulanır ve CSRF/hız sınırlaması ile korunur.</p>
+      <div class="auth-field">
+        <label for="auth-password">Erişim Şifresi</label>
+        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Şifreni gir" required />
       </div>
-      <div id="chats-list" class="card-list"></div>
-      <div id="chat-detail-panel" class="detail-panel hidden">
-        <div class="detail-head">
-          <button id="btn-chat-back" class="btn-ghost">Geri</button>
-          <h3 id="chat-detail-title"></h3>
-        </div>
-        <div id="chat-messages" class="messages-list"></div>
+      <div id="auth-totp-wrap" class="auth-field hidden">
+        <label for="auth-totp">2FA Doğrulama Kodu (6 hane)</label>
+        <input id="auth-totp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" />
       </div>
-    </section>
-
-    <!-- MEMORY VIEW -->
-    <section id="view-memory" class="view">
-      <div class="section-head">
-        <h2>Hafıza <span class="count" id="count-facts">0</span></h2>
-        <button id="btn-new-fact" class="btn-primary">Bilgi Ekle</button>
-      </div>
-      <form id="fact-form" class="inline-form hidden">
-        <select id="fact-category">
-          <option value="genel">Genel</option>
-          <option value="karar">Karar</option>
-          <option value="hedef">Hedef</option>
-          <option value="tercih">Tercih</option>
-          <option value="teknoloji">Teknoloji</option>
-          <option value="kisit">Kısıt</option>
-        </select>
-        <input id="fact-value" type="text" placeholder="Kalıcı bilgi veya not..." required />
-        <button type="submit" class="btn-primary">Kaydet</button>
-      </form>
-      <div id="facts-list" class="card-list"></div>
-    </section>
-
-    <!-- CODE MEMORY VIEW -->
-    <section id="view-code" class="view">
-      <div class="section-head">
-        <h2>Kod Kararları &amp; Checkpointler <span class="count" id="count-code">0</span></h2>
-      </div>
-      <div id="code-list" class="card-list"></div>
-    </section>
-  </main>
-
-  <nav class="bottom-nav" aria-label="Alt Gezinme">
-    <button class="nav-btn active" data-tab="notes">Notlar</button>
-    <button class="nav-btn" data-tab="chats">Sohbet</button>
-    <button class="nav-btn" data-tab="memory">Hafıza</button>
-    <button class="nav-btn" data-tab="code">Kod</button>
-  </nav>
-
-  <div id="auth-overlay" class="auth-overlay hidden">
-    <form id="auth-form" class="auth-card">
-      <div class="auth-brand">
-        <img src="/icon.svg" alt="" width="24" height="24" />
-        <span>OmniBase</span>
-      </div>
-      <p class="auth-sub">omnibase.com.tr bulut yedeğine erişmek için şifreni gir.</p>
-      <input id="auth-password" type="password" autocomplete="current-password" placeholder="Erişim şifresi" required />
       <div id="auth-error" class="auth-error hidden"></div>
-      <button type="submit" class="btn-primary full">Giriş Yap</button>
+      <button type="submit" id="auth-submit-btn" class="btn btn-primary auth-submit">Kasayı Aç</button>
+      <div class="auth-footer-note">HTTPS · HttpOnly SameSite=Strict · Brute-Force Korumalı</div>
     </form>
+  </section>
+
+  <!-- Flagship OmniBase App Shell (revealed strictly after auth verification) -->
+  <div id="app-shell" class="hidden" data-view="editor">
+    <aside id="sidebar-left">
+      <div class="sidebar-header">
+        <div class="app-brand">
+          <img src="/icon.svg" alt="" class="app-logo" width="20" height="20" />
+          <span class="app-name">OmniBase</span>
+        </div>
+        <div class="header-icon-group">
+          <button class="icon-btn" id="btn-palette" title="Hızlı Ara (Ctrl+K)" data-icon="search" data-size="15"></button>
+          <button class="icon-btn" id="btn-new-note" title="Yeni Not (Ctrl+N)" data-icon="plus" data-size="15"></button>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Ana Görünümler">
+        <button class="nav-item active" data-view="editor">
+          <span data-icon="file-text" data-size="15"></span>
+          <span class="nav-label">Notlar</span>
+          <span class="nav-count" id="nav-badge-notes">0</span>
+        </button>
+        <button class="nav-item" data-view="chats">
+          <span data-icon="messages" data-size="15"></span>
+          <span class="nav-label">Sohbetler</span>
+          <span class="nav-count" id="nav-badge-chats">0</span>
+        </button>
+        <button class="nav-item" data-view="memory">
+          <span data-icon="layers" data-size="15"></span>
+          <span class="nav-label">Hafıza</span>
+          <span class="nav-count" id="nav-badge-facts">0</span>
+        </button>
+        <button class="nav-item" data-view="code">
+          <span data-icon="code" data-size="15"></span>
+          <span class="nav-label">Kod Projeleri</span>
+          <span class="nav-count" id="nav-badge-code">0</span>
+        </button>
+        <button class="nav-item" data-view="security">
+          <span data-icon="shield" data-size="15"></span>
+          <span class="nav-label">Güvenlik</span>
+          <span class="nav-count" id="nav-badge-sessions">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-scroll">
+        <div class="sidebar-group">
+          <div class="group-header">
+            <span>PROJELER</span>
+          </div>
+          <div id="projects-list" class="tree-list"></div>
+        </div>
+
+        <div class="sidebar-group">
+          <div class="group-header">
+            <span>KASA DOSYALARI</span>
+          </div>
+          <div id="file-tree" class="tree-list"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="sync-status-pill">
+          <span class="live-dot"></span>
+          <span id="sync-status-text">Bulut Yedek</span>
+        </div>
+        <div class="footer-actions">
+          <button class="icon-btn" id="btn-refresh" title="Yenile" data-icon="refresh" data-size="14"></button>
+          <button class="icon-btn" id="btn-theme-toggle" title="Tema Değiştir" data-icon="sun" data-size="14"></button>
+          <button class="icon-btn" id="btn-logout" title="Oturumu Kapat" data-icon="lock" data-size="14"></button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="btn-toggle-left" title="Kenar Çubuğu" data-icon="panel-left" data-size="15"></button>
+          <span id="view-title" class="view-title">Notlar</span>
+        </div>
+
+        <div class="topbar-right">
+          <div id="topbar-editor-actions" class="action-group">
+            <div class="segmented" role="group" aria-label="Editör Modu">
+              <button class="seg-btn active" data-editor-mode="preview">Oku</button>
+              <button class="seg-btn" data-editor-mode="split">Böl</button>
+              <button class="seg-btn" data-editor-mode="edit">Yaz</button>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-save-note">Kaydet</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="view-container">
+        <!-- View 1: Notes Editor & Live Markdown Preview -->
+        <section id="view-editor" class="view active">
+          <div class="note-meta-bar">
+            <input id="note-title-input" class="note-title-input" type="text" placeholder="Not başlığı..." />
+            <div class="note-meta-sub">
+              <span id="note-path-label" class="mono-xs"></span>
+              <span id="note-dirty-indicator" class="dirty-tag hidden">Kaydedilmedi</span>
+            </div>
+          </div>
+          <div id="editor-body" class="editor-body mode-preview">
+            <div class="editor-pane-raw">
+              <textarea id="md-editor" spellcheck="false" placeholder="Markdown notunu buraya yaz..."></textarea>
+            </div>
+            <div class="editor-pane-preview">
+              <article id="md-preview" class="markdown-body"></article>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 2: Chats Archive (2-Pane) -->
+        <section id="view-chats" class="view">
+          <div class="split-layout">
+            <div class="list-pane">
+              <div class="pane-toolbar">
+                <input id="chat-search-input" type="search" placeholder="Sohbetlerde ara..." />
+                <div class="filter-pills">
+                  <button class="pill active" data-chat-source="all">Tümü</button>
+                  <button class="pill" data-chat-source="chatgpt">ChatGPT</button>
+                  <button class="pill" data-chat-source="gemini">Gemini</button>
+                  <button class="pill" data-chat-source="claude">Claude</button>
+                </div>
+              </div>
+              <div id="chats-list" class="pane-scroll"></div>
+            </div>
+            <div class="detail-pane">
+              <div id="chat-detail-empty" class="empty-state">İncelemek için soldan bir sohbet seç.</div>
+              <div id="chat-detail-view" class="chat-detail hidden">
+                <div class="chat-detail-head">
+                  <button id="btn-chat-back" class="btn btn-sm mobile-only">Geri</button>
+                  <div>
+                    <h2 id="chat-detail-title"></h2>
+                    <div id="chat-detail-meta" class="muted-xs"></div>
+                  </div>
+                </div>
+                <div id="chat-detail-messages" class="chat-messages"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 3: Memory / Learned Facts -->
+        <section id="view-memory" class="view">
+          <div class="page-scroll">
+            <div class="page-head">
+              <div>
+                <h1>Öğrenilen Hafıza</h1>
+                <p class="muted">Yapay zeka oturumlarından ve mobilden eklenen kalıcı bilgilerin.</p>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-toggle-fact-form">Bilgi Ekle</button>
+            </div>
+
+            <form id="fact-form" class="card inline-form hidden">
+              <select id="fact-category" class="styled-select">
+                <option value="genel">Genel</option>
+                <option value="karar">Karar</option>
+                <option value="hedef">Hedef</option>
+                <option value="tercih">Tercih</option>
+                <option value="teknoloji">Teknoloji</option>
+                <option value="kisit">Kısıt</option>
+                <option value="kimlik">Kimlik</option>
+              </select>
+              <input id="fact-value-input" type="text" placeholder="Kalıcı bilgi veya kural yaz..." required />
+              <button type="submit" class="btn btn-primary btn-sm">Kaydet</button>
+            </form>
+
+            <div class="pane-toolbar-inline">
+              <input id="fact-search-input" type="search" placeholder="Hafızada ara..." />
+            </div>
+            <div id="facts-container" class="facts-grid"></div>
+          </div>
+        </section>
+
+        <!-- View 4: Code Projects Decisions & Checkpoints -->
+        <section id="view-code" class="view">
+          <div class="page-scroll">
+            <div class="page-head">
+              <div>
+                <h1>Kod Projeleri Hafızası</h1>
+                <p class="muted">Claude Code ve Antigravity oturumlarından senkronlanan mimari kararlar ve checkpointler.</p>
+              </div>
+            </div>
+            <div class="code-columns">
+              <div class="code-col">
+                <div class="col-title">Mimari Kararlar &amp; Kısıtlar</div>
+                <div id="code-decisions-list" class="stack-list"></div>
+              </div>
+              <div class="code-col">
+                <div class="col-title">Son Checkpointler</div>
+                <div id="code-checkpoints-list" class="stack-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 5: Security & Active Sessions -->
+        <section id="view-security" class="view">
+          <div class="page-scroll">
+            <div class="page-head">
+              <div>
+                <h1>Güvenlik &amp; Oturum Yönetimi</h1>
+                <p class="muted">Aktif cihaz oturumları, son giriş denemeleri ve siber güvenlik korumaları.</p>
+              </div>
+              <button class="btn btn-danger btn-sm" id="btn-logout-all">Tüm Cihazlardan Çıkış Yap</button>
+            </div>
+
+            <div class="security-badges" id="security-badges"></div>
+
+            <div class="settings-section">
+              <h2>Aktif Oturumlar</h2>
+              <div id="sessions-list" class="stack-list"></div>
+            </div>
+
+            <div class="settings-section">
+              <h2>Güvenlik Denetim Kaydı (Audit Log)</h2>
+              <div id="audit-log-list" class="stack-list"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
   </div>
 
+  <!-- Command Palette (Ctrl+K) -->
+  <div id="palette-modal" class="modal hidden">
+    <div class="modal-card palette-card">
+      <div class="palette-input-row">
+        <span data-icon="search" data-size="15"></span>
+        <input id="palette-input" type="text" placeholder="Not, sohbet veya hafıza ara... (Esc)" />
+      </div>
+      <div id="palette-results" class="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Mobile Drawer Backdrop & Bottom Navigation -->
+  <div id="mobile-backdrop" class="mobile-backdrop hidden"></div>
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav hidden" aria-label="Mobil Gezinme">
+    <button class="mobile-nav-btn active" data-view="editor">
+      <span data-icon="file-text" data-size="17"></span>
+      <span>Notlar</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="chats">
+      <span data-icon="messages" data-size="17"></span>
+      <span>Sohbet</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="memory">
+      <span data-icon="layers" data-size="17"></span>
+      <span>Hafıza</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="code">
+      <span data-icon="code" data-size="17"></span>
+      <span>Kod</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="security">
+      <span data-icon="shield" data-size="17"></span>
+      <span>Güvenlik</span>
+    </button>
+  </nav>
+
   <div id="toast" class="toast hidden"></div>
+
+  <script src="/icons.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

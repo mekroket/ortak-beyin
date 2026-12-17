@@ -6,6 +6,7 @@ deployment:
     - /bin/cp -f hosting-php/.htaccess "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/api.php "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/index.html "$DEPLOYPATH/"
+    - /bin/cp -f hosting-php/icons.js "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/app.js "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/styles.css "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/manifest.json "$DEPLOYPATH/"
