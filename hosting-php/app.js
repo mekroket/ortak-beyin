@@ -469,10 +469,15 @@
           <div class="sec-badge-val">Aktif (5 Hata / 15 dk Kilit)</div>
         </div>
         <div class="sec-badge">
-          <div class="sec-badge-title">2FA (TOTP)</div>
-          <div class="sec-badge-val ${sec.totpEnabled ? '' : 'warn'}">${sec.totpEnabled ? 'Aktif' : 'Opsiyonel (Kapalı)'}</div>
+          <div class="sec-badge-title">Google OAuth</div>
+          <div class="sec-badge-val ${sec.googleEnabled ? '' : 'warn'}">${sec.googleEnabled ? 'Aktif' : 'Yapılandırılabilir'}</div>
         </div>
       `;
+
+      const urlEl = el('sec-sync-url');
+      const tokEl = el('sec-sync-token');
+      if (urlEl) urlEl.textContent = sec.syncUrl || 'https://omnibase.com.tr/api.php';
+      if (tokEl) tokEl.textContent = sec.syncToken || '';
 
       const sessBox = el('sessions-list');
       sessBox.innerHTML = '';
@@ -641,8 +646,7 @@
     el('btn-logout').onclick = async () => {
       try { await api('auth/logout', { method: 'POST' }); } catch { /* ignore */ }
       state.csrfToken = null;
-      showAuthGate();
-      showToast('Oturum kapatıldı');
+      window.location.href = '/';
     };
 
     el('btn-logout-all').onclick = async () => {
@@ -650,12 +654,35 @@
       try {
         await api('auth/logout-all', { method: 'POST' });
         state.csrfToken = null;
-        showAuthGate();
-        showToast('Tüm cihazlardan çıkış yapıldı');
+        window.location.href = '/';
       } catch (err) {
         showToast(err.message);
       }
     };
+
+    const copyTokBtn = el('btn-copy-sync-token');
+    if (copyTokBtn) {
+      copyTokBtn.onclick = async () => {
+        const tok = el('sec-sync-token').textContent.trim();
+        if (!tok) return;
+        await navigator.clipboard.writeText(tok);
+        showToast('Kişisel Sync Token kopyalandı');
+      };
+    }
+
+    const rotateTokBtn = el('btn-rotate-sync-token');
+    if (rotateTokBtn) {
+      rotateTokBtn.onclick = async () => {
+        if (!confirm('Mevcut Sync Token iptal edilip yeni bir token üretilsin mi?')) return;
+        try {
+          const res = await api('auth/rotate-token', { method: 'POST' });
+          el('sec-sync-token').textContent = res.syncToken;
+          showToast('Yeni Sync Token üretildi');
+        } catch (err) {
+          showToast(err.message);
+        }
+      };
+    }
 
     el('palette-modal').onclick = (e) => {
       if (e.target === el('palette-modal')) el('palette-modal').classList.add('hidden');
@@ -716,7 +743,7 @@
       showAppShell();
       await Promise.all([loadBootstrap(), loadSecurityOverview()]);
     } else {
-      showAuthGate(Boolean(status.totpRequired));
+      window.location.href = '/';
     }
   }
 
