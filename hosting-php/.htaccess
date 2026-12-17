@@ -1,0 +1,20 @@
+# OmniBase Cloud (omnibase.com.tr) — Apache / cPanel Rules
+Options -Indexes
+
+# Protect sensitive config files from web access
+<FilesMatch "^(config\.php|config\.example\.php|\.env.*)$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Pass Authorization Bearer header to PHP under CGI/FastCGI/cPanel
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Force HTTPS (skip ACME Let's Encrypt validation)
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>

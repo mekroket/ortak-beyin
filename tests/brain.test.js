@@ -691,3 +691,103 @@ test('7. Hosting auth protection, Bearer token, cookie session, and custom domai
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('8. CloudSyncClient bidirectional push backup and pull restore against PHP API contract', async () => {
+  const http = require('node:http');
+  const { CloudSyncClient } = require('../server/cloud-sync');
+
+  const cloudState = {
+    projects: [],
+    notes: [
+      {
+        rel_path: '04-Bilgi-Bankasi/Telefondan-Not.md',
+        title: 'Telefondan Not',
+        project_slug: null,
+        content: '# Telefondan Not\n\nMobil PWA üzerinden eklendi.',
+        updated_at: new Date(Date.now() + 60000).toISOString(),
+        content_hash: 'mobile-hash-1',
+      },
+    ],
+    facts: [
+      {
+        id: 'fact_mob_test_1',
+        category: 'hedef',
+        fact_key: 'mobil-hedef',
+        value: 'omnibase.com.tr üzerinden her yerden erişim',
+        project_slug: null,
+        source_ai: 'manual',
+        confidence: 0.95,
+        status: 'active',
+        created_at: new Date().toISOString(),
+        updated_at: new Date(Date.now() + 60000).toISOString(),
+      },
+    ],
+    conversations: [],
+    codeDecisions: [],
+    codeCheckpoints: [],
+  };
+  let receivedPush = null;
+
+  const mockCloud = http.createServer((req, res) => {
+    const auth = req.headers.authorization || '';
+    if (auth !== 'Bearer mock-sync-token') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+      return;
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const route = url.searchParams.get('route');
+    if (route === 'sync/pull' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, ...cloudState }));
+      return;
+    }
+    if (route === 'sync/push' && req.method === 'POST') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        receivedPush = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          counts: {
+            notes: (receivedPush.notes || []).length,
+            facts: (receivedPush.facts || []).length,
+          },
+        }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockCloud.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockCloud.address().port;
+
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+
+  try {
+    const syncClient = new CloudSyncClient(brain, { env: {} });
+    syncClient.configure({
+      url: `http://127.0.0.1:${mockPort}/api.php`,
+      token: 'mock-sync-token',
+      autoSync: false,
+    });
+
+    const result = await syncClient.syncNow();
+    assert.equal(result.ok, true);
+    assert.equal(result.pulled.notes, 1);
+    assert.equal(result.pulled.facts, 1);
+    assert.ok(receivedPush && receivedPush.notes.length >= 2);
+
+    const pulledNote = brain.readNote('04-Bilgi-Bankasi/Telefondan-Not.md');
+    assert.ok(pulledNote && pulledNote.content.includes('Mobil PWA üzerinden eklendi'));
+  } finally {
+    await new Promise((resolve) => mockCloud.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

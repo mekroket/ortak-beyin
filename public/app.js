@@ -1927,6 +1927,32 @@
   // ---------------------------------------------------------------------------
   // Connect / Settings View
   // ---------------------------------------------------------------------------
+  async function loadCloudSyncStatus() {
+    try {
+      const s = await api('/api/cloud-sync/status');
+      const urlInp = document.getElementById('cloud-sync-url');
+      const tokenInp = document.getElementById('cloud-sync-token');
+      const autoInp = document.getElementById('cloud-sync-auto');
+      const badge = document.getElementById('cloud-sync-badge');
+      const statusEl = document.getElementById('cloud-sync-status');
+
+      urlInp.value = s.url || 'https://omnibase.com.tr/api.php';
+      tokenInp.placeholder = s.hasToken ? 'Token kayıtlı (değiştirmek için yaz)' : 'Sync Token (config.php içindeki)';
+      autoInp.checked = Boolean(s.autoSync);
+
+      if (s.configured) {
+        badge.textContent = s.lastPushAt
+          ? `Son yedek: ${new Date(s.lastPushAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}`
+          : 'Bağlı (henüz yedeklenmedi)';
+      } else {
+        badge.textContent = 'Ayarlanmadı';
+      }
+      statusEl.textContent = s.lastError ? `Son uyarı: ${s.lastError}` : '';
+    } catch {
+      // ignore
+    }
+  }
+
   async function loadConnectTab() {
     const info = await api('/api/setup-info');
     document.getElementById('setup-ext-path').textContent = info.extensionDir;
@@ -1934,7 +1960,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await generateContextPack();
+    await Promise.all([loadCloudSyncStatus(), generateContextPack()]);
   }
 
   async function generateContextPack() {
@@ -2816,6 +2842,53 @@
 
     const dz = document.getElementById('import-dropzone');
     const fileInp = document.getElementById('import-file-input');
+
+    // Cloud Sync controls (omnibase.com.tr)
+    document.getElementById('btn-cloud-save').onclick = async () => {
+      try {
+        const url = document.getElementById('cloud-sync-url').value.trim();
+        const token = document.getElementById('cloud-sync-token').value.trim();
+        const autoSync = document.getElementById('cloud-sync-auto').checked;
+        await api('/api/cloud-sync/config', { method: 'POST', body: { url, token, autoSync } });
+        document.getElementById('cloud-sync-token').value = '';
+        await loadCloudSyncStatus();
+        showToast('Bulut yedekleme ayarları kaydedildi');
+      } catch (err) {
+        showToast(`Hata: ${err.message}`);
+      }
+    };
+
+    document.getElementById('btn-cloud-sync').onclick = async () => {
+      const statusEl = document.getElementById('cloud-sync-status');
+      statusEl.textContent = 'Bulut ile çift yönlü senkronize ediliyor...';
+      try {
+        const res = await api('/api/cloud-sync/sync', { method: 'POST' });
+        const p = res.pushed || {};
+        statusEl.textContent = `Senkron tamamlandı: ${p.notes || 0} not, ${p.facts || 0} hafıza, ${p.conversations || 0} sohbet yedeklendi.`;
+        await loadCloudSyncStatus();
+        await refreshAllSidebarData();
+        showToast('omnibase.com.tr ile senkronize edildi');
+      } catch (err) {
+        statusEl.textContent = `Hata: ${err.message}`;
+        showToast(`Senkron hatası: ${err.message}`);
+      }
+    };
+
+    document.getElementById('btn-cloud-pull').onclick = async () => {
+      const statusEl = document.getElementById('cloud-sync-status');
+      statusEl.textContent = 'Buluttan veriler çekiliyor...';
+      try {
+        const res = await api('/api/cloud-sync/pull', { method: 'POST' });
+        const a = res.applied || {};
+        statusEl.textContent = `Çekildi: ${a.notes || 0} yeni/güncel not, ${a.facts || 0} hafıza, ${a.conversations || 0} sohbet.`;
+        await loadCloudSyncStatus();
+        await refreshAllSidebarData();
+        showToast('Bulut yedeği lokale çekildi');
+      } catch (err) {
+        statusEl.textContent = `Hata: ${err.message}`;
+        showToast(`Çekme hatası: ${err.message}`);
+      }
+    };
     dz.onclick = () => fileInp.click();
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
     dz.ondragleave = () => dz.classList.remove('dragover');

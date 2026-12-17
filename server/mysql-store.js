@@ -221,21 +221,21 @@ class MySqlSyncStore {
     for (const n of notes) {
       const local = this.brain.readNote(n.rel_path);
       if (!local) {
-        this.brain.writeNote(n.rel_path, n.content, { emit: false });
+        this.brain.saveNote({ notePath: n.rel_path, content: n.content });
         hydrated += 1;
       }
     }
 
-    // 3. Facts
+    // 3. Facts (user_facts)
     const [facts] = await this.pool.query('SELECT * FROM ob_facts WHERE status = ?', ['active']);
     for (const f of facts) {
-      const existing = this.brain.db.prepare('SELECT id FROM facts WHERE id = ?').get(f.id);
+      const existing = this.brain.db.prepare('SELECT id FROM user_facts WHERE id = ?').get(f.id);
       if (!existing) {
         this.brain.db.prepare(`
-          INSERT OR IGNORE INTO facts (id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at)
+          INSERT OR IGNORE INTO user_facts (id, category, fact_key, fact_value, project_slug, source_ai, confidence, status, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          f.id, f.category, f.fact_key, f.value, f.project_slug || null,
+          f.id, f.category, f.fact_key, f.value, f.project_slug || 'genel',
           f.source_ai || 'manual', Number(f.confidence || 0.85), f.status || 'active',
           f.created_at, f.updated_at
         );
@@ -249,20 +249,20 @@ class MySqlSyncStore {
       const existing = this.brain.db.prepare('SELECT id FROM conversations WHERE id = ?').get(c.id);
       if (!existing) {
         this.brain.db.prepare(`
-          INSERT OR IGNORE INTO conversations (id, external_id, source_ai, title, project_slug, summary, message_count, created_at, updated_at)
+          INSERT OR IGNORE INTO conversations (id, external_id, source, title, project_slug, summary, message_count, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           c.id, c.external_id || null, c.source_ai || 'manual', c.title || 'Sohbet',
-          c.project_slug || null, c.summary || '', 0, c.created_at, c.updated_at
+          c.project_slug || 'genel', c.summary || '', 0, c.created_at, c.updated_at
         );
         let msgs = [];
         try { msgs = JSON.parse(c.messages_json || '[]'); } catch { msgs = []; }
         const insMsg = this.brain.db.prepare(`
-          INSERT OR IGNORE INTO messages (id, conversation_id, role, content, created_at, seq)
+          INSERT OR IGNORE INTO messages (id, conversation_id, seq, role, content, timestamp)
           VALUES (?, ?, ?, ?, ?, ?)
         `);
         msgs.forEach((m, idx) => {
-          insMsg.run(`${c.id}-${idx}`, c.id, m.role || 'user', m.content || '', m.created_at || c.created_at, idx);
+          insMsg.run(`${c.id}-${idx}`, c.id, idx, m.role || 'user', m.content || '', m.created_at || c.created_at);
         });
         this.brain.db.prepare('UPDATE conversations SET message_count = ? WHERE id = ?').run(msgs.length, c.id);
         hydrated += 1;
@@ -292,18 +292,18 @@ class MySqlSyncStore {
         );
       }
 
-      const projects = this.brain.db.prepare('SELECT slug, name, description, keywords_json, status, created_at, updated_at FROM projects').all();
+      const projects = this.brain.db.prepare('SELECT slug, name, description, keywords_json, created_at, updated_at FROM projects').all();
       for (const p of projects) {
         await this.pool.query(
           `INSERT INTO ob_projects (slug, name, description, keywords_json, status, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description),
              keywords_json = VALUES(keywords_json), status = VALUES(status), updated_at = VALUES(updated_at)`,
-          [p.slug, p.name, p.description || '', p.keywords_json || '[]', p.status || 'active', p.created_at, p.updated_at]
+          [p.slug, p.name, p.description || '', p.keywords_json || '[]', 'active', p.created_at, p.updated_at]
         );
       }
 
-      const facts = this.brain.db.prepare('SELECT id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at FROM facts').all();
+      const facts = this.brain.db.prepare('SELECT id, category, fact_key, fact_value AS value, project_slug, source_ai, confidence, status, created_at, updated_at FROM user_facts').all();
       for (const f of facts) {
         await this.pool.query(
           `INSERT INTO ob_facts (id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at)
@@ -315,9 +315,9 @@ class MySqlSyncStore {
         );
       }
 
-      const convs = this.brain.db.prepare('SELECT id, external_id, source_ai, title, project_slug, summary, created_at, updated_at FROM conversations').all();
+      const convs = this.brain.db.prepare('SELECT id, external_id, source AS source_ai, title, project_slug, summary, created_at, updated_at FROM conversations').all();
       for (const c of convs) {
-        const msgs = this.brain.db.prepare('SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY seq ASC').all(c.id);
+        const msgs = this.brain.db.prepare('SELECT role, content, timestamp AS created_at FROM messages WHERE conversation_id = ? ORDER BY seq ASC').all(c.id);
         await this.pool.query(
           `INSERT INTO ob_conversations (id, external_id, source_ai, title, project_slug, summary, messages_json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -592,6 +592,30 @@
             <div class="settings-section">
               <div class="section-head-row">
                 <div>
+                  <h2>Bulut Yedekleme &amp; Mobil Erişim (omnibase.com.tr)</h2>
+                  <p class="muted">Yerel beynini HTTPS üzerinden kendi PHP + MySQL hostingine otomatik yedekle, telefondan PWA olarak eriş.</p>
+                </div>
+                <span id="cloud-sync-badge" class="muted-xs">Ayarlanmadı</span>
+              </div>
+              <div class="inline-row">
+                <input id="cloud-sync-url" type="url" placeholder="https://omnibase.com.tr/api.php" />
+                <input id="cloud-sync-token" type="password" placeholder="Sync Token (config.php içindeki)" />
+              </div>
+              <div class="inline-row">
+                <label class="inline-check">
+                  <input id="cloud-sync-auto" type="checkbox" checked />
+                  <span>Değişiklikleri otomatik yedekle</span>
+                </label>
+                <button class="btn btn-sm" id="btn-cloud-save">Kaydet</button>
+                <button class="btn btn-primary btn-sm" id="btn-cloud-sync">Şimdi Senkronize Et</button>
+                <button class="btn btn-sm" id="btn-cloud-pull">Buluttan Çek</button>
+              </div>
+              <div id="cloud-sync-status" class="status-text"></div>
+            </div>
+
+            <div class="settings-section">
+              <div class="section-head-row">
+                <div>
                   <h2>Bağlam Paketi</h2>
                   <p class="muted">Yeni bir yapay zeka sohbetine geçerken yerel hafızanı ve proje özetini tek hamlede kopyala.</p>
                 </div>

@@ -19,6 +19,7 @@ const {
   buildClearCookieHeader,
 } = require('./auth');
 const { MySqlSyncStore } = require('./mysql-store');
+const { CloudSyncClient } = require('./cloud-sync');
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
@@ -124,6 +125,7 @@ async function readJsonBody(req) {
 function createBrainServer(brain, options = {}) {
   const sseClients = new Set();
   const mysqlStore = options.mysqlStore || null;
+  const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
 
   const onBrainChange = (evt) => {
@@ -228,6 +230,38 @@ function createBrainServer(brain, options = {}) {
         }
         const result = await mysqlStore.pushToMySql();
         return sendJson(res, 200, { ok: result.synced, ...result, storage: mysqlStore.getStatus() }, origin, null, reqHost);
+      }
+
+      // -----------------------------------------------------------------------
+      // HTTPS Cloud Backup & Bidirectional Sync (e.g. omnibase.com.tr)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/cloud-sync/status') {
+        return sendJson(res, 200, cloudSync.getStatus(), origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/config') {
+        const body = await readJsonBody(req);
+        const status = cloudSync.configure({
+          url: body.url,
+          token: body.token,
+          autoSync: body.autoSync,
+        });
+        return sendJson(res, 200, { ok: true, status }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/push') {
+        const result = await cloudSync.pushBackup();
+        return sendJson(res, 200, { ...result, status: cloudSync.getStatus() }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/pull') {
+        const result = await cloudSync.pullBackup();
+        return sendJson(res, 200, { ...result, status: cloudSync.getStatus() }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/sync') {
+        const result = await cloudSync.syncNow();
+        return sendJson(res, 200, result, origin, null, reqHost);
       }
 
       // -----------------------------------------------------------------------
@@ -828,11 +862,13 @@ function startServer() {
   brain.startWatcher();
 
   const mysqlStore = new MySqlSyncStore(brain, process.env);
+  const cloudSync = new CloudSyncClient(brain, { env: process.env });
+  cloudSync.start();
   const authConfig = getAuthConfig(process.env);
 
   const port = Number(process.env.PORT || 3847);
   const host = String(process.env.HOST || '127.0.0.1').trim();
-  const server = createBrainServer(brain, { mysqlStore, authConfig });
+  const server = createBrainServer(brain, { mysqlStore, cloudSync, authConfig });
 
   mysqlStore.init().catch((err) => {
     console.warn(`[OmniBase MySQL] Başlatma uyarısı: ${err && err.message ? err.message : err}`);
@@ -841,11 +877,12 @@ function startServer() {
   server.listen(port, host, () => {
     console.log(`OmniBase çalışıyor: http://${host}:${port}`);
     console.log(`Obsidian Vault Dizini: ${brain.vaultDir}`);
-    console.log(`Veritabanı Modu: ${mysqlStore.mode}${authConfig.enabled ? ' | Oturum Koruması: AKTİF' : ' | Oturum Koruması: Yerel (kapalı)'}`);
+    console.log(`Veritabanı Modu: ${mysqlStore.mode}${cloudSync.isConfigured() ? ` | Bulut Yedek: ${cloudSync.url}` : ''}${authConfig.enabled ? ' | Oturum Koruması: AKTİF' : ''}`);
   });
 
   const shutdown = () => {
     server.close(async () => {
+      cloudSync.stop();
       try { await mysqlStore.stop(); } catch { /* ignore */ }
       brain.stop();
       process.exit(0);
@@ -853,7 +890,7 @@ function startServer() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  return { server, brain, mysqlStore };
+  return { server, brain, mysqlStore, cloudSync };
 }
 
 if (require.main === module) {

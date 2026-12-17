@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>OmniBase</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#1C1C1A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OmniBase" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/icon.svg" alt="" width="20" height="20" />
+      <span>OmniBase</span>
+      <span class="sync-pill" id="sync-status-pill">Bulut Yedek</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-refresh" class="btn-ghost" title="Yenile">Yenile</button>
+      <button id="btn-theme" class="btn-ghost" title="Tema">Tema</button>
+      <button id="btn-logout" class="btn-ghost hidden" title="Çıkış">Çıkış</button>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <div class="toolbar">
+      <input id="search-input" type="search" placeholder="Not, sohbet, hafıza veya karar ara..." />
+      <select id="project-filter">
+        <option value="all">Tüm Projeler</option>
+      </select>
+    </div>
+
+    <!-- NOTES VIEW -->
+    <section id="view-notes" class="view active">
+      <div class="section-head">
+        <h2>Notlar <span class="count" id="count-notes">0</span></h2>
+        <button id="btn-new-note" class="btn-primary">Yeni Not</button>
+      </div>
+      <div id="notes-list" class="card-list"></div>
+      <div id="note-editor-panel" class="detail-panel hidden">
+        <div class="detail-head">
+          <button id="btn-note-back" class="btn-ghost">Geri</button>
+          <input id="note-title-input" type="text" placeholder="Not başlığı" />
+          <button id="btn-note-save" class="btn-primary">Kaydet</button>
+        </div>
+        <div class="detail-meta" id="note-path-meta"></div>
+        <textarea id="note-content-input" placeholder="Markdown not içeriği..."></textarea>
+      </div>
+    </section>
+
+    <!-- CHATS VIEW -->
+    <section id="view-chats" class="view">
+      <div class="section-head">
+        <h2>Sohbet Arşivi <span class="count" id="count-chats">0</span></h2>
+      </div>
+      <div id="chats-list" class="card-list"></div>
+      <div id="chat-detail-panel" class="detail-panel hidden">
+        <div class="detail-head">
+          <button id="btn-chat-back" class="btn-ghost">Geri</button>
+          <h3 id="chat-detail-title"></h3>
+        </div>
+        <div id="chat-messages" class="messages-list"></div>
+      </div>
+    </section>
+
+    <!-- MEMORY VIEW -->
+    <section id="view-memory" class="view">
+      <div class="section-head">
+        <h2>Hafıza <span class="count" id="count-facts">0</span></h2>
+        <button id="btn-new-fact" class="btn-primary">Bilgi Ekle</button>
+      </div>
+      <form id="fact-form" class="inline-form hidden">
+        <select id="fact-category">
+          <option value="genel">Genel</option>
+          <option value="karar">Karar</option>
+          <option value="hedef">Hedef</option>
+          <option value="tercih">Tercih</option>
+          <option value="teknoloji">Teknoloji</option>
+          <option value="kisit">Kısıt</option>
+        </select>
+        <input id="fact-value" type="text" placeholder="Kalıcı bilgi veya not..." required />
+        <button type="submit" class="btn-primary">Kaydet</button>
+      </form>
+      <div id="facts-list" class="card-list"></div>
+    </section>
+
+    <!-- CODE MEMORY VIEW -->
+    <section id="view-code" class="view">
+      <div class="section-head">
+        <h2>Kod Kararları &amp; Checkpointler <span class="count" id="count-code">0</span></h2>
+      </div>
+      <div id="code-list" class="card-list"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Alt Gezinme">
+    <button class="nav-btn active" data-tab="notes">Notlar</button>
+    <button class="nav-btn" data-tab="chats">Sohbet</button>
+    <button class="nav-btn" data-tab="memory">Hafıza</button>
+    <button class="nav-btn" data-tab="code">Kod</button>
+  </nav>
+
+  <div id="auth-overlay" class="auth-overlay hidden">
+    <form id="auth-form" class="auth-card">
+      <div class="auth-brand">
+        <img src="/icon.svg" alt="" width="24" height="24" />
+        <span>OmniBase</span>
+      </div>
+      <p class="auth-sub">omnibase.com.tr bulut yedeğine erişmek için şifreni gir.</p>
+      <input id="auth-password" type="password" autocomplete="current-password" placeholder="Erişim şifresi" required />
+      <div id="auth-error" class="auth-error hidden"></div>
+      <button type="submit" class="btn-primary full">Giriş Yap</button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

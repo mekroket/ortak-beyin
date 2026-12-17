@@ -9,5 +9,6 @@ vault/
 .env
 .env.*
 !.env.example
+hosting-php/config.php
 .DS_Store
 Thumbs.db
