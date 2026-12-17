@@ -31,6 +31,7 @@ if (!is_file($configFile)) {
 $config = require $configFile;
 $cookieName = 'omnibase_cloud_session';
 $oauthStateCookie = 'omnibase_oauth_state';
+$pairCtxCookie = 'omnibase_pair_ctx';
 $sessionTtl = 60 * 60 * 24 * 14; // 14 days
 $maxAttempts = 5;
 $lockoutSeconds = 15 * 60; // 15 minutes
@@ -545,6 +546,38 @@ try {
     }
 
     // -------------------------------------------------------------------------
+    // DESKTOP 1-CLICK GOOGLE PAIRING (Localhost Callback — strictly 127.0.0.1)
+    // -------------------------------------------------------------------------
+    if ($route === 'auth/desktop-pair' && $method === 'GET') {
+        $port = (int) ($_GET['port'] ?? 3847);
+        $nonce = preg_replace('/[^a-fA-F0-9]/', '', (string) ($_GET['nonce'] ?? ''));
+        if ($port < 1024 || $port > 65535 || strlen($nonce) < 16 || strlen($nonce) > 64) {
+            sendJson(400, ['ok' => false, 'error' => 'Geçersiz masaüstü eşleştirme isteği']);
+        }
+
+        // If already signed in on omnibase.com.tr, redirect straight back to local app with personal token
+        if ($auth['authenticated'] && $auth['user']) {
+            $u = $auth['user'];
+            $qs = http_build_query([
+                'nonce' => $nonce,
+                'token' => (string) $u['sync_token'],
+                'email' => (string) $u['email'],
+                'name' => (string) $u['name'],
+            ]);
+            logAudit($pdo, (string) $u['id'], 'desktop_paired', 'Yerel masaüstü uygulaması eşleştirildi');
+            redirectTo("http://127.0.0.1:{$port}/api/cloud-sync/oauth-callback?{$qs}");
+        }
+
+        // Not signed in yet: save pairing context in HttpOnly cookie and send straight to Google OAuth
+        $pairPayload = base64_encode(json_encode(['port' => $port, 'nonce' => $nonce]));
+        setCookieSafe($pairCtxCookie, $pairPayload, time() + 600, 'Lax');
+        if ($googleEnabled) {
+            redirectTo($baseUrl . '/api.php?route=auth/google-start');
+        }
+        redirectTo($baseUrl . '/?pair=1');
+    }
+
+    // -------------------------------------------------------------------------
     // GOOGLE OAUTH 2.0 LOGIN FLOW
     // -------------------------------------------------------------------------
     if ($route === 'auth/google-start' && $method === 'GET') {
@@ -628,6 +661,31 @@ try {
 
         createUserSession($pdo, $userId, $cookieName, $sessionTtl);
         logAudit($pdo, $userId, 'google_login', 'Google OAuth ile giriş yapıldı');
+
+        // Complete pending Desktop 1-Click Pairing if initiated from local OmniBase
+        $pairRaw = (string) ($_COOKIE[$pairCtxCookie] ?? '');
+        if ($pairRaw !== '') {
+            setCookieSafe($pairCtxCookie, '', time() - 3600, 'Lax');
+            $pairCtx = json_decode((string) base64_decode($pairRaw, true), true);
+            $pairPort = (int) ($pairCtx['port'] ?? 0);
+            $pairNonce = preg_replace('/[^a-fA-F0-9]/', '', (string) ($pairCtx['nonce'] ?? ''));
+            if ($pairPort >= 1024 && $pairPort <= 65535 && strlen($pairNonce) >= 16) {
+                $tokRow = $pdo->prepare('SELECT sync_token, email, name FROM ob_users WHERE id = ? LIMIT 1');
+                $tokRow->execute([$userId]);
+                $u = $tokRow->fetch();
+                if ($u) {
+                    $qs = http_build_query([
+                        'nonce' => $pairNonce,
+                        'token' => (string) $u['sync_token'],
+                        'email' => (string) $u['email'],
+                        'name' => (string) $u['name'],
+                    ]);
+                    logAudit($pdo, $userId, 'desktop_paired', 'Google girişi sonrası masaüstü eşleştirildi');
+                    redirectTo("http://127.0.0.1:{$pairPort}/api/cloud-sync/oauth-callback?{$qs}");
+                }
+            }
+        }
+
         redirectTo($baseUrl . '/app.html');
     }
 

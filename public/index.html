@@ -592,14 +592,18 @@
             <div class="settings-section">
               <div class="section-head-row">
                 <div>
-                  <h2>Bulut Yedekleme &amp; Mobil Erişim (omnibase.com.tr)</h2>
-                  <p class="muted">Yerel beynini HTTPS üzerinden kendi PHP + MySQL hostingine otomatik yedekle, telefondan PWA olarak eriş.</p>
+                  <h2>Bulut Yedekleme &amp; Google Hesabı (omnibase.com.tr)</h2>
+                  <p class="muted">Google hesabınla tek tıkla bağlan; yerel beynin kendi özel bulut kasana otomatik yedeklensin ve telefonundan eriş.</p>
                 </div>
                 <span id="cloud-sync-badge" class="muted-xs">Ayarlanmadı</span>
               </div>
               <div class="inline-row">
+                <button class="btn btn-primary btn-sm" id="btn-cloud-google-pair">Google ile Hesabını Bağla (omnibase.com.tr)</button>
+                <span id="cloud-account-label" class="muted-xs"></span>
+              </div>
+              <div class="inline-row">
                 <input id="cloud-sync-url" type="url" placeholder="https://omnibase.com.tr/api.php" />
-                <input id="cloud-sync-token" type="password" placeholder="Sync Token (config.php içindeki)" />
+                <input id="cloud-sync-token" type="password" placeholder="Sync Token (otomatik dolar veya manuel gir)" />
               </div>
               <div class="inline-row">
                 <label class="inline-check">

@@ -21,6 +21,8 @@ class CloudSyncClient {
 
     this.url = '';
     this.token = '';
+    this.accountEmail = '';
+    this.accountName = '';
     this.autoSync = true;
     this.lastPushAt = null;
     this.lastPullAt = null;
@@ -51,6 +53,8 @@ class CloudSyncClient {
 
     this.url = this._normalizeApiUrl(saved.url || this.env.CLOUD_SYNC_URL || '');
     this.token = String(saved.token || this.env.CLOUD_SYNC_TOKEN || '').trim();
+    this.accountEmail = String(saved.accountEmail || '').trim();
+    this.accountName = String(saved.accountName || '').trim();
     this.autoSync = saved.autoSync !== undefined
       ? Boolean(saved.autoSync)
       : String(this.env.CLOUD_SYNC_AUTO || 'true').toLowerCase() !== 'false';
@@ -66,6 +70,8 @@ class CloudSyncClient {
         {
           url: this.url,
           token: this.token,
+          accountEmail: this.accountEmail,
+          accountName: this.accountName,
           autoSync: this.autoSync,
           lastPushAt: this.lastPushAt,
           lastPullAt: this.lastPullAt,
@@ -86,6 +92,8 @@ class CloudSyncClient {
       configured: this.isConfigured(),
       url: this.url,
       hasToken: Boolean(this.token),
+      accountEmail: this.accountEmail || null,
+      accountName: this.accountName || null,
       autoSync: this.autoSync,
       syncing: this.syncing,
       lastPushAt: this.lastPushAt,
@@ -94,11 +102,13 @@ class CloudSyncClient {
     };
   }
 
-  configure({ url, token, autoSync }) {
+  configure({ url, token, autoSync, accountEmail, accountName }) {
     if (url !== undefined) this.url = this._normalizeApiUrl(url);
     if (token !== undefined && String(token).trim() !== '') {
       this.token = String(token).trim();
     }
+    if (accountEmail !== undefined) this.accountEmail = String(accountEmail || '').trim();
+    if (accountName !== undefined) this.accountName = String(accountName || '').trim();
     if (autoSync !== undefined) this.autoSync = Boolean(autoSync);
     this._saveConfig();
     return this.getStatus();

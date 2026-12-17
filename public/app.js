@@ -1934,11 +1934,17 @@
       const tokenInp = document.getElementById('cloud-sync-token');
       const autoInp = document.getElementById('cloud-sync-auto');
       const badge = document.getElementById('cloud-sync-badge');
+      const acctEl = document.getElementById('cloud-account-label');
       const statusEl = document.getElementById('cloud-sync-status');
 
       urlInp.value = s.url || 'https://omnibase.com.tr/api.php';
-      tokenInp.placeholder = s.hasToken ? 'Token kayıtlı (değiştirmek için yaz)' : 'Sync Token (config.php içindeki)';
+      tokenInp.placeholder = s.hasToken ? 'Token kayıtlı (Google ile bağlı)' : 'Sync Token (otomatik dolar veya manuel gir)';
       autoInp.checked = Boolean(s.autoSync);
+      if (acctEl) {
+        acctEl.textContent = s.accountEmail
+          ? `Bağlı hesap: ${s.accountName ? `${s.accountName} (${s.accountEmail})` : s.accountEmail}`
+          : '';
+      }
 
       if (s.configured) {
         badge.textContent = s.lastPushAt
@@ -2843,7 +2849,17 @@
     const dz = document.getElementById('import-dropzone');
     const fileInp = document.getElementById('import-file-input');
 
-    // Cloud Sync controls (omnibase.com.tr)
+    // Cloud Sync controls (omnibase.com.tr + 1-Click Google Pairing)
+    document.getElementById('btn-cloud-google-pair').onclick = async () => {
+      try {
+        const cloudUrl = document.getElementById('cloud-sync-url').value.trim() || 'https://omnibase.com.tr/api.php';
+        const res = await api('/api/cloud-sync/pair-start', { method: 'POST', body: { cloudUrl } });
+        window.location.href = res.pairUrl;
+      } catch (err) {
+        showToast(`Eşleştirme başlatılamadı: ${err.message}`);
+      }
+    };
+
     document.getElementById('btn-cloud-save').onclick = async () => {
       try {
         const url = document.getElementById('cloud-sync-url').value.trim();
@@ -2986,6 +3002,18 @@
     await refreshAllSidebarData();
     await openNote(state.currentNotePath);
     connectLiveEvents();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('paired') === '1') {
+      const email = params.get('email') || '';
+      switchView('connect');
+      showToast(email ? `Google hesabın bağlandı ve senkronize edildi (${email})` : 'Google hesabın bağlandı ve senkronize edildi');
+      history.replaceState({}, '', '/');
+    } else if (params.get('pair_error') === '1') {
+      switchView('connect');
+      showToast('Google eşleştirme doğrulaması geçersiz veya süresi doldu, tekrar dene');
+      history.replaceState({}, '', '/');
+    }
   }
 
   boot().catch((err) => {

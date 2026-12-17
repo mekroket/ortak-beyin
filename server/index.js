@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const { URL } = require('node:url');
 
 const { BrainEngine } = require('./brain');
@@ -127,6 +128,7 @@ function createBrainServer(brain, options = {}) {
   const mysqlStore = options.mysqlStore || null;
   const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
+  let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
 
   const onBrainChange = (evt) => {
     const line = `data: ${JSON.stringify(evt)}\n\n`;
@@ -262,6 +264,51 @@ function createBrainServer(brain, options = {}) {
       if (req.method === 'POST' && pathname === '/api/cloud-sync/sync') {
         const result = await cloudSync.syncNow();
         return sendJson(res, 200, result, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/pair-start') {
+        const body = await readJsonBody(req);
+        const rawBase = String(body.cloudUrl || cloudSync.url || 'https://omnibase.com.tr/api.php').trim();
+        const apiUrl = rawBase.endsWith('api.php') ? rawBase : `${rawBase.replace(/\/+$/, '')}/api.php`;
+        const nonce = crypto.randomBytes(16).toString('hex');
+        const port = server.address() ? server.address().port : Number(process.env.PORT || 3847);
+        pendingPair = {
+          nonce,
+          apiUrl,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        };
+        const pairUrl = `${apiUrl}?route=auth/desktop-pair&port=${port}&nonce=${nonce}`;
+        return sendJson(res, 200, { ok: true, pairUrl, nonce }, origin, null, reqHost);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/cloud-sync/oauth-callback') {
+        const nonce = String(url.searchParams.get('nonce') || '').trim();
+        const token = String(url.searchParams.get('token') || '').trim();
+        const email = String(url.searchParams.get('email') || '').trim();
+        const name = String(url.searchParams.get('name') || '').trim();
+
+        if (!pendingPair || pendingPair.expiresAt < Date.now() || !safeEqual(pendingPair.nonce, nonce) || !token) {
+          res.writeHead(302, { Location: '/?pair_error=1' });
+          res.end();
+          return;
+        }
+        const targetApiUrl = pendingPair.apiUrl;
+        pendingPair = null;
+
+        cloudSync.configure({
+          url: targetApiUrl,
+          token,
+          accountEmail: email,
+          accountName: name,
+          autoSync: true,
+        });
+        // Trigger immediate bidirectional sync in background
+        cloudSync.syncNow().catch(() => {});
+
+        const redirectQs = email ? `?paired=1&email=${encodeURIComponent(email)}` : '?paired=1';
+        res.writeHead(302, { Location: `/${redirectQs}` });
+        res.end();
+        return;
       }
 
       // -----------------------------------------------------------------------

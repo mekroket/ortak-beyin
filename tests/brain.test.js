@@ -791,3 +791,50 @@ test('8. CloudSyncClient bidirectional push backup and pull restore against PHP 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('9. Desktop 1-click Google pairing validates one-time nonce and stores account + sync token', async () => {
+  const { CloudSyncClient } = require('../server/cloud-sync');
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const cloudSync = new CloudSyncClient(brain, { env: {} });
+  const server = createBrainServer(brain, { cloudSync });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const startRes = await fetch(`${base}/api/cloud-sync/pair-start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cloudUrl: 'https://omnibase.com.tr/api.php' }),
+    });
+    assert.equal(startRes.status, 200);
+    const startData = await startRes.json();
+    assert.ok(startData.pairUrl.includes('route=auth/desktop-pair'));
+    assert.ok(startData.nonce && startData.nonce.length === 32);
+
+    // Forged nonce must be rejected
+    const badCb = await fetch(`${base}/api/cloud-sync/oauth-callback?nonce=badnonce&token=stolen`, {
+      redirect: 'manual',
+    });
+    assert.equal(badCb.status, 302);
+    assert.ok(badCb.headers.get('location').includes('pair_error=1'));
+    assert.equal(cloudSync.isConfigured(), false);
+
+    // Valid one-time nonce configures cloudSync cleanly
+    const okCb = await fetch(
+      `${base}/api/cloud-sync/oauth-callback?nonce=${startData.nonce}&token=ob_sync_personal_123&email=user@gmail.com&name=Test+User`,
+      { redirect: 'manual' }
+    );
+    assert.equal(okCb.status, 302);
+    assert.ok(okCb.headers.get('location').includes('paired=1'));
+    assert.equal(cloudSync.isConfigured(), true);
+    assert.equal(cloudSync.getStatus().accountEmail, 'user@gmail.com');
+    assert.equal(cloudSync.getStatus().accountName, 'Test User');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
