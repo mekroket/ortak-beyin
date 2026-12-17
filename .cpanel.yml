@@ -1,7 +1,7 @@
 ---
 deployment:
   tasks:
-    - export DEPLOYPATH=$HOME/public_html
+    - export DEPLOYPATH=$HOME/omnibase.com.tr
     - /bin/mkdir -p "$DEPLOYPATH"
     - /bin/cp -f hosting-php/.htaccess "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/api.php "$DEPLOYPATH/"
