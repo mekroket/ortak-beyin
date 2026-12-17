@@ -206,8 +206,9 @@ a { color: inherit; text-decoration: none; }
 .hero-logo-item {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  opacity: 0.9;
+  gap: 8px;
+  line-height: 1;
+  opacity: 0.92;
   transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
@@ -218,10 +219,17 @@ a { color: inherit; text-decoration: none; }
 
 .hero-logo-item img {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
   flex-shrink: 0;
+  transform: translateY(0.5px);
+}
+
+.hero-logo-item span {
+  display: inline-block;
+  line-height: 1;
+  transform: translateY(-0.5px);
 }
 
 /* -------------------------------------------------------------------------
