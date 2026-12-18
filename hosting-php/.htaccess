@@ -32,4 +32,8 @@ ServerSignature Off
   # Clean legal routes for Google OAuth branding
   RewriteRule ^(gizlilik|privacy)/?$ gizlilik.html [L,NC]
   RewriteRule ^(kosullar|terms)/?$ kosullar.html [L,NC]
+
+  # OS-specific desktop installer downloads
+  RewriteRule ^indir/windows/?$ api.php?route=download&platform=windows [L,NC,QSA]
+  RewriteRule ^indir/mac(os)?/?$ api.php?route=download&platform=mac [L,NC,QSA]
 </IfModule>

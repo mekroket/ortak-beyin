@@ -9,20 +9,30 @@ ChatGPT (Free), Gemini (Pro), Claude (Pro), **Claude Code** ve **Antigravity** i
 - **Tarayıcı Eklentisi (MV3):** `chatgpt.com`, `gemini.google.com` ve `claude.ai` sohbetlerini tek tıkla OmniBase'e kaydeder ve bağlam paketini enjekte eder.
 - **MCP Sunucusu (Stdio & HTTP):** 12 araç (`brain_*` ve `code_*`) ile Claude Code, Claude Desktop ve Antigravity doğrudan OmniBase'e bağlanır.
 
-## Hızlı Başlangıç
-Node.js 24+ (yerleşik `node:sqlite` ile, ek paket kurulumu gerekmez):
+## Hızlı Başlangıç (Windows & macOS)
+Node.js 22.13+ (önerilen: 24 LTS, yerleşik `node:sqlite` ile ek paket kurulumu gerekmez):
+
+- **macOS:** `Baslat-Ortak-Beyin.command` dosyasına çift tıklayın (ilk açılışta sağ tık → Aç). Otomatik arka plan başlatma için `Arka-Plani-Otomatik-Baslat-Mac.command` kullanın.
+- **Windows:** `Baslat-Ortak-Beyin.bat` dosyasına çift tıklayın. Windows açılışında otomatik başlatma için `Arka-Plani-Otomatik-Baslat.bat` kullanın.
+- **Terminal (Tüm Platformlar):**
 
 ```bash
 npm start
-# veya
-node --no-warnings server/index.js
+# veya masaüstü penceresi olarak
+npm run app
 ```
 
 Uygulama adresi: `http://127.0.0.1:3847`
 
+### Platform İndirme Paketlerini Üretme (Web Sitesi)
+```bash
+npm run build:downloads
+```
+`hosting-php/downloads/` içine `OmniBase-Windows.zip`, `OmniBase-macOS.zip` ve `manifest.json` üretir.
+
 ### Testleri Çalıştırma
 ```bash
-node --no-warnings --test tests/brain.test.js tests/ui.test.js
+npm test
 ```
 
 ## Claude Code Marketplace Kurulumu (Tüm Projeler)

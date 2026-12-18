@@ -1,5 +1,5 @@
-/* OmniBase Cloud PWA Service Worker v5 */
-const CACHE = 'omnibase-cloud-v5';
+/* OmniBase Cloud PWA Service Worker v6 */
+const CACHE = 'omnibase-cloud-v6';
 const ASSETS = ['/', '/app.html', '/landing.css', '/landing.js', '/styles.css', '/icons.js', '/app.js', '/manifest.json', '/hero-landscape.jpg', '/footer-dome.jpg', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,14 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname.endsWith('api.php')) return;
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.endsWith('api.php') ||
+    url.pathname.startsWith('/indir/') ||
+    url.pathname.startsWith('/downloads/')
+  ) {
+    return;
+  }
   e.respondWith(
     fetch(req)
       .then((res) => {

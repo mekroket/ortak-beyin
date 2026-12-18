@@ -10,6 +10,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const http = require('node:http');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -103,11 +104,15 @@ function getGitSnapshot(cwd) {
 }
 
 function loadLocalEngineFallback() {
+  const home = os.homedir();
   const candidates = [
     process.env.OMNIBASE_ROOT,
     process.env.ORTAK_BEYIN_ROOT,
     path.resolve(__dirname, '..', '..'),
-    'C:\\Users\\oguz9\\Desktop\\obsidian',
+    path.join(home, 'OmniBase'),
+    path.join(home, 'Desktop', 'OmniBase'),
+    path.join(home, 'Desktop', 'ortak-beyin'),
+    path.join(home, 'Applications', 'OmniBase'),
   ].filter(Boolean);
   const rootDir = candidates.find((dir) => fs.existsSync(path.join(dir, 'server', 'brain.js')));
   if (!rootDir) throw new Error('OmniBase rootDir not found');

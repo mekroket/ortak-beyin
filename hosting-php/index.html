@@ -38,7 +38,7 @@
       <p class="hero-sub">ChatGPT, Gemini, Claude ve kod editörlerinin öğrendiği her şeyi kendi bilgisayarında sakla; şifreli bulut yedeğinle telefondan her yerden eriş.</p>
       <div class="hero-ctas">
         <button id="btn-hero-start" class="cta-dark">Ücretsiz Başla</button>
-        <a href="#indir" class="cta-light">Bilgisayarına İndir</a>
+        <a id="btn-hero-download" href="#indir" class="cta-light">Bilgisayarına İndir</a>
       </div>
       <div class="hero-trust">Yerel öncelikli · Obsidian uyumlu · Google ile tek tıkla giriş</div>
     </div>
@@ -211,18 +211,61 @@
     <div class="container">
       <div class="download-box">
         <div class="download-left">
-          <div class="eyebrow">MASAÜSTÜ UYGULAMASI</div>
+          <div class="download-head-row">
+            <div class="eyebrow">MASAÜSTÜ UYGULAMASI</div>
+            <span id="os-detected-pill" class="os-pill hidden"></span>
+          </div>
           <h2 class="serif-title left">Bilgisayarına İndir,<br />Kendi Hesabınla Eşleştir.</h2>
-          <p class="section-sub left">Lokal OmniBase bilgisayarında ücretsiz çalışır. Web hesabından alacağın kişisel <strong>Sync Token</strong> ile masaüstü uygulamanı 10 saniyede bulut yedeğine bağla.</p>
+          <p class="section-sub left">Lokal OmniBase bilgisayarında ücretsiz ve sıfır bağımlılıkla çalışır. Hesabına bağlandığında tüm notların ve yapay zeka hafızan bulut kasanla senkronlanır.</p>
+
+          <div class="os-switcher" role="tablist" aria-label="İşletim Sistemi Seçimi">
+            <button type="button" id="os-tab-windows" class="os-tab" role="tab" aria-selected="false" data-os="windows">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5 10.8 2.3v8.9H2V3.5zm9.9-1.3L22 .8v10.4H11.9V2.2zM2 12.6h8.8v8.9L2 20.3v-7.7zm9.9 0H22v10.6l-10.1-1.4v-9.2z"/></svg>
+              <span>Windows</span>
+            </button>
+            <button type="button" id="os-tab-mac" class="os-tab" role="tab" aria-selected="false" data-os="mac">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.59.68-1.11 1.78-.97 2.84 1.04.08 2.09-.52 2.73-1.3z"/></svg>
+              <span>macOS</span>
+            </button>
+          </div>
+
           <div class="download-actions">
-            <a href="https://github.com/mekroket/ortak-beyin/archive/refs/heads/main.zip" class="cta-light" target="_blank" rel="noopener noreferrer">Windows / Mac / Linux İndir (.zip)</a>
+            <a id="btn-os-download" href="/indir/windows" download="OmniBase-Windows.zip" class="cta-light cta-download">
+              <span id="btn-os-download-label">Windows için İndir (.zip)</span>
+            </a>
             <button id="btn-download-start" class="cta-outline">Hesap Aç ve Token Al</button>
           </div>
+
+          <div class="download-meta">
+            <span id="download-file-meta">OmniBase-Windows.zip · Node.js 22.13+</span>
+            <span class="meta-sep">·</span>
+            <a id="btn-alt-os-download" href="/indir/mac" download="OmniBase-macOS.zip" class="alt-os-link">macOS için İndir (.zip)</a>
+          </div>
+          <p id="download-mobile-note" class="download-mobile-note hidden">Telefondan bağlanıyorsun — tarayıcıdan Web &amp; Mobil PWA kullanabilir veya bilgisayarın için yukarıdan Windows / macOS paketini indirebilirsin.</p>
         </div>
+
         <div class="download-steps">
-          <div class="step-row"><span class="step-num">01</span><div><strong>İndir &amp; Başlat</strong><p>Paketi açıp <code>npm start</code> çalıştır; <code>http://127.0.0.1:3847</code> anında açılır.</p></div></div>
-          <div class="step-row"><span class="step-num">02</span><div><strong>Hesabına Giriş Yap</strong><p><code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.</p></div></div>
-          <div class="step-row"><span class="step-num">03</span><div><strong>Google ile Tek Tıkla Eşleştir</strong><p>Lokal uygulamada <strong>AI Bağlantısı &amp; Uygulama</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas — token otomatik eşleşir ve senkron başlar.</p></div></div>
+          <div class="step-row">
+            <span class="step-num">01</span>
+            <div>
+              <strong id="step-1-title">İndir &amp; Başlat</strong>
+              <p id="step-1-desc"><code>OmniBase-Windows.zip</code> dosyasını çıkar ve <code>Baslat-Ortak-Beyin.bat</code> dosyasına çift tıkla; <code>http://127.0.0.1:3847</code> anında açılır.</p>
+            </div>
+          </div>
+          <div class="step-row">
+            <span class="step-num">02</span>
+            <div>
+              <strong id="step-2-title">Hesabına Giriş Yap</strong>
+              <p id="step-2-desc"><code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.</p>
+            </div>
+          </div>
+          <div class="step-row">
+            <span class="step-num">03</span>
+            <div>
+              <strong id="step-3-title">Google ile Tek Tıkla Eşleştir</strong>
+              <p id="step-3-desc">Lokal uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat.bat</code> ile açılışta otomatik çalıştır.</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>

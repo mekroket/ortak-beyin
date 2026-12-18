@@ -26,3 +26,6 @@ deployment:
     - /bin/cp -f hosting-php/favicon.ico "$DEPLOYPATH/"
     - /bin/mkdir -p "$DEPLOYPATH/logos"
     - /bin/cp -f hosting-php/logos/*.svg "$DEPLOYPATH/logos/"
+    - /bin/mkdir -p "$DEPLOYPATH/downloads"
+    - /bin/cp -f hosting-php/downloads/*.zip "$DEPLOYPATH/downloads/"
+    - /bin/cp -f hosting-php/downloads/manifest.json "$DEPLOYPATH/downloads/"

@@ -20,6 +20,50 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 
+// Public OS-specific desktop installer downloads (strict allowlist, no DB required)
+$earlyRoute = trim((string) ($_GET['route'] ?? ''), '/');
+$earlyMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($earlyRoute === 'download' && ($earlyMethod === 'GET' || $earlyMethod === 'HEAD')) {
+    $rawPlatform = strtolower(trim((string) ($_GET['platform'] ?? $_GET['os'] ?? '')));
+    $downloadMap = [
+        'windows' => 'OmniBase-Windows.zip',
+        'win'     => 'OmniBase-Windows.zip',
+        'mac'     => 'OmniBase-macOS.zip',
+        'macos'   => 'OmniBase-macOS.zip',
+        'darwin'  => 'OmniBase-macOS.zip',
+    ];
+    if (!isset($downloadMap[$rawPlatform])) {
+        header('Content-Type: application/json; charset=utf-8');
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Geçersiz platform. Desteklenenler: windows, mac']);
+        exit;
+    }
+    $filename = $downloadMap[$rawPlatform];
+    $filePath = __DIR__ . '/downloads/' . $filename;
+    if (!is_file($filePath) || !is_readable($filePath)) {
+        header('Content-Type: application/json; charset=utf-8');
+        http_response_code(404);
+        echo json_encode(['ok' => false, 'error' => 'İndirme paketi henüz hazır değil']);
+        exit;
+    }
+    $size = filesize($filePath);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . (string) $size);
+    header('Cache-Control: public, max-age=300');
+    header('X-Robots-Tag: noindex');
+    if ($earlyMethod === 'HEAD') {
+        exit;
+    }
+    if (function_exists('ob_get_level')) {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+    }
+    readfile($filePath);
+    exit;
+}
+
 $configFile = __DIR__ . '/config.php';
 if (!is_file($configFile)) {
     header('Content-Type: application/json; charset=utf-8');

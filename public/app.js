@@ -1883,10 +1883,12 @@
   }
 
   function openAddCodeProjectDialog(prefillPath = '', prefillName = '') {
+    const isMacClient = /mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '');
+    const samplePath = isMacClient ? '/Users/kullanici/projem' : 'C:\\Users\\...\\projem';
     openDialog('Kod Projesi Ekle', `
       <div style="display:flex;flex-direction:column;gap:10px;">
         <input id="cp-name" type="text" placeholder="Proje adı (örn. SaaS Backend)" value="${escapeHtml(prefillName)}" />
-        <input id="cp-path" type="text" placeholder="Yerel klasör yolu (örn. C:\\Users\\...\\projem)" value="${escapeHtml(prefillPath)}" />
+        <input id="cp-path" type="text" placeholder="Yerel klasör yolu (örn. ${samplePath})" value="${escapeHtml(prefillPath)}" />
         <input id="cp-focus" type="text" placeholder="Aktif odak / kilometre taşı (opsiyonel)" />
         <select id="cp-budget" class="styled-select">
           <option value="400">Sıkı Token Bütçesi (~400 token)</option>

@@ -28,6 +28,10 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'public', 'sw.js'),
     path.join(ROOT, 'desktop', 'build-icon.js'),
     path.join(ROOT, 'desktop', 'launch-app.js'),
+    path.join(ROOT, 'desktop', 'run-server.js'),
+    path.join(ROOT, 'desktop', 'setup-plugins.js'),
+    path.join(ROOT, 'scripts', 'build-downloads.js'),
+    path.join(ROOT, 'claude-code-plugin', 'mcp-launcher.js'),
     path.join(ROOT, 'extension', 'background.js'),
     path.join(ROOT, 'extension', 'content.js'),
     path.join(ROOT, 'extension', 'popup.js'),
@@ -198,4 +202,77 @@ test('UI 6. Claude Code Marketplace, plugin bundles, hooks, and commands are val
   assert.ok(agyMcp.mcpServers.omnibase);
   assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'rules', 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'skills', 'omnibase-code-memory', 'SKILL.md')));
+});
+
+test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and download packages', () => {
+  const { supportsUseSystemCa, isSupportedNodeVersion, getServerNodeArgs } = require('../desktop/run-server');
+  assert.equal(isSupportedNodeVersion('22.12.0'), false);
+  assert.equal(isSupportedNodeVersion('22.13.0'), true);
+  assert.equal(isSupportedNodeVersion('24.0.0'), true);
+  assert.equal(supportsUseSystemCa('22.13.0'), false);
+  assert.equal(supportsUseSystemCa('22.15.0'), true);
+  assert.equal(supportsUseSystemCa('23.9.0'), true);
+  assert.equal(supportsUseSystemCa('24.1.0'), true);
+  assert.deepEqual(getServerNodeArgs('/app/server/index.js', '22.13.0'), ['--no-warnings', '/app/server/index.js']);
+  assert.deepEqual(getServerNodeArgs('/app/server/index.js', '24.0.0'), ['--use-system-ca', '--no-warnings', '/app/server/index.js']);
+
+  const { getBrowserCandidates, getFallbackOpenCommand } = require('../desktop/launch-app');
+  const macCandidates = getBrowserCandidates('darwin', {}, '/Users/tester');
+  assert.ok(macCandidates.some((p) => p.includes('Google Chrome.app')));
+  assert.ok(macCandidates.some((p) => p.includes('Microsoft Edge.app')));
+  const winCandidates = getBrowserCandidates('win32', { ProgramFiles: 'C:\\Program Files' }, 'C:\\Users\\tester');
+  assert.ok(winCandidates.some((p) => p.includes('msedge.exe')));
+  assert.deepEqual(getFallbackOpenCommand('http://127.0.0.1:3847', 'darwin'), { cmd: 'open', args: ['http://127.0.0.1:3847'] });
+  assert.equal(getFallbackOpenCommand('http://127.0.0.1:3847', 'win32').cmd, 'cmd.exe');
+  assert.equal(getFallbackOpenCommand('http://127.0.0.1:3847', 'linux').cmd, 'xdg-open');
+
+  // macOS launchers exist and have LF line endings
+  for (const cmdFile of ['Baslat-Ortak-Beyin.command', 'Arka-Plani-Otomatik-Baslat-Mac.command']) {
+    const abs = path.join(ROOT, cmdFile);
+    assert.ok(fs.existsSync(abs), `Missing macOS launcher: ${cmdFile}`);
+    const content = fs.readFileSync(abs, 'utf8');
+    assert.ok(content.startsWith('#!/bin/bash\n'), `${cmdFile} must start with Unix bash shebang`);
+    assert.equal(content.includes('\r\n'), false, `${cmdFile} must use LF line endings`);
+  }
+
+  // No hardcoded personal Windows paths remain in plugin configs
+  const agyMcpRaw = fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'mcp_config.json'), 'utf8');
+  const claudeMcpRaw = fs.readFileSync(path.join(ROOT, 'claude-code-plugin', '.mcp.json'), 'utf8');
+  const hookRaw = fs.readFileSync(path.join(ROOT, 'claude-code-plugin', 'hooks', 'omnibase-hook.js'), 'utf8');
+  assert.equal(agyMcpRaw.includes('oguz9'), false, 'antigravity mcp_config.json must not hardcode personal path');
+  assert.equal(claudeMcpRaw.includes('oguz9'), false, 'claude-code .mcp.json must not hardcode personal path');
+  assert.equal(hookRaw.includes('oguz9'), false, 'omnibase-hook.js must not hardcode personal path');
+
+  // Landing page OS detection DOM IDs all exist and match landing.js
+  const landingHtml = fs.readFileSync(path.join(ROOT, 'hosting-php', 'index.html'), 'utf8');
+  const landingJs = fs.readFileSync(path.join(ROOT, 'hosting-php', 'landing.js'), 'utf8');
+  const landingIds = new Set();
+  for (const m of landingHtml.matchAll(/\bid="([^"]+)"/g)) landingIds.add(m[1]);
+  const missingLandingIds = [];
+  for (const m of landingJs.matchAll(/\bel\(['"]([^'"]+)['"]\)/g)) {
+    if (!landingIds.has(m[1])) missingLandingIds.push(m[1]);
+  }
+  assert.deepEqual(missingLandingIds, [], `Missing DOM IDs in hosting-php/index.html: ${missingLandingIds.join(', ')}`);
+  assert.ok(landingHtml.includes('/indir/windows'));
+  assert.ok(landingHtml.includes('/indir/mac'));
+
+  // Build download packages into a temp dir and verify both zips
+  const { buildDownloads } = require('../scripts/build-downloads');
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-dl-test-'));
+  try {
+    const manifest = buildDownloads({ rootDir: ROOT, outputDir: tmpOut });
+    assert.ok(manifest.platforms.windows.bytes > 10000);
+    assert.ok(manifest.platforms.mac.bytes > 10000);
+    assert.ok(fs.existsSync(path.join(tmpOut, 'OmniBase-Windows.zip')));
+    assert.ok(fs.existsSync(path.join(tmpOut, 'OmniBase-macOS.zip')));
+    assert.ok(fs.existsSync(path.join(tmpOut, 'manifest.json')));
+
+    // Verify PKZIP magic bytes
+    const winHead = fs.readFileSync(path.join(tmpOut, 'OmniBase-Windows.zip')).subarray(0, 4);
+    const macHead = fs.readFileSync(path.join(tmpOut, 'OmniBase-macOS.zip')).subarray(0, 4);
+    assert.equal(winHead.toString('hex'), '504b0304');
+    assert.equal(macHead.toString('hex'), '504b0304');
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
 });

@@ -5,9 +5,11 @@
   "type": "commonjs",
   "main": "server/index.js",
   "scripts": {
-    "start": "node --use-system-ca --no-warnings server/index.js",
+    "start": "node --no-warnings desktop/run-server.js",
     "app": "node --no-warnings desktop/launch-app.js",
     "mcp": "node --no-warnings server/mcp-server.js",
+    "setup:plugins": "node --no-warnings desktop/setup-plugins.js",
+    "build:downloads": "node --no-warnings scripts/build-downloads.js",
     "test": "node --no-warnings --test tests/brain.test.js tests/ui.test.js"
   },
   "optionalDependencies": {
