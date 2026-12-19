@@ -3,6 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+function stripCloudUserPrefix(id) {
+  return String(id || '').replace(/^(?:usr_[a-f0-9]+:)+/i, '');
+}
+
 /**
  * Bidirectional HTTPS Cloud Backup & Sync Client for OmniBase.
  * Local BrainEngine remains the fast, offline-first primary brain;
@@ -130,12 +134,28 @@ class CloudSyncClient {
         this.syncNow().catch(() => {});
       }, 3000);
     }
+
+    // Periodic background pull/sync every 10 minutes so Google account cloud edits stay fresh
+    if (!this.periodicTimer) {
+      this.periodicTimer = setInterval(() => {
+        if (this.autoSync && this.isConfigured() && !this.syncing) {
+          this.syncNow().catch(() => {});
+        }
+      }, 10 * 60 * 1000);
+      if (typeof this.periodicTimer.unref === 'function') {
+        this.periodicTimer.unref();
+      }
+    }
   }
 
   stop() {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
+    }
+    if (this.periodicTimer) {
+      clearInterval(this.periodicTimer);
+      this.periodicTimer = null;
     }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -182,27 +202,43 @@ class CloudSyncClient {
       });
     }
 
-    const facts = this.brain.db
+    const factsRaw = this.brain.db
       .prepare('SELECT id, category, fact_key, fact_value AS value, project_slug, source_ai, confidence, status, created_at, updated_at FROM user_facts')
       .all();
+    const factsSeen = new Set();
+    const facts = [];
+    for (const f of factsRaw) {
+      const cleanId = stripCloudUserPrefix(f.id);
+      if (!cleanId || factsSeen.has(cleanId)) continue;
+      factsSeen.add(cleanId);
+      facts.push({ ...f, id: cleanId });
+    }
 
     const convRows = this.brain.db
-      .prepare('SELECT id, external_id, source AS source_ai, title, project_slug, summary, created_at, updated_at FROM conversations')
+      .prepare('SELECT id, external_id, source AS source_ai, title, project_slug, summary, created_at, updated_at FROM conversations ORDER BY updated_at DESC')
       .all();
-    const conversations = convRows.map((c) => {
+    const convSeen = new Set();
+    const conversations = [];
+    for (const c of convRows) {
+      const cleanId = stripCloudUserPrefix(c.id);
+      const dedupeKey = c.external_id ? `${c.source_ai}:${c.external_id}` : cleanId;
+      if (!cleanId || convSeen.has(dedupeKey)) continue;
+      convSeen.add(dedupeKey);
       const messages = this.brain.db
         .prepare('SELECT role, content, timestamp AS created_at FROM messages WHERE conversation_id = ? ORDER BY seq ASC')
         .all(c.id);
-      return { ...c, messages };
-    });
+      conversations.push({ ...c, id: cleanId, messages });
+    }
 
     const codeDecisions = this.brain.db
       .prepare('SELECT id, project_slug, kind, title, rationale, files_json, source_tool, status, created_at, updated_at FROM code_decisions')
-      .all();
+      .all()
+      .map((d) => ({ ...d, id: stripCloudUserPrefix(d.id) }));
 
     const codeCheckpoints = this.brain.db
       .prepare('SELECT id, project_slug, summary, completed_json, next_steps_json, changed_files_json, open_blockers_json, source_tool, trigger_kind, created_at FROM code_checkpoints')
-      .all();
+      .all()
+      .map((cp) => ({ ...cp, id: stripCloudUserPrefix(cp.id) }));
 
     return {
       schemaVersion: 1,
@@ -221,7 +257,7 @@ class CloudSyncClient {
    * @param {any} data
    */
   importSnapshot(data) {
-    let applied = { projects: 0, notes: 0, facts: 0, conversations: 0, codeDecisions: 0 };
+    let applied = { projects: 0, notes: 0, facts: 0, conversations: 0, codeDecisions: 0, codeCheckpoints: 0 };
     if (!data || typeof data !== 'object') return applied;
 
     // 1. Projects
@@ -258,10 +294,11 @@ class CloudSyncClient {
       }
     }
 
-    // 3. Facts (user_facts)
+    // 3. Facts (user_facts — normalize cloud user_id prefix to prevent duplicates)
     for (const f of data.facts || []) {
-      if (!f.id || !f.fact_key) continue;
-      const existing = this.brain.db.prepare('SELECT updated_at FROM user_facts WHERE id = ?').get(f.id);
+      const cleanFactId = stripCloudUserPrefix(f.id);
+      if (!cleanFactId || !f.fact_key) continue;
+      const existing = this.brain.db.prepare('SELECT updated_at FROM user_facts WHERE id = ?').get(cleanFactId);
       const cloudTime = Date.parse(f.updated_at || '') || 0;
       const localTime = existing ? (Date.parse(existing.updated_at || '') || 0) : 0;
       if (!existing || cloudTime > localTime + 1000) {
@@ -276,7 +313,7 @@ class CloudSyncClient {
             status = excluded.status,
             updated_at = excluded.updated_at
         `).run(
-          f.id,
+          cleanFactId,
           f.category || 'genel',
           f.fact_key,
           f.value !== undefined ? f.value : (f.fact_value || ''),
@@ -291,47 +328,112 @@ class CloudSyncClient {
       }
     }
 
-    // 4. Conversations
+    // 4. Conversations (SQLite + FTS5 + Obsidian Markdown archive; deduplicate by clean ID or external_id)
     for (const c of data.conversations || []) {
-      if (!c.id) continue;
-      const existing = this.brain.db.prepare('SELECT id FROM conversations WHERE id = ?').get(c.id);
-      if (!existing) {
-        const msgs = Array.isArray(c.messages) ? c.messages : [];
+      const cleanConvId = stripCloudUserPrefix(c.id);
+      if (!cleanConvId) continue;
+      const cleanSource = c.source_ai || c.source || 'manual';
+      const msgs = Array.isArray(c.messages) ? c.messages : [];
+      let existing = this.brain.db.prepare('SELECT id, message_count, updated_at, note_path FROM conversations WHERE id = ?').get(cleanConvId);
+      if (!existing && c.external_id) {
+        existing = this.brain.db.prepare('SELECT id, message_count, updated_at, note_path FROM conversations WHERE source = ? AND external_id = ?').get(cleanSource, c.external_id);
+      }
+      const targetId = existing ? existing.id : cleanConvId;
+      const cloudTime = Date.parse(c.updated_at || '') || 0;
+      const localTime = existing ? (Date.parse(existing.updated_at || '') || 0) : 0;
+      const shouldApply = !existing || msgs.length > (existing.message_count || 0) || cloudTime > localTime + 1000;
+
+      if (shouldApply) {
+        const cleanTitle = c.title || 'Sohbet';
+        const projSlug = c.project_slug || 'genel';
+        const createdAt = c.created_at || new Date().toISOString();
+        const updatedAt = c.updated_at || createdAt;
+        const datePrefix = String(createdAt).slice(0, 10) || new Date().toISOString().slice(0, 10);
+        const safeSlug = String(cleanTitle).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || targetId.slice(-8);
+        const noteRelPath = (existing && existing.note_path) || c.note_path || `03-Sohbet-Arsivi/${datePrefix}_${cleanSource}_${safeSlug}.md`;
+        const acctEmail = this.accountEmail || c.account_email || '';
+
         this.brain.db.prepare(`
-          INSERT OR IGNORE INTO conversations (id, external_id, source, title, project_slug, summary, message_count, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO conversations (id, external_id, source, title, project_slug, summary, note_path, message_count, account_email, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            project_slug = excluded.project_slug,
+            summary = excluded.summary,
+            note_path = excluded.note_path,
+            message_count = excluded.message_count,
+            account_email = CASE WHEN excluded.account_email != '' THEN excluded.account_email ELSE conversations.account_email END,
+            updated_at = excluded.updated_at
         `).run(
-          c.id,
+          targetId,
           c.external_id || null,
-          c.source_ai || c.source || 'manual',
-          c.title || 'Sohbet',
-          c.project_slug || 'genel',
+          cleanSource,
+          cleanTitle,
+          projSlug,
           c.summary || '',
+          noteRelPath,
           msgs.length,
-          c.created_at || new Date().toISOString(),
-          c.updated_at || new Date().toISOString()
+          acctEmail,
+          createdAt,
+          updatedAt
         );
+
+        this.brain.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(targetId);
+        this.brain.db.prepare('DELETE FROM messages_fts WHERE conversation_id = ?').run(targetId);
         const insMsg = this.brain.db.prepare(`
           INSERT OR IGNORE INTO messages (id, conversation_id, seq, role, content, timestamp)
           VALUES (?, ?, ?, ?, ?, ?)
         `);
+        const insFts = this.brain.db.prepare('INSERT INTO messages_fts (conversation_id, role, content) VALUES (?, ?, ?)');
         msgs.forEach((m, idx) => {
-          insMsg.run(`${c.id}-${idx}`, c.id, idx, m.role || 'user', m.content || '', m.created_at || m.timestamp || c.created_at || new Date().toISOString());
+          const role = m.role || 'user';
+          const content = m.content || '';
+          insMsg.run(`${targetId}-${idx}`, targetId, idx, role, content, m.created_at || m.timestamp || createdAt);
+          insFts.run(targetId, role, content);
         });
+
+        // Write Obsidian archive markdown if missing locally so cloud chats show up in Vault & Search
+        if (!this.brain.readNote(noteRelPath) && msgs.length > 0) {
+          const bodyLines = [
+            `# ${cleanTitle}`,
+            '',
+            `- **Kaynak Yapay Zeka**: ${cleanSource}`,
+            `- **Tarih**: ${datePrefix}`,
+            `- **Mesaj Sayısı**: ${msgs.length}`,
+            '',
+            '## Sohbet Akışı',
+            '',
+          ];
+          for (const m of msgs) {
+            bodyLines.push(`### ${m.role === 'user' ? 'Sen' : cleanSource}`, String(m.content || '').trim(), '');
+          }
+          try {
+            this.brain.saveNote({
+              notePath: noteRelPath,
+              title: cleanTitle,
+              project: projSlug,
+              content: bodyLines.join('\n'),
+              tags: ['sohbet', cleanSource],
+            });
+          } catch {
+            // non-fatal if vault note already indexed
+          }
+        }
         applied.conversations += 1;
       }
     }
 
     // 5. Code Decisions
     for (const d of data.codeDecisions || []) {
-      if (!d.id || !d.project_slug) continue;
-      const existing = this.brain.db.prepare('SELECT id FROM code_decisions WHERE id = ?').get(d.id);
+      const cleanDecId = stripCloudUserPrefix(d.id);
+      if (!cleanDecId || !d.project_slug) continue;
+      const existing = this.brain.db.prepare('SELECT id FROM code_decisions WHERE id = ?').get(cleanDecId);
       if (!existing) {
         this.brain.db.prepare(`
           INSERT OR IGNORE INTO code_decisions (id, project_slug, kind, title, rationale, files_json, source_tool, status, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          d.id,
+          cleanDecId,
           d.project_slug,
           d.kind || 'karar',
           d.title || 'Karar',
@@ -346,7 +448,47 @@ class CloudSyncClient {
       }
     }
 
-    if (applied.notes > 0 || applied.facts > 0 || applied.conversations > 0 || applied.projects > 0) {
+    // 6. Code Checkpoints
+    for (const cp of data.codeCheckpoints || []) {
+      const cleanCpId = stripCloudUserPrefix(cp.id);
+      if (!cleanCpId || !cp.project_slug) continue;
+      const existing = this.brain.db.prepare('SELECT id FROM code_checkpoints WHERE id = ?').get(cleanCpId);
+      if (!existing) {
+        this.brain.db.prepare(`
+          INSERT OR IGNORE INTO code_checkpoints (id, project_slug, trigger_kind, source_tool, summary, completed_json, next_steps_json, changed_files_json, open_blockers_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          cleanCpId,
+          cp.project_slug,
+          cp.trigger_kind || 'manual',
+          cp.source_tool || 'claude-code',
+          cp.summary || '',
+          cp.completed_json || '[]',
+          cp.next_steps_json || '[]',
+          cp.changed_files_json || '[]',
+          cp.open_blockers_json || '[]',
+          cp.created_at || new Date().toISOString()
+        );
+        applied.codeCheckpoints += 1;
+      }
+    }
+
+    if (
+      applied.notes > 0 ||
+      applied.facts > 0 ||
+      applied.conversations > 0 ||
+      applied.projects > 0 ||
+      applied.codeDecisions > 0 ||
+      applied.codeCheckpoints > 0
+    ) {
+      if (typeof this.brain.refreshCoreBrainFiles === 'function') {
+        try {
+          this.brain.refreshCoreBrainFiles();
+          this.brain._resolveAllLinkTargets();
+        } catch {
+          // ignore
+        }
+      }
       this.brain.events.emit('change', { type: 'cloud-pull', applied });
     }
     return applied;

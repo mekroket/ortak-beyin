@@ -254,6 +254,21 @@ function collectEntries(rootDir, prefix, platform) {
     }
     const stat = fs.statSync(abs);
     let data = fs.readFileSync(abs);
+    if (normalized === 'antigravity-plugin/omnibase/mcp_config.json') {
+      // Always package portable placeholder template so machine-specific paths never leak into release ZIPs
+      const portableMcp = {
+        mcpServers: {
+          omnibase: {
+            command: 'node',
+            args: ['--no-warnings', '{{OMNIBASE_MCP_SCRIPT}}'],
+            env: {
+              OMNIBASE_PORT: '3847',
+            },
+          },
+        },
+      };
+      data = Buffer.from(JSON.stringify(portableMcp, null, 2) + '\n', 'utf8');
+    }
     const isExecutable = normalized.endsWith('.command') || normalized.endsWith('.sh');
     if (isExecutable) {
       // Ensure Unix LF line endings for macOS shell launchers

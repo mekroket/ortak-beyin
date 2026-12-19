@@ -1,17 +1,63 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 
+function buildOmnibaseMcpServerEntry({ rootDir = ROOT, port = process.env.OMNIBASE_PORT || process.env.PORT || 3847, nodePath = process.execPath } = {}) {
+  const resolvedRoot = path.resolve(rootDir);
+  const mcpScriptPath = path.join(resolvedRoot, 'server', 'mcp-server.js');
+  return {
+    command: nodePath || 'node',
+    args: ['--no-warnings', mcpScriptPath],
+    env: {
+      OMNIBASE_ROOT: resolvedRoot,
+      OMNIBASE_PORT: String(port || 3847),
+    },
+  };
+}
+
+/**
+ * Non-destructively registers/updates the `omnibase` MCP server in Antigravity's
+ * global config (~/.gemini/config/mcp_config.json) while preserving all existing servers.
+ * @param {{ rootDir?: string, port?: number|string, configPath?: string, nodePath?: string }} [options]
+ * @returns {{ configPath: string, updated: boolean, entry: object }}
+ */
+function registerAntigravityGlobalMcp({ rootDir = ROOT, port = process.env.OMNIBASE_PORT || process.env.PORT || 3847, configPath, nodePath = process.execPath } = {}) {
+  const targetPath = configPath
+    ? path.resolve(configPath)
+    : path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+
+  let cfg = { mcpServers: {} };
+  if (fs.existsSync(targetPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+      if (parsed && typeof parsed === 'object') cfg = parsed;
+    } catch {
+      cfg = { mcpServers: {} };
+    }
+  }
+  if (!cfg.mcpServers || typeof cfg.mcpServers !== 'object') {
+    cfg.mcpServers = {};
+  }
+
+  const entry = buildOmnibaseMcpServerEntry({ rootDir, port, nodePath });
+  cfg.mcpServers.omnibase = entry;
+  fs.writeFileSync(targetPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  return { configPath: targetPath, updated: true, entry };
+}
+
 /**
  * Updates local plugin MCP config files so they point to the current machine's
  * OmniBase installation path on macOS, Windows, or Linux.
- * @param {{ rootDir?: string, onlyIfPlaceholder?: boolean }} [options]
+ * @param {{ rootDir?: string, onlyIfPlaceholder?: boolean, syncGlobalAntigravity?: boolean, globalConfigPath?: string }} [options]
  * @returns {{ updated: string[], mcpScriptPath: string }}
  */
-function syncLocalPluginConfigs({ rootDir = ROOT, onlyIfPlaceholder = false } = {}) {
+function syncLocalPluginConfigs({ rootDir = ROOT, onlyIfPlaceholder = false, syncGlobalAntigravity = false, globalConfigPath } = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const mcpScriptPath = path.join(resolvedRoot, 'server', 'mcp-server.js');
   const updated = [];
@@ -36,23 +82,26 @@ function syncLocalPluginConfigs({ rootDir = ROOT, onlyIfPlaceholder = false } = 
       if (!cfg.mcpServers || typeof cfg.mcpServers !== 'object') {
         cfg.mcpServers = {};
       }
-      cfg.mcpServers.omnibase = {
-        command: 'node',
-        args: ['--no-warnings', mcpScriptPath],
-        env: {
-          OMNIBASE_ROOT: resolvedRoot,
-          OMNIBASE_PORT: String(process.env.OMNIBASE_PORT || process.env.PORT || 3847),
-        },
-      };
+      cfg.mcpServers.omnibase = buildOmnibaseMcpServerEntry({ rootDir: resolvedRoot });
       fs.writeFileSync(agyConfigPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
       updated.push(agyConfigPath);
     }
   }
 
+  // 2. Optional global Antigravity ~/.gemini/config/mcp_config.json
+  if (syncGlobalAntigravity) {
+    const res = registerAntigravityGlobalMcp({ rootDir: resolvedRoot, configPath: globalConfigPath });
+    if (res.updated) updated.push(res.configPath);
+  }
+
   return { updated, mcpScriptPath };
 }
 
-module.exports = { syncLocalPluginConfigs };
+module.exports = {
+  buildOmnibaseMcpServerEntry,
+  registerAntigravityGlobalMcp,
+  syncLocalPluginConfigs,
+};
 
 if (require.main === module) {
   const onlyIfPlaceholder = process.argv.includes('--if-placeholder');

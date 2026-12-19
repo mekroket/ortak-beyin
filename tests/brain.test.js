@@ -615,11 +615,16 @@ test('6. Code Projects memory: local indexing, token-budgeted brief, question br
     assert.ok(vaultNote.content.includes('dead-letter'));
 
     // Non-destructive integration installer into sampleRepo
-    const inst = brain.installCodeProjectIntegration('sample-saas');
-    assert.equal(inst.written.length, 3);
+    const inst = brain.installCodeProjectIntegration('sample-saas', {
+      antigravityMcpConfigPath: path.join(tmpDir, 'agy-mcp.json'),
+    });
+    assert.equal(inst.written.length, 6);
     assert.ok(fs.existsSync(path.join(sampleRepo, '.mcp.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.claude', 'settings.local.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'skills', 'omnibase-code-memory', 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'hooks.json')));
+    assert.ok(fs.existsSync(path.join(sampleRepo, 'AGENTS.md')));
+    assert.ok(fs.existsSync(path.join(tmpDir, 'agy-mcp.json')));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();
@@ -832,6 +837,512 @@ test('9. Desktop 1-click Google pairing validates one-time nonce and stores acco
     assert.equal(cloudSync.isConfigured(), true);
     assert.equal(cloudSync.getStatus().accountEmail, 'user@gmail.com');
     assert.equal(cloudSync.getStatus().accountName, 'Test User');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    cloudSync.stop();
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('10. Batch history ingest, incremental known-ids, sync source reporting, and cloud conversation pull', async () => {
+  const { CloudSyncClient } = require('../server/cloud-sync');
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const cloudSync = new CloudSyncClient(brain, { env: {} });
+  const server = createBrainServer(brain, { cloudSync });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Batch ingest 2 ChatGPT conversations with accountEmail
+    const batchPayload = {
+      source: 'chatgpt',
+      accountEmail: 'info.seymanurkanat@gmail.com',
+      items: [
+        {
+          externalId: 'chatgpt:hist-101',
+          title: 'macOS Mimari Plan',
+          updatedAt: '2026-12-18T10:00:00.000Z',
+          messages: [
+            { role: 'user', content: 'macOS uyumlu paket nasil hazirlanir?' },
+            { role: 'assistant', content: 'LaunchAgent ve .command baslatici ile sifir bagimlilikli paket hazirlanir.' },
+          ],
+        },
+        {
+          externalId: 'chatgpt:hist-102',
+          title: 'Bulut Senkron Stratejisi',
+          updatedAt: '2026-12-18T11:00:00.000Z',
+          messages: [
+            { role: 'user', content: 'Google hesabiyla bulut senkronu nasil calisir?' },
+            { role: 'assistant', content: 'Bearer sync token ile her kullanici kendi izole kasasini esitler.' },
+          ],
+        },
+      ],
+    };
+
+    const b1 = await fetch(`${base}/api/ingest/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(batchPayload),
+    });
+    assert.equal(b1.status, 200);
+    const b1Data = await b1.json();
+    assert.equal(b1Data.ok, true);
+    assert.equal(b1Data.ingestedCount, 2);
+    assert.equal(b1Data.skippedCount, 0);
+
+    // 2. Re-sending identical batch must skip both (idempotent incremental sync)
+    const b2 = await fetch(`${base}/api/ingest/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(batchPayload),
+    });
+    const b2Data = await b2.json();
+    assert.equal(b2Data.ingestedCount, 0);
+    assert.equal(b2Data.skippedCount, 2);
+
+    // 3. Known IDs lookup and sync sources report
+    const knownRes = await fetch(`${base}/api/sync/known-ids?source=chatgpt`);
+    const knownData = await knownRes.json();
+    assert.ok(knownData.byExternalId['chatgpt:hist-101']);
+    assert.equal(knownData.byExternalId['chatgpt:hist-101'].accountEmail, 'info.seymanurkanat@gmail.com');
+
+    const repRes = await fetch(`${base}/api/sync/sources/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'gemini',
+        accountEmail: 'info.seymanurkanat@gmail.com',
+        status: 'done',
+        lastBatchCount: 3,
+        markSynced: true,
+      }),
+    });
+    assert.equal(repRes.status, 200);
+
+    const srcRes = await fetch(`${base}/api/sync/sources`);
+    const srcData = await srcRes.json();
+    const cg = srcData.sources.find((s) => s.source === 'chatgpt');
+    const gm = srcData.sources.find((s) => s.source === 'gemini');
+    assert.equal(cg.totalSynced, 2);
+    assert.equal(cg.accountEmail, 'info.seymanurkanat@gmail.com');
+    assert.equal(gm.accountEmail, 'info.seymanurkanat@gmail.com');
+
+    // 4. Cloud snapshot pull writes Markdown archive + FTS5 + checkpoints
+    const applied = cloudSync.importSnapshot({
+      conversations: [
+        {
+          id: 'conv_claude_cloud_99',
+          external_id: 'claude:cloud-99',
+          source_ai: 'claude',
+          title: 'Buluttan Gelen Claude Sohbeti',
+          project_slug: 'genel',
+          summary: 'Google bulut kasasindan indirildi',
+          created_at: '2026-12-18T12:00:00.000Z',
+          updated_at: '2026-12-18T12:05:00.000Z',
+          messages: [
+            { role: 'user', content: 'Bulut hesabimdaki eski sohbetler de gelsin.' },
+            { role: 'assistant', content: 'Obsidian arsiv notu ve FTS5 arama indeksi birlikte olusturuldu.' },
+          ],
+        },
+      ],
+      codeCheckpoints: [
+        {
+          id: 'cp_cloud_1',
+          project_slug: 'ortak-beyin-sistemi',
+          trigger_kind: 'manual',
+          source_tool: 'claude-code',
+          summary: 'Bulut checkpoint geri yuklendi',
+          created_at: '2026-12-18T12:10:00.000Z',
+        },
+      ],
+    });
+    assert.equal(applied.conversations, 1);
+    assert.equal(applied.codeCheckpoints, 1);
+
+    const pulledConv = brain.getConversation('conv_claude_cloud_99');
+    assert.ok(pulledConv && pulledConv.note_path);
+    const mdNote = brain.readNote(pulledConv.note_path);
+    assert.ok(mdNote && mdNote.content.includes('FTS5 arama indeksi'));
+
+    const searchRes = brain.hybridSearch({ query: 'FTS5 arama indeksi' });
+    assert.ok((searchRes.conversations || []).length > 0 || (searchRes.notes || []).length > 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    cloudSync.stop();
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('11. Auto prompt-memory matcher enriches relevant prompts, skips greetings, and filters secrets', async () => {
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const server = createBrainServer(brain);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    brain.upsertFact({
+      category: 'teknoloji',
+      key: 'odeme-saglayici',
+      value: 'Iyzico sanal POS ve 3D Secure akisi kullaniliyor',
+      sourceAi: 'claude',
+      projectSlug: 'genel',
+    });
+    brain.upsertFact({
+      category: 'kisit',
+      key: 'secret-token',
+      value: 'api_key = sk-supersecrettoken1234567890abcdef',
+      sourceAi: 'manual',
+      projectSlug: 'genel',
+    });
+    brain.saveNote({
+      notePath: '04-Bilgi-Bankasi/Kargo-Entegrasyonu.md',
+      title: 'Kargo Entegrasyonu',
+      project: 'genel',
+      content: '# Kargo Entegrasyonu\n\nYurtici Kargo API webhooklari 15 dakikada bir teslimat durumunu gunceller.',
+    });
+
+    // 1. Relevant prompt matches stored fact + note
+    const hitRes = await fetch(`${base}/api/memory/match-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Iyzico odeme akisi ve Yurtici Kargo webhooklarini guncelle' }),
+    });
+    assert.equal(hitRes.status, 200);
+    const hit = await hitRes.json();
+    assert.equal(hit.matched, true);
+    assert.ok(hit.matchCount >= 2);
+    assert.ok(hit.appendixText.includes('[OmniBase Hafıza Bağlamı'));
+    assert.ok(hit.appendixText.includes('3D Secure'));
+    assert.ok(hit.appendixText.includes('Yurtici Kargo'));
+
+    // 2. Casual greeting must NOT attach unrelated memory
+    const greetRes = await fetch(`${base}/api/memory/match-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Merhaba nasılsın?' }),
+    });
+    const greet = await greetRes.json();
+    assert.equal(greet.matched, false);
+    assert.equal(greet.appendixText, '');
+
+    // 3. Secret / API key facts must NEVER leak into prompt appendix
+    const secretRes = await fetch(`${base}/api/memory/match-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'secret token api_key degerini kontrol et' }),
+    });
+    const secretMatch = await secretRes.json();
+    assert.equal(secretMatch.appendixText.includes('sk-supersecrettoken'), false);
+
+    // 4. Already-enriched prompt must not double-append
+    const dupRes = await fetch(`${base}/api/memory/match-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: `Iyzico kontrol\n\n---\n${hit.appendixText}` }),
+    });
+    const dup = await dupRes.json();
+    assert.equal(dup.matched, false);
+    assert.equal(dup.alreadyEnriched, true);
+
+    // 5. Explicit platform recall ("GEMİNİDEN PROJE PLANI VE GANTT ŞEMASI sohbetini getir")
+    //    must prioritize Gemini over Claude chats and return rich cleaned multi-turn content
+    brain.ingestConversation({
+      source: 'claude',
+      externalId: 'claude:noise-1',
+      title: 'Bilisim projeler dersi sinav calismasi',
+      messages: [
+        { role: 'user', content: 'Proje yonetimi sinavina calisalim' },
+        { role: 'assistant', content: 'Kavramsal sistemler ve Gantt kavrami sinavda cikar.' },
+      ],
+    });
+    brain.ingestConversation({
+      source: 'gemini',
+      externalId: 'gemini:gantt-real',
+      title: 'Proje Planı ve Gantt Analizi - Google Gemini',
+      messages: [
+        { role: 'user', content: 'Şunu dediniz: gantt şeması hazırlayacağım\n\ngantt şeması hazırlayacağım' },
+        { role: 'assistant', content: 'Kodu göster\nGemini şunu dedi:\n\nBayi Performans ve Telematik Analiz Platformu 82 iş günlük kritik yol ve Düzeltilmiş Proje Planı hazır.' },
+      ],
+    });
+
+    const recallRes = await fetch(`${base}/api/memory/match-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'GEMİNİDEN PROJE PLANI VE GANTT ŞEMASI sohbetini getir', maxChars: 4800 }),
+    });
+    const recall = await recallRes.json();
+    assert.equal(recall.matched, true);
+    assert.equal(recall.requestedSource, 'gemini');
+    assert.equal(recall.isRecallIntent, true);
+    assert.ok(recall.appendixText.includes('Bayi Performans ve Telematik Analiz Platformu'));
+    assert.ok(recall.appendixText.includes('82 iş günlük'));
+    assert.equal(recall.appendixText.includes('Gemini şunu dedi:'), false);
+    assert.equal(recall.appendixText.includes('Kodu göster'), false);
+
+    // 6. Cloud sync must strip repeated usr_<hex>: prefixes and never duplicate rows
+    const { CloudSyncClient } = require('../server/cloud-sync');
+    const sync = new CloudSyncClient(brain, { env: {} });
+    sync.importSnapshot({
+      conversations: [
+        {
+          id: 'usr_61738bb79405837e49a7:usr_61738bb79405837e49a7:conv_gemini_gemini-gantt-real',
+          external_id: 'gemini:gantt-real',
+          source_ai: 'gemini',
+          title: 'Proje Planı ve Gantt Analizi',
+          messages: [
+            { role: 'user', content: 'gantt şeması hazırlayacağım' },
+            { role: 'assistant', content: '82 iş günlük plan' },
+          ],
+        },
+      ],
+    });
+    const prefixedCount = brain.db.prepare("SELECT COUNT(*) AS cnt FROM conversations WHERE id LIKE 'usr_%:%'").get().cnt;
+    assert.equal(prefixedCount, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('12. Dataset Hub: built-in datasets, QA extraction, custom CSV/snapshot storage, Excel (.xlsx), CSV, SQL, and JSONL exports', async () => {
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const server = createBrainServer(brain);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    brain.ingestConversation({
+      source: 'claude',
+      externalId: 'claude:ds-1',
+      title: 'Veri Seti Mimarisi',
+      accountEmail: 'info.seymanurkanat@gmail.com',
+      messages: [
+        { role: 'user', content: 'Excel ve SQL export nasil yapilir?' },
+        { role: 'assistant', content: 'OpenXML xlsx ve SQL dump ile. Token ornegi: sk-secretvalue1234567890abcd' },
+      ],
+    });
+    brain.upsertFact({
+      category: 'tercih',
+      key: 'excel-formula-test',
+      value: '=SUM(A1:A5) formulu calismamali',
+      sourceAi: 'manual',
+    });
+
+    // 1. List built-in datasets
+    const listRes = await fetch(`${base}/api/datasets`);
+    assert.equal(listRes.status, 200);
+    const listData = await listRes.json();
+    assert.ok(listData.datasets.length >= 6);
+    assert.ok(listData.datasets.some((d) => d.id === 'qa_pairs' && d.rowCount >= 1));
+
+    // 2. Query QA pairs with secret masking enabled
+    const qaRes = await fetch(`${base}/api/datasets/qa_pairs/rows?maskSecrets=1`);
+    const qaData = await qaRes.json();
+    assert.equal(qaData.filteredCount, 1);
+    assert.equal(qaData.rows[0].instruction, 'Excel ve SQL export nasil yapilir?');
+    assert.equal(qaData.rows[0].response.includes('sk-secretvalue'), false);
+    assert.ok(qaData.rows[0].response.includes('[GIZLI]'));
+
+    // 3. Export multi-sheet Excel (.xlsx) for ALL datasets
+    const xlsxRes = await fetch(`${base}/api/datasets/all/export?format=xlsx&maskSecrets=1`);
+    assert.equal(xlsxRes.status, 200);
+    assert.ok(xlsxRes.headers.get('content-type').includes('spreadsheetml.sheet'));
+    const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+    assert.equal(xlsxBuf.subarray(0, 4).toString('hex'), '504b0304'); // Valid PKZIP OpenXML
+
+    // 4. Export CSV with UTF-8 BOM + formula injection guard
+    const csvRes = await fetch(`${base}/api/datasets/facts/export?format=csv&maskSecrets=1`);
+    const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+    assert.equal(csvBuf[0], 0xef);
+    assert.equal(csvBuf[1], 0xbb);
+    assert.equal(csvBuf[2], 0xbf);
+    const csvText = csvBuf.toString('utf8');
+    assert.ok(csvText.includes("'=SUM(A1:A5)"));
+
+    // 5. Export SQL across SQLite, MySQL, PostgreSQL dialects
+    for (const dialect of ['sqlite', 'mysql', 'postgres']) {
+      const sqlRes = await fetch(`${base}/api/datasets/all/export?format=sql&dialect=${dialect}&maskSecrets=1`);
+      assert.equal(sqlRes.status, 200);
+      const sqlText = await sqlRes.text();
+      assert.ok(sqlText.includes('CREATE TABLE IF NOT EXISTS'));
+      assert.ok(sqlText.includes('INSERT INTO'));
+      assert.ok(sqlText.includes('COMMIT;'));
+      assert.equal(sqlText.includes('sk-secretvalue'), false);
+    }
+
+    // 6. Export Hugging Face JSONL
+    const jsonlRes = await fetch(`${base}/api/datasets/qa_pairs/export?format=jsonl&maskSecrets=1`);
+    const jsonlText = (await jsonlRes.text()).trim();
+    const parsedLine = JSON.parse(jsonlText.split('\n')[0]);
+    assert.equal(parsedLine.source, 'claude');
+
+    // 7. Create & delete custom CSV dataset
+    const createRes = await fetch(`${base}/api/datasets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Musteri Geri Bildirimleri',
+        description: 'CSV iceriginden ayrıştırıldı',
+        rawText: 'musteri,puan,yorum\nAyse,5,"Cok hizli calisiyor"\nMehmet,4,"Excel export harika"',
+        formatHint: 'csv',
+      }),
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+    assert.equal(created.dataset.rowCount, 2);
+
+    const customRowsRes = await fetch(`${base}/api/datasets/${encodeURIComponent(created.dataset.id)}/rows`);
+    const customRows = await customRowsRes.json();
+    assert.equal(customRows.rows[0].musteri, 'Ayse');
+
+    const delRes = await fetch(`${base}/api/datasets/${encodeURIComponent(created.dataset.id)}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('13. Antigravity MCP, non-destructive hooks/rules install, live auto-refresh, and hook runner contract', async () => {
+  const tmpDir = createTempDir();
+  const repoDir = path.join(tmpDir, 'sample-agy-repo');
+  const fakeGlobalMcp = path.join(tmpDir, 'fake-gemini', 'mcp_config.json');
+  fs.mkdirSync(path.join(repoDir, '.agents'), { recursive: true });
+  fs.mkdirSync(path.dirname(fakeGlobalMcp), { recursive: true });
+
+  // Seed sample PHP + JS project
+  fs.writeFileSync(path.join(repoDir, 'index.php'), '<?php\nfunction bootApp() { return true; }\n', 'utf8');
+  // Pre-existing Antigravity hook & global MCP & AGENTS.md must be preserved!
+  fs.writeFileSync(path.join(repoDir, '.agents', 'hooks.json'), JSON.stringify({
+    'existing-custom-hook': { enabled: true, SessionStart: [{ type: 'command', command: 'echo keep-me', timeout: 5 }] },
+  }, null, 2), 'utf8');
+  fs.writeFileSync(fakeGlobalMcp, JSON.stringify({
+    mcpServers: {
+      'deeprecall-local': { command: '/usr/bin/php', args: ['/tmp/dr.php'] },
+    },
+  }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'AGENTS.md'), '# Existing Project Rules\n- Keep this rule.\n', 'utf8');
+
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  brain.startWatcher();
+  const server = createBrainServer(brain);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    const reg = brain.registerCodeProject({ name: 'SampleAgy', rootPath: repoDir });
+    assert.equal(reg.project.fileCount, 2); // index.php + AGENTS.md (.agents/ ignored)
+
+    // 1. Non-destructive integration install
+    const inst = brain.installCodeProjectIntegration('sampleagy', {
+      antigravityMcpConfigPath: fakeGlobalMcp,
+    });
+    assert.ok(inst.written.length >= 6);
+
+    const hooksCfg = JSON.parse(fs.readFileSync(path.join(repoDir, '.agents', 'hooks.json'), 'utf8'));
+    assert.ok(hooksCfg['existing-custom-hook'], 'Existing Antigravity hook must be preserved');
+    assert.ok(hooksCfg['omnibase-memory'], 'omnibase-memory hook group must be installed');
+    assert.equal(hooksCfg['omnibase-memory'].enabled, true);
+    assert.ok(Array.isArray(hooksCfg['omnibase-memory'].SessionStart) && hooksCfg['omnibase-memory'].SessionStart.length === 1);
+    assert.ok(Array.isArray(hooksCfg['omnibase-memory'].PreInvocation) && hooksCfg['omnibase-memory'].PreInvocation.length === 1);
+    assert.ok(Array.isArray(hooksCfg['omnibase-memory'].PostToolUse) && hooksCfg['omnibase-memory'].PostToolUse.length === 1);
+
+    const globalMcpCfg = JSON.parse(fs.readFileSync(fakeGlobalMcp, 'utf8'));
+    assert.ok(globalMcpCfg.mcpServers['deeprecall-local'], 'Existing global MCP server must be preserved');
+    assert.ok(globalMcpCfg.mcpServers.omnibase, 'omnibase must be added to global Antigravity MCP config');
+    assert.equal(globalMcpCfg.mcpServers.omnibase.command, process.execPath);
+
+    const agentsMd = fs.readFileSync(path.join(repoDir, 'AGENTS.md'), 'utf8');
+    assert.ok(agentsMd.includes('# Existing Project Rules'), 'Existing AGENTS.md content must be preserved');
+    assert.ok(agentsMd.includes('<!-- OMNIBASE:START -->'), 'Managed OmniBase rule block must be appended');
+
+    // 2. Create a brand-new PHP file WITHOUT manual re-index -> MCP auto-refresh must detect it!
+    fs.writeFileSync(
+      path.join(repoDir, 'paymentService.php'),
+      '<?php\nclass PaymentGateway {\n  public function verifyWebhookSignature($payload) { return true; }\n}\n',
+      'utf8'
+    );
+
+    const searchRpc = handleMcpJsonRpc(brain, {
+      jsonrpc: '2.0',
+      id: 201,
+      method: 'tools/call',
+      params: {
+        name: 'code_search_symbols',
+        arguments: { cwd: repoDir, query: 'verifyWebhookSignature', refresh: true },
+      },
+    });
+    const searchText = searchRpc.result.content[0].text;
+    assert.ok(searchText.includes('paymentService.php'), 'MCP code_search_symbols must auto-detect newly created code file');
+    assert.ok(searchText.includes('verifyWebhookSignature'), 'MCP code_search_symbols must auto-extract newly created PHP symbol');
+
+    // 3. Run real Antigravity hook script (session-start, pre-invocation, post-edit)
+    const agyHookPath = path.resolve(__dirname, '..', 'antigravity-plugin', 'omnibase', 'hooks', 'omnibase-agy-hook.js');
+    const runHook = (mode, stdinObj) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--no-warnings', agyHookPath, mode], {
+        env: { ...process.env, OMNIBASE_PORT: String(port), OMNIBASE_ROOT: tmpDir },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+      child.stderr.on('data', (d) => { err += d.toString('utf8'); });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code !== 0) return reject(new Error(`Hook ${mode} exited ${code}: ${err}`));
+        resolve(JSON.parse(out.trim() || '{}'));
+      });
+      child.stdin.end(JSON.stringify(stdinObj));
+    });
+
+    const ssOut = await runHook('session-start', { hookEventName: 'SessionStart', cwd: repoDir });
+    assert.ok(Array.isArray(ssOut.injectSteps) && ssOut.injectSteps.length === 1);
+    assert.ok(ssOut.injectSteps[0].systemMessage.systemMessage.includes('SampleAgy'));
+    assert.ok(ssOut.injectSteps[0].systemMessage.systemMessage.includes('paymentService.php'));
+
+    // Add another file and trigger post-edit hook -> must immediately re-index!
+    fs.writeFileSync(path.join(repoDir, 'syncWorker.js'), 'function runDeltaSyncJob() { return 42; }\n', 'utf8');
+    const peOut = await runHook('post-edit', {
+      hookEventName: 'PostToolUse',
+      cwd: repoDir,
+      toolCall: { name: 'write_file', arguments: { Path: path.join(repoDir, 'syncWorker.js') } },
+    });
+    assert.deepEqual(peOut, {});
+
+    const piOut = await runHook('pre-invocation', {
+      hookEventName: 'PreInvocation',
+      conversationId: 'test-conv-1',
+      cwd: repoDir,
+      lastUserInput: 'runDeltaSyncJob fonksiyonunu kontrol et',
+    });
+    assert.ok(Array.isArray(piOut.injectSteps) && piOut.injectSteps.length === 1);
+    assert.ok(piOut.injectSteps[0].systemMessage.systemMessage.includes('syncWorker.js'));
+    assert.ok(piOut.injectSteps[0].systemMessage.systemMessage.includes('runDeltaSyncJob'));
+
+    // 4. Explicit MCP code_reindex reflects file deletion
+    fs.unlinkSync(path.join(repoDir, 'syncWorker.js'));
+    const reindexRpc = handleMcpJsonRpc(brain, {
+      jsonrpc: '2.0',
+      id: 202,
+      method: 'tools/call',
+      params: { name: 'code_reindex', arguments: { cwd: repoDir } },
+    });
+    const reindexStats = JSON.parse(reindexRpc.result.content[0].text);
+    assert.equal(reindexStats.removedCount, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();

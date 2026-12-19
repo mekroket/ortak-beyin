@@ -9,6 +9,7 @@
     memory: 'Öğrenilen Hafıza',
     graph: 'Bilgi Grafiği',
     code: 'Kod Projeleri',
+    datasets: 'Veri Setleri (Dataset Hub)',
     connect: 'AI Bağlantısı & Uygulama',
   };
 
@@ -66,6 +67,11 @@
     codeDetail: null,
     codeSelectedBudget: 700,
     setupInfoCache: null,
+    datasets: [],
+    selectedDatasetId: 'conversations',
+    dsOffset: 0,
+    dsLimit: 50,
+    dsCurrentResult: null,
   };
 
   // ---------------------------------------------------------------------------
@@ -312,6 +318,7 @@
     if (viewName === 'chats') loadChats();
     if (viewName === 'memory') loadFacts();
     if (viewName === 'code') loadCodeProjects();
+    if (viewName === 'datasets') loadDatasetsHub();
     if (viewName === 'connect') loadConnectTab();
   }
 
@@ -1883,12 +1890,16 @@
   }
 
   function openAddCodeProjectDialog(prefillPath = '', prefillName = '') {
-    const isMacClient = /mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '');
-    const samplePath = isMacClient ? '/Users/kullanici/projem' : 'C:\\Users\\...\\projem';
     openDialog('Kod Projesi Ekle', `
       <div style="display:flex;flex-direction:column;gap:10px;">
         <input id="cp-name" type="text" placeholder="Proje adı (örn. SaaS Backend)" value="${escapeHtml(prefillName)}" />
-        <input id="cp-path" type="text" placeholder="Yerel klasör yolu (örn. ${samplePath})" value="${escapeHtml(prefillPath)}" />
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn" id="cp-pick-folder" style="flex-shrink:0;display:inline-flex;align-items:center;gap:6px;">
+            ${icon('folder-open', 14)}
+            <span>Dosya Seç</span>
+          </button>
+          <input id="cp-path" type="text" placeholder="Seçilen proje klasörü burada görünür..." value="${escapeHtml(prefillPath)}" style="flex:1;min-width:0;" />
+        </div>
         <input id="cp-focus" type="text" placeholder="Aktif odak / kilometre taşı (opsiyonel)" />
         <select id="cp-budget" class="styled-select">
           <option value="400">Sıkı Token Bütçesi (~400 token)</option>
@@ -1900,11 +1911,30 @@
     `, (body) => {
       const pathInp = body.querySelector('#cp-path');
       const nameInp = body.querySelector('#cp-name');
-      (prefillPath ? nameInp : pathInp).focus();
+      const pickBtn = body.querySelector('#cp-pick-folder');
+      (prefillPath ? nameInp : pickBtn).focus();
+
+      pickBtn.onclick = async () => {
+        pickBtn.disabled = true;
+        try {
+          const res = await api('/api/system/pick-folder', { method: 'POST' });
+          if (res && !res.cancelled && res.path) {
+            pathInp.value = res.path;
+            if (!nameInp.value.trim() && res.name) {
+              nameInp.value = res.name;
+            }
+          }
+        } catch (err) {
+          showToast(`Klasör seçici açılamadı: ${err.message}`);
+        } finally {
+          pickBtn.disabled = false;
+        }
+      };
+
       body.querySelector('#cp-submit').onclick = async () => {
         const rootPath = pathInp.value.trim();
         if (!rootPath) {
-          showToast('Lütfen yerel klasör yolu girin');
+          showToast('Lütfen Dosya Seç butonuyla bir proje klasörü seçin');
           return;
         }
         const name = nameInp.value.trim();
@@ -1921,6 +1951,278 @@
           showToast(`${res.project.name} indekslendi (${res.indexStats.fileCount} dosya)`);
         } catch (err) {
           showToast(`Hata: ${err.message}`);
+        }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Structured Dataset Hub (Hugging Face-style Data Warehouse & Exporter)
+  // ---------------------------------------------------------------------------
+  function getDatasetFilterParams() {
+    const sourceEl = document.getElementById('ds-filter-source');
+    const projEl = document.getElementById('ds-filter-project');
+    const qEl = document.getElementById('ds-search');
+    const maskEl = document.getElementById('ds-mask-secrets');
+    const dialectEl = document.getElementById('ds-sql-dialect');
+    return {
+      source: sourceEl ? sourceEl.value : 'all',
+      project: projEl ? projEl.value : 'all',
+      q: qEl ? qEl.value.trim() : '',
+      maskSecrets: maskEl ? (maskEl.checked ? '1' : '0') : '1',
+      dialect: dialectEl ? dialectEl.value : 'sqlite',
+    };
+  }
+
+  function populateDatasetProjectFilter() {
+    const sel = document.getElementById('ds-filter-project');
+    if (!sel) return;
+    const prev = sel.value || 'all';
+    sel.innerHTML = '<option value="all">Tüm Projeler</option>' +
+      (state.projects || []).map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join('');
+    sel.value = prev;
+  }
+
+  function renderDatasetsCatalog() {
+    const listEl = document.getElementById('datasets-catalog-list');
+    if (!listEl) return;
+    const items = state.datasets || [];
+    const badge = document.getElementById('nav-badge-datasets');
+    if (badge) badge.textContent = String(items.length);
+
+    if (items.length === 0) {
+      listEl.innerHTML = '<div class="muted-xs" style="padding:12px;">Henüz veri seti yok.</div>';
+      return;
+    }
+
+    listEl.innerHTML = items.map((ds) => {
+      const active = ds.id === state.selectedDatasetId ? ' active' : '';
+      const kindTag = ds.builtin ? 'Otomatik' : (ds.category === 'snapshot' ? 'Kayıtlı Filtre' : 'Özel Veri');
+      const colCnt = Array.isArray(ds.columns) ? ds.columns.length : 0;
+      return `
+        <button type="button" class="ds-card${active}" data-ds-id="${escapeHtml(ds.id)}">
+          <div class="ds-card-top">
+            <span class="ds-card-name">${escapeHtml(ds.name)}</span>
+            <span class="ds-card-count">${Number(ds.rowCount || 0)}</span>
+          </div>
+          <div class="ds-card-meta">
+            <span>${escapeHtml(kindTag)}</span>
+            <span>·</span>
+            <span>${colCnt} sütun</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.ds-card').forEach((btn) => {
+      btn.onclick = () => {
+        state.selectedDatasetId = btn.dataset.dsId;
+        state.dsOffset = 0;
+        renderDatasetsCatalog();
+        loadSelectedDatasetRows();
+      };
+    });
+  }
+
+  function openDatasetRowDetail(row, columns) {
+    const keys = (columns && columns.length ? columns.map((c) => c.name) : Object.keys(row || {}));
+    const html = `<div class="ds-row-detail-grid">${keys.map((k) => {
+      const v = row[k];
+      const display = v === null || v === undefined ? '' : (typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v));
+      return `
+        <div class="ds-row-detail-item">
+          <div class="ds-row-detail-key">${escapeHtml(k)}</div>
+          <div class="ds-row-detail-val">${escapeHtml(display || '—')}</div>
+        </div>
+      `;
+    }).join('')}</div>`;
+    openDialog('Satır Detayı', html);
+  }
+
+  function renderDatasetTable(result) {
+    const ds = result.dataset;
+    const cols = ds.columns || [];
+    const rows = result.rows || [];
+
+    document.getElementById('ds-title').textContent = ds.name;
+    document.getElementById('ds-desc').textContent = ds.description || '';
+    document.getElementById('ds-meta-badges').innerHTML = `
+      <span class="ds-badge">${result.filteredCount} / ${ds.totalRows} satır</span>
+      <span class="ds-badge">${cols.length} sütun</span>
+      <span class="ds-badge">${escapeHtml(ds.tableName || ds.id)}</span>
+    `;
+    document.getElementById('btn-ds-delete').classList.toggle('hidden', Boolean(ds.builtin));
+
+    document.getElementById('ds-schema-pills').innerHTML = cols.map((c) => `
+      <span class="ds-col-pill">
+        <span>${escapeHtml(c.name)}</span>
+        <span class="ds-col-type">${escapeHtml(c.type || 'TEXT')}</span>
+      </span>
+    `).join('');
+
+    const thead = document.getElementById('ds-table-head');
+    const tbody = document.getElementById('ds-table-body');
+    thead.innerHTML = `<tr><th>#</th>${cols.map((c) => `<th>${escapeHtml(c.name)}</th>`).join('')}</tr>`;
+
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="${cols.length + 1}" class="muted" style="text-align:center;padding:24px;">Seçili filtrelere uygun satır bulunamadı.</td></tr>`;
+    } else {
+      tbody.innerHTML = rows.map((row, idx) => {
+        const rowNum = result.offset + idx + 1;
+        const tds = cols.map((c) => {
+          const val = row[c.name];
+          const text = val === null || val === undefined ? '' : (typeof val === 'object' ? JSON.stringify(val) : String(val));
+          const compact = text.replace(/\s+/g, ' ').trim();
+          const shown = compact.length > 140 ? `${compact.slice(0, 140)}…` : compact;
+          return `<td title="${escapeHtml(compact.slice(0, 400))}">${escapeHtml(shown)}</td>`;
+        }).join('');
+        return `<tr data-row-idx="${idx}"><td class="ds-row-num">${rowNum}</td>${tds}</tr>`;
+      }).join('');
+
+      tbody.querySelectorAll('tr[data-row-idx]').forEach((tr) => {
+        tr.onclick = () => {
+          const rIdx = Number(tr.dataset.rowIdx);
+          if (rows[rIdx]) openDatasetRowDetail(rows[rIdx], cols);
+        };
+      });
+    }
+
+    const startNum = result.filteredCount === 0 ? 0 : result.offset + 1;
+    const endNum = Math.min(result.filteredCount, result.offset + rows.length);
+    document.getElementById('ds-page-info').textContent = `${startNum}–${endNum} / ${result.filteredCount} kayıt`;
+    document.getElementById('btn-ds-prev').disabled = result.offset <= 0;
+    document.getElementById('btn-ds-next').disabled = (result.offset + rows.length) >= result.filteredCount;
+  }
+
+  async function loadSelectedDatasetRows() {
+    const dsId = state.selectedDatasetId || 'conversations';
+    const f = getDatasetFilterParams();
+    const qs = new URLSearchParams({
+      source: f.source,
+      project: f.project,
+      q: f.q,
+      maskSecrets: f.maskSecrets,
+      limit: String(state.dsLimit || 50),
+      offset: String(state.dsOffset || 0),
+    });
+    try {
+      const res = await api(`/api/datasets/${encodeURIComponent(dsId)}/rows?${qs.toString()}`);
+      state.dsCurrentResult = res;
+      renderDatasetTable(res);
+    } catch (err) {
+      showToast(`Veri seti yüklenemedi: ${err.message}`);
+    }
+  }
+
+  async function loadDatasetsHub() {
+    populateDatasetProjectFilter();
+    try {
+      const res = await api('/api/datasets');
+      state.datasets = res.datasets || [];
+      if (!state.datasets.some((d) => d.id === state.selectedDatasetId)) {
+        state.selectedDatasetId = state.datasets[0] ? state.datasets[0].id : 'conversations';
+      }
+      renderDatasetsCatalog();
+      await loadSelectedDatasetRows();
+    } catch (err) {
+      showToast(`Veri merkezi yüklenemedi: ${err.message}`);
+    }
+  }
+
+  function triggerDatasetExport(datasetId, format) {
+    const f = getDatasetFilterParams();
+    const qs = new URLSearchParams({
+      format,
+      dialect: f.dialect,
+      source: f.source,
+      project: f.project,
+      q: f.q,
+      maskSecrets: f.maskSecrets,
+    });
+    const url = `/api/datasets/${encodeURIComponent(datasetId)}/export?${qs.toString()}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast(`${format.toUpperCase()} indirme başlatıldı`);
+  }
+
+  function openCreateDatasetDialog(prefillFromCurrent = false) {
+    const curDs = (state.datasets || []).find((d) => d.id === state.selectedDatasetId);
+    const defaultName = prefillFromCurrent && curDs ? `${curDs.name} (Filtreli)` : '';
+    openDialog(prefillFromCurrent ? 'Filtreli Veri Seti Kaydet' : 'Yeni Veri Seti Oluştur / İçe Aktar', `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <input id="ds-new-name" type="text" placeholder="Veri seti adı (örn. Claude Proje Soru-Cevapları)" value="${escapeHtml(defaultName)}" />
+        <input id="ds-new-desc" type="text" placeholder="Açıklama (opsiyonel)" />
+        <select id="ds-new-mode" class="styled-select">
+          <option value="snapshot"${prefillFromCurrent ? ' selected' : ''}>Aktif veri seti + filtrelerden anlık kopya (Snapshot) oluştur</option>
+          <option value="import"${prefillFromCurrent ? '' : ' selected'}>CSV / JSON / JSONL dosyası yükle veya yapıştır</option>
+        </select>
+        <div id="ds-import-wrap" class="${prefillFromCurrent ? 'hidden' : ''}" style="display:flex;flex-direction:column;gap:8px;">
+          <input id="ds-new-file" type="file" accept=".csv,.json,.jsonl,.ndjson,.txt" />
+          <textarea id="ds-new-raw" rows="6" placeholder="CSV, JSON dizi veya JSONL satırlarını buraya yapıştırın..."></textarea>
+        </div>
+        <button type="button" class="btn btn-primary" id="ds-new-submit">Veri Setini Depola</button>
+      </div>
+    `, (body) => {
+      const modeSel = body.querySelector('#ds-new-mode');
+      const importWrap = body.querySelector('#ds-import-wrap');
+      const fileInp = body.querySelector('#ds-new-file');
+      const rawInp = body.querySelector('#ds-new-raw');
+      let fileFormatHint = '';
+
+      modeSel.onchange = () => {
+        importWrap.classList.toggle('hidden', modeSel.value !== 'import');
+      };
+      fileInp.onchange = async () => {
+        const f = fileInp.files && fileInp.files[0];
+        if (!f) return;
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        fileFormatHint = ['csv', 'json', 'jsonl'].includes(ext) ? ext : '';
+        rawInp.value = await f.text();
+        if (!body.querySelector('#ds-new-name').value.trim()) {
+          body.querySelector('#ds-new-name').value = f.name.replace(/\.[^.]+$/, '');
+        }
+      };
+
+      body.querySelector('#ds-new-submit').onclick = async () => {
+        const name = body.querySelector('#ds-new-name').value.trim();
+        const description = body.querySelector('#ds-new-desc').value.trim();
+        if (!name) {
+          showToast('Lütfen veri seti adı girin');
+          return;
+        }
+        try {
+          let payload;
+          if (modeSel.value === 'snapshot') {
+            const filters = getDatasetFilterParams();
+            payload = {
+              name,
+              description,
+              sourceDatasetId: state.selectedDatasetId || 'conversations',
+              source: filters.source,
+              project: filters.project,
+              q: filters.q,
+              maskSecrets: filters.maskSecrets !== '0',
+            };
+          } else {
+            payload = {
+              name,
+              description,
+              rawText: rawInp.value,
+              formatHint: fileFormatHint,
+            };
+          }
+          const res = await api('/api/datasets', { method: 'POST', body: payload });
+          closeDialog();
+          state.selectedDatasetId = res.dataset.id;
+          state.dsOffset = 0;
+          await loadDatasetsHub();
+          showToast(`Veri seti depolandı (${res.dataset.rowCount} satır)`);
+        } catch (err) {
+          showToast(`Kaydedilemedi: ${err.message}`);
         }
       };
     });
@@ -1961,6 +2263,32 @@
     }
   }
 
+  async function loadSyncSourcesStatus() {
+    const container = document.getElementById('sync-sources-list');
+    if (!container) return;
+    try {
+      const data = await api('/api/sync/sources');
+      const sources = Array.isArray(data.sources) ? data.sources : [];
+      if (sources.length === 0) {
+        container.innerHTML = '<span class="muted">Henüz senkron kaydı yok.</span><span></span>';
+        return;
+      }
+      container.innerHTML = sources.map((s) => {
+        const acct = s.accountEmail ? ` · ${escapeHtml(s.accountEmail)}` : '';
+        const when = s.lastSyncAt
+          ? new Date(s.lastSyncAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })
+          : 'Henüz çekilmedi';
+        const errPart = s.lastError ? ` · Uyarı: ${escapeHtml(s.lastError)}` : '';
+        return `
+          <span class="muted">${escapeHtml(s.label || s.source)}</span>
+          <code>${Number(s.totalSynced || 0)} sohbet · Son: ${escapeHtml(when)}${acct}${errPart}</code>
+        `;
+      }).join('');
+    } catch {
+      container.innerHTML = '<span class="muted">Senkron durumu alınamadı.</span><span></span>';
+    }
+  }
+
   async function loadConnectTab() {
     const info = await api('/api/setup-info');
     document.getElementById('setup-ext-path').textContent = info.extensionDir;
@@ -1968,7 +2296,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await Promise.all([loadCloudSyncStatus(), generateContextPack()]);
+    await Promise.all([loadCloudSyncStatus(), loadSyncSourcesStatus(), generateContextPack()]);
   }
 
   async function generateContextPack() {
@@ -2735,31 +3063,82 @@
 
     document.getElementById('btn-code-analyze-q').onclick = async () => {
       if (!state.selectedCodeSlug) return;
-      const question = document.getElementById('code-ask-input').value.trim();
-      if (!question) return;
-      const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/analyze-question`, {
-        method: 'POST',
-        body: { question, maxTokens: Math.min(600, state.codeSelectedBudget) },
-      });
-      document.getElementById('code-analyze-output').value = res.compactContext;
-      document.getElementById('code-analyze-stats').textContent = `~${res.approxTokens} token (Ham depoya göre %${res.savedPct} tasarruf)`;
-      document.getElementById('code-analyze-result').classList.remove('hidden');
+      const inp = document.getElementById('code-ask-input');
+      const question = inp.value.trim();
+      if (!question) {
+        showToast('Lütfen önce bir soru yazın');
+        inp.focus();
+        return;
+      }
+      const btn = document.getElementById('btn-code-analyze-q');
+      const prevLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Çözümleniyor...';
+      try {
+        const [res, created] = await Promise.all([
+          api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/analyze-question`, {
+            method: 'POST',
+            body: { question, maxTokens: Math.min(600, state.codeSelectedBudget) },
+          }),
+          api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/questions`, {
+            method: 'POST',
+            body: { question, sourceTool: 'manual' },
+          }),
+        ]);
+        document.getElementById('code-analyze-output').value = res.compactContext || (created.question && created.question.retrievedContext) || '';
+        document.getElementById('code-analyze-stats').textContent = `~${res.approxTokens} token (Ham depoya göre %${res.savedPct} tasarruf)`;
+        document.getElementById('code-analyze-result').classList.remove('hidden');
+        inp.value = '';
+        await refreshAllSidebarData();
+        await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
+        document.getElementById('code-analyze-result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        showToast('Soru hafızayla çözümlendi ve akışa kaydedildi');
+      } catch (err) {
+        showToast(`Çözümleme hatası: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevLabel;
+      }
     };
 
     document.getElementById('btn-code-create-q').onclick = async () => {
       if (!state.selectedCodeSlug) return;
       const inp = document.getElementById('code-ask-input');
       const question = inp.value.trim();
-      if (!question) return;
-      await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/questions`, {
-        method: 'POST',
-        body: { question, sourceTool: 'claude-code' },
-      });
-      inp.value = '';
-      await refreshAllSidebarData();
-      await openCodeProjectDetail(state.selectedCodeSlug);
-      showToast('Soru kuyruğa eklendi');
+      if (!question) {
+        showToast('Lütfen önce bir soru yazın');
+        inp.focus();
+        return;
+      }
+      const btn = document.getElementById('btn-code-create-q');
+      btn.disabled = true;
+      try {
+        const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/questions`, {
+          method: 'POST',
+          body: { question, sourceTool: 'claude-code' },
+        });
+        if (res && res.question && res.question.retrievedContext) {
+          document.getElementById('code-analyze-output').value = res.question.retrievedContext;
+          document.getElementById('code-analyze-stats').textContent = `~${res.question.tokenEstimate || 0} token`;
+          document.getElementById('code-analyze-result').classList.remove('hidden');
+        }
+        inp.value = '';
+        await refreshAllSidebarData();
+        await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
+        showToast('Soru kuyruğa eklendi');
+      } catch (err) {
+        showToast(`Soru kaydedilemedi: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
     };
+
+    document.getElementById('code-ask-input').addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('btn-code-analyze-q').click();
+      }
+    });
 
     document.getElementById('btn-code-copy-analysis').onclick = async () => {
       const txt = document.getElementById('code-analyze-output').value;
@@ -2810,14 +3189,22 @@
     document.getElementById('btn-code-install-proj').onclick = async () => {
       if (!state.selectedCodeSlug || !state.codeDetail) return;
       const root = state.codeDetail.project.rootPath;
-      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json ve .agents/skills/omnibase-code-memory/SKILL.md kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
+      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json, Antigravity .agents/hooks.json (otomatik kod bağlamı + canlı yeniden indeks), AGENTS.md, SKILL.md ve global ~/.gemini/config/mcp_config.json kaydı kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
       try {
         const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/install-integration`, {
           method: 'POST',
-          body: { includeMcp: true, includeClaudeHooks: true, includeAntigravitySkill: true },
+          body: {
+            includeMcp: true,
+            includeClaudeHooks: true,
+            includeAntigravitySkill: true,
+            includeAntigravityHooks: true,
+            includeAntigravityRule: true,
+            includeAntigravityGlobalMcp: true,
+          },
         });
-        document.getElementById('code-install-status').textContent = `${res.written.length} dosya kuruldu`;
-        showToast('Claude Code & Antigravity proje kurulumu tamamlandı');
+        const mcpNote = res.globalMcpPath ? ' (+ Antigravity Global MCP)' : '';
+        document.getElementById('code-install-status').textContent = `${res.written.length} dosya kuruldu${mcpNote}`;
+        showToast('Claude Code & Antigravity kurulumu tamamlandı (Antigravity penceresini bir kez yenileyin)');
       } catch (err) {
         showToast(`Hata: ${err.message}`);
       }
@@ -2950,6 +3337,9 @@
           showToast(`${toolLabel(data.source)} yeni bir soru sordu (Kod Projeleri)`);
         } else if (data.type === 'code-checkpoint') {
           showToast(`${toolLabel(data.source)} checkpoint kaydetti`);
+        } else if (data.type === 'code-index' && data.auto) {
+          const ch = Number(data.updatedCount || 0) + Number(data.removedCount || 0);
+          if (ch > 0) showToast(`Kod değişikliği otomatik indekslendi (${ch} dosya)`);
         } else if (data.type === 'auto-update' || data.type === 'conversation') {
           showToast(`${data.source || 'AI'} üzerinden beyin güncellendi`);
         }
@@ -3005,11 +3395,78 @@
     await openNote(state.currentNotePath);
     connectLiveEvents();
 
+    const refreshSyncBtn = document.getElementById('btn-refresh-sync-sources');
+    if (refreshSyncBtn) {
+      refreshSyncBtn.onclick = () => loadSyncSourcesStatus();
+    }
+
+    // Dataset Hub events
+    const dsSearchEl = document.getElementById('ds-search');
+    let dsSearchTimer = null;
+    if (dsSearchEl) {
+      dsSearchEl.oninput = () => {
+        if (dsSearchTimer) clearTimeout(dsSearchTimer);
+        dsSearchTimer = setTimeout(() => {
+          state.dsOffset = 0;
+          loadSelectedDatasetRows();
+        }, 250);
+      };
+    }
+    for (const id of ['ds-filter-source', 'ds-filter-project', 'ds-mask-secrets']) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.onchange = () => {
+          state.dsOffset = 0;
+          loadSelectedDatasetRows();
+        };
+      }
+    }
+    const dsPageSizeEl = document.getElementById('ds-page-size');
+    if (dsPageSizeEl) {
+      dsPageSizeEl.onchange = () => {
+        state.dsLimit = Number(dsPageSizeEl.value) || 50;
+        state.dsOffset = 0;
+        loadSelectedDatasetRows();
+      };
+    }
+    document.getElementById('btn-ds-prev').onclick = () => {
+      state.dsOffset = Math.max(0, state.dsOffset - state.dsLimit);
+      loadSelectedDatasetRows();
+    };
+    document.getElementById('btn-ds-next').onclick = () => {
+      state.dsOffset += state.dsLimit;
+      loadSelectedDatasetRows();
+    };
+    document.getElementById('btn-ds-xlsx').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'xlsx');
+    document.getElementById('btn-ds-csv').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'csv');
+    document.getElementById('btn-ds-sql').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'sql');
+    document.getElementById('btn-ds-jsonl').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'jsonl');
+    document.getElementById('btn-ds-json').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'json');
+    document.getElementById('btn-ds-export-all-xlsx').onclick = () => triggerDatasetExport('all', 'xlsx');
+    document.getElementById('btn-ds-export-all-sql').onclick = () => triggerDatasetExport('all', 'sql');
+    document.getElementById('btn-ds-new').onclick = () => openCreateDatasetDialog(false);
+    document.getElementById('btn-ds-snapshot').onclick = () => openCreateDatasetDialog(true);
+    document.getElementById('btn-ds-delete').onclick = async () => {
+      const dsId = state.selectedDatasetId;
+      if (!dsId) return;
+      try {
+        await api(`/api/datasets/${encodeURIComponent(dsId)}`, { method: 'DELETE' });
+        state.selectedDatasetId = 'conversations';
+        state.dsOffset = 0;
+        await loadDatasetsHub();
+        showToast('Özel veri seti silindi');
+      } catch (err) {
+        showToast(`Silinemedi: ${err.message}`);
+      }
+    };
+
     const params = new URLSearchParams(window.location.search);
     if (params.get('paired') === '1') {
       const email = params.get('email') || '';
+      const pulled = Number(params.get('pulled') || 0);
       switchView('connect');
-      showToast(email ? `Google hesabın bağlandı ve senkronize edildi (${email})` : 'Google hesabın bağlandı ve senkronize edildi');
+      const pulledText = pulled > 0 ? ` · ${pulled} bulut kaydı indirildi` : '';
+      showToast(email ? `Google hesabın bağlandı (${email}${pulledText})` : `Google hesabın bağlandı${pulledText}`);
       history.replaceState({}, '', '/');
     } else if (params.get('pair_error') === '1') {
       switchView('connect');

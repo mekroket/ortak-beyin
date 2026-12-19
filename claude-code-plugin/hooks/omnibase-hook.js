@@ -193,11 +193,73 @@ async function runPreCompact(hookInput) {
   }
 }
 
+async function runUserPrompt(hookInput) {
+  const prompt = String(hookInput.prompt || hookInput.user_prompt || '').trim();
+  if (prompt.length < 6) return;
+
+  let matchData = null;
+  try {
+    const res = await httpJson('POST', '/api/memory/match-prompt', {
+      prompt,
+      maxChars: 1400,
+    });
+    if (res.status === 200 && res.data && res.data.matched && res.data.appendixText) {
+      matchData = res.data;
+    }
+  } catch {
+    try {
+      const brain = loadLocalEngineFallback();
+      const res = brain.matchPromptMemory({ prompt, maxChars: 1400 });
+      brain.stop();
+      if (res && res.matched && res.appendixText) {
+        matchData = res;
+      }
+    } catch {
+      return;
+    }
+  }
+
+  if (!matchData || !matchData.appendixText) return;
+
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'UserPromptSubmit',
+      additionalContext: matchData.appendixText,
+    },
+  }));
+}
+
+async function runPostEdit(hookInput) {
+  const cwd = hookInput.cwd || process.cwd();
+  const toolInput = hookInput.tool_input || {};
+  const filePath = toolInput.file_path || toolInput.path || '';
+  try {
+    await httpJson('POST', '/api/code-projects/hook-reindex', {
+      cwd,
+      filePath,
+      sourceTool: 'claude-code',
+    });
+  } catch {
+    try {
+      const brain = loadLocalEngineFallback();
+      const proj = brain.resolveCodeProject(cwd);
+      if (proj) brain.indexCodeProject(proj.slug, { emitOnlyIfChanged: true });
+      brain.stop();
+    } catch {
+      // fail-open silently
+    }
+  }
+}
+
 async function main() {
   try {
     const hookInput = await readStdinJson();
     if (MODE === 'pre-compact') {
       await runPreCompact(hookInput);
+    } else if (MODE === 'user-prompt') {
+      await runUserPrompt(hookInput);
+    } else if (MODE === 'post-edit') {
+      await runPostEdit(hookInput);
     } else {
       await runSessionStart(hookInput);
     }

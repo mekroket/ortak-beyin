@@ -1,10 +1,12 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
+const { execFile } = require('node:child_process');
 
 const { BrainEngine } = require('./brain');
 const { parseBrainUpdateBlocks, parseExportPayload } = require('./intelligence');
@@ -21,6 +23,13 @@ const {
 } = require('./auth');
 const { MySqlSyncStore } = require('./mysql-store');
 const { CloudSyncClient } = require('./cloud-sync');
+const {
+  listAllDatasets,
+  queryDatasetRows,
+  createCustomDataset,
+  deleteCustomDataset,
+  exportDataset,
+} = require('./datasets');
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
@@ -115,6 +124,75 @@ async function readJsonBody(req) {
   const buf = await readRequestBody(req);
   if (buf.length === 0) return {};
   return JSON.parse(buf.toString('utf8'));
+}
+
+function isLocalhostRequest(req) {
+  const ip = String((req && req.socket && req.socket.remoteAddress) || '');
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+/**
+ * Opens a native OS folder picker dialog (macOS Finder, Windows Explorer, or Linux Zenity)
+ * and resolves with the chosen absolute filesystem path.
+ * @returns {Promise<{ cancelled: boolean, path: string, name: string }>}
+ */
+function pickNativeFolder() {
+  return new Promise((resolve, reject) => {
+    const normalizePicked = (raw) => {
+      let cleaned = String(raw || '').trim();
+      if (!cleaned) return { cancelled: true, path: '', name: '' };
+      if (cleaned.length > 1 && /[\\/]$/.test(cleaned) && !/^[A-Za-z]:\\$/.test(cleaned)) {
+        cleaned = cleaned.replace(/[\\/]+$/, '');
+      }
+      return { cancelled: false, path: cleaned, name: path.basename(cleaned) };
+    };
+
+    if (process.platform === 'darwin') {
+      const script = [
+        'try',
+        '  tell application "System Events" to activate',
+        '  set chosenFolder to choose folder with prompt "Kod Projesi Klasörünü Seçin"',
+        '  return POSIX path of chosenFolder',
+        'on error number -128',
+        '  return ""',
+        'end try',
+      ].join('\n');
+      execFile('osascript', ['-e', script], { timeout: 120000 }, (err, stdout) => {
+        if (err) {
+          if (err.code === 1 || /(-128|cancelled|iptal)/i.test(String(err.message || ''))) {
+            return resolve({ cancelled: true, path: '', name: '' });
+          }
+          return reject(new Error(`Klasör seçici açılamadı: ${err.message}`));
+        }
+        resolve(normalizePicked(stdout));
+      });
+      return;
+    }
+
+    if (process.platform === 'win32') {
+      const psScript = [
+        'Add-Type -AssemblyName System.Windows.Forms;',
+        '$d = New-Object System.Windows.Forms.FolderBrowserDialog;',
+        '$d.Description = "Kod Projesi Klasörünü Seçin";',
+        '$d.UseDescriptionForTitle = $true;',
+        'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
+      ].join(' ');
+      execFile('powershell', ['-NoProfile', '-STA', '-Command', psScript], { timeout: 120000, windowsHide: true }, (err, stdout) => {
+        if (err) return reject(new Error(`Klasör seçici açılamadı: ${err.message}`));
+        resolve(normalizePicked(stdout));
+      });
+      return;
+    }
+
+    // Linux fallback (zenity)
+    execFile('zenity', ['--file-selection', '--directory', '--title=Kod Projesi Klasörünü Seçin'], { timeout: 120000 }, (err, stdout) => {
+      if (err) {
+        if (err.code === 1) return resolve({ cancelled: true, path: '', name: '' });
+        return reject(new Error(`Klasör seçici açılamadı (zenity gerekli): ${err.message}`));
+      }
+      resolve(normalizePicked(stdout));
+    });
+  });
 }
 
 /**
@@ -302,10 +380,26 @@ function createBrainServer(brain, options = {}) {
           accountName: name,
           autoSync: true,
         });
-        // Trigger immediate bidirectional sync in background
-        cloudSync.syncNow().catch(() => {});
+        // Pull the signed-in Google account's cloud data immediately (bounded wait), then push local diffs in background
+        let pulledSummary = '';
+        try {
+          const pullRes = await Promise.race([
+            cloudSync.pullBackup(),
+            new Promise((resolve) => setTimeout(() => resolve({ timedOut: true }), 4500)),
+          ]);
+          if (pullRes && pullRes.ok && pullRes.applied) {
+            const a = pullRes.applied;
+            const total = (a.notes || 0) + (a.conversations || 0) + (a.facts || 0);
+            pulledSummary = `&pulled=${total}`;
+          }
+        } catch {
+          // non-fatal; periodic & manual sync remain available
+        }
+        cloudSync.schedulePush(2000);
 
-        const redirectQs = email ? `?paired=1&email=${encodeURIComponent(email)}` : '?paired=1';
+        const redirectQs = email
+          ? `?paired=1&email=${encodeURIComponent(email)}${pulledSummary}`
+          : `?paired=1${pulledSummary}`;
         res.writeHead(302, { Location: `/${redirectQs}` });
         res.end();
         return;
@@ -354,6 +448,16 @@ function createBrainServer(brain, options = {}) {
         const antigravityPluginDir = path.join(rootDir, 'antigravity-plugin', 'omnibase');
         const port = server.address() ? server.address().port : 3847;
         const serverUrl = `http://127.0.0.1:${port}`;
+        const nodeBin = process.execPath || 'node';
+        const antigravityGlobalMcpPath = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+        const mcpServerEntry = {
+          command: nodeBin,
+          args: ['--no-warnings', mcpScriptPath],
+          env: {
+            OMNIBASE_ROOT: rootDir,
+            OMNIBASE_PORT: String(port),
+          },
+        };
         return sendJson(res, 200, {
           rootDir,
           vaultDir: brain.vaultDir,
@@ -362,25 +466,20 @@ function createBrainServer(brain, options = {}) {
           extensionDir,
           claudePluginDir,
           antigravityPluginDir,
+          antigravityGlobalMcpPath,
           claudeMarketplaceAddCmd: `claude plugin marketplace add "${rootDir}"`,
           claudeMarketplaceInstallCmd: 'claude plugin install omnibase@omnibase-marketplace --scope user',
           claudePluginCmd: `claude --plugin-dir "${claudePluginDir}"`,
-          claudeMcpAddCmd: `claude mcp add omnibase -- node --no-warnings "${mcpScriptPath}"`,
+          claudeMcpAddCmd: `claude mcp add omnibase -- "${nodeBin}" --no-warnings "${mcpScriptPath}"`,
           serverUrl,
           claudeDesktopConfig: {
             mcpServers: {
-              omnibase: {
-                command: 'node',
-                args: ['--no-warnings', mcpScriptPath],
-              },
+              omnibase: mcpServerEntry,
             },
           },
           geminiMcpConfig: {
             mcpServers: {
-              omnibase: {
-                command: 'node',
-                args: ['--no-warnings', mcpScriptPath],
-              },
+              omnibase: mcpServerEntry,
             },
           },
           systemPromptSnippet: `Sen benim OmniBase yerel ortak hafıza sistemime bağlı bir uzmansın. Her yanıtın sonunda benim hakkımda veya aktif proje hakkında yeni bir kalıcı bilgi, tercih, kısıt, hedef ya da karar öğrendiysen aşağıdaki formatta JSON bloğu üret:\n<brain_update>\n{"project":"genel","summary":"Özet","facts":[{"category":"tercih|teknoloji|kisit|hedef|kimlik|karar","key":"kisa-anahtar","value":"Net bilgi"}],"decisions":[],"tasks":[]}\n</brain_update>`,
@@ -520,8 +619,52 @@ function createBrainServer(brain, options = {}) {
           createdAt: body.createdAt || null,
           updatedAt: body.updatedAt || null,
           tags: body.tags || [],
+          accountEmail: body.accountEmail || cloudSync.accountEmail || '',
         });
         return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ingest/batch') {
+        const body = await readJsonBody(req);
+        const result = brain.ingestConversationBatch({
+          items: body.items || [],
+          source: body.source || '',
+          accountEmail: body.accountEmail || cloudSync.accountEmail || '',
+          project: body.project || '',
+          force: Boolean(body.force),
+        });
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/sync/known-ids') {
+        const source = url.searchParams.get('source') || '';
+        return sendJson(res, 200, brain.getKnownConversationIndex(source), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/sync/sources') {
+        return sendJson(res, 200, {
+          account: cloudSync.getStatus(),
+          sources: brain.listSyncSources(),
+        }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/sync/sources/report') {
+        const body = await readJsonBody(req);
+        const updated = brain.reportSyncSource({
+          source: body.source,
+          accountEmail: body.accountEmail || '',
+          status: body.status || 'idle',
+          lastBatchCount: body.lastBatchCount || 0,
+          lastError: body.lastError || '',
+          markSynced: Boolean(body.markSynced),
+        });
+        brain.events.emit('change', {
+          type: 'sync-source-status',
+          source: body.source || '',
+          status: body.status || 'idle',
+          at: new Date().toISOString(),
+        });
+        return sendJson(res, 200, { ok: true, source: updated, sources: brain.listSyncSources() }, origin);
       }
 
       if (req.method === 'POST' && pathname === '/api/ingest/export') {
@@ -588,6 +731,16 @@ function createBrainServer(brain, options = {}) {
       if (req.method === 'DELETE' && factDeleteMatch) {
         const deleted = brain.deleteFact(factDeleteMatch[1]);
         return sendJson(res, deleted ? 200 : 404, { deleted }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/match-prompt') {
+        const body = await readJsonBody(req);
+        const result = brain.matchPromptMemory({
+          prompt: body.prompt || '',
+          project: body.project || 'all',
+          maxChars: body.maxChars !== undefined ? Number(body.maxChars) : 60000,
+        });
+        return sendJson(res, 200, result, origin);
       }
 
       if (req.method === 'POST' && pathname === '/api/memory/auto-update') {
@@ -680,8 +833,89 @@ function createBrainServer(brain, options = {}) {
       }
 
       // -----------------------------------------------------------------------
+      // Structured Dataset Hub (Hugging Face-style Data Warehouse & Export)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/datasets') {
+        return sendJson(res, 200, listAllDatasets(brain), origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/datasets') {
+        const body = await readJsonBody(req);
+        const created = createCustomDataset(brain, {
+          name: body.name,
+          description: body.description || '',
+          sourceDatasetId: body.sourceDatasetId || '',
+          source: body.source || 'all',
+          project: body.project || 'all',
+          q: body.q || '',
+          maskSecrets: body.maskSecrets !== false,
+          rawText: body.rawText || '',
+          formatHint: body.formatHint || '',
+          rows: body.rows || null,
+          tags: body.tags || [],
+        });
+        brain.events.emit('change', { type: 'datasets', datasetId: created.id, at: new Date().toISOString() });
+        return sendJson(res, 200, { ok: true, dataset: { ...created, rows: undefined } }, origin);
+      }
+
+      const dsRowsMatch = pathname.match(/^\/api\/datasets\/([^/]+)\/rows$/);
+      if (req.method === 'GET' && dsRowsMatch) {
+        const dsId = decodeURIComponent(dsRowsMatch[1]);
+        const result = queryDatasetRows(brain, dsId, {
+          source: url.searchParams.get('source') || 'all',
+          project: url.searchParams.get('project') || 'all',
+          q: url.searchParams.get('q') || '',
+          limit: Number(url.searchParams.get('limit') || 50),
+          offset: Number(url.searchParams.get('offset') || 0),
+          maskSecrets: url.searchParams.get('maskSecrets') !== '0',
+        });
+        if (!result) return sendJson(res, 404, { error: 'Veri seti bulunamadı' }, origin);
+        return sendJson(res, 200, result, origin);
+      }
+
+      const dsExportMatch = pathname.match(/^\/api\/datasets\/([^/]+)\/export$/);
+      if (req.method === 'GET' && dsExportMatch) {
+        const dsId = decodeURIComponent(dsExportMatch[1]);
+        const exported = exportDataset(brain, dsId, {
+          format: url.searchParams.get('format') || 'xlsx',
+          dialect: url.searchParams.get('dialect') || 'sqlite',
+          source: url.searchParams.get('source') || 'all',
+          project: url.searchParams.get('project') || 'all',
+          q: url.searchParams.get('q') || '',
+          maskSecrets: url.searchParams.get('maskSecrets') !== '0',
+        });
+        if (!exported) return sendJson(res, 404, { error: 'Veri seti bulunamadı' }, origin);
+        setCorsHeaders(res, origin, reqHost);
+        res.writeHead(200, {
+          'Content-Type': exported.mimeType,
+          'Content-Disposition': `attachment; filename="${exported.filename}"`,
+          'Content-Length': String(exported.buffer.length),
+          'Cache-Control': 'no-store',
+        });
+        res.end(exported.buffer);
+        return;
+      }
+
+      const dsDeleteMatch = pathname.match(/^\/api\/datasets\/([^/]+)$/);
+      if (req.method === 'DELETE' && dsDeleteMatch) {
+        const dsId = decodeURIComponent(dsDeleteMatch[1]);
+        const deleted = deleteCustomDataset(brain, dsId);
+        if (!deleted) return sendJson(res, 404, { error: 'Özel veri seti bulunamadı (yerleşik veri setleri silinemez)' }, origin);
+        brain.events.emit('change', { type: 'datasets', deleted: dsId, at: new Date().toISOString() });
+        return sendJson(res, 200, { ok: true, deleted: true }, origin);
+      }
+
+      // -----------------------------------------------------------------------
       // Code Projects (Claude Code & Antigravity Memory Hub)
       // -----------------------------------------------------------------------
+      if (req.method === 'POST' && pathname === '/api/system/pick-folder') {
+        if (!isLocalhostRequest(req)) {
+          return sendJson(res, 403, { error: 'Klasör seçici yalnızca yerel bilgisayardan kullanılabilir' }, origin);
+        }
+        const picked = await pickNativeFolder();
+        return sendJson(res, 200, { ok: true, ...picked }, origin);
+      }
+
       if (req.method === 'GET' && pathname === '/api/code-projects') {
         return sendJson(res, 200, { projects: brain.listCodeProjects() }, origin);
       }
@@ -699,15 +933,34 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, result, origin);
       }
 
-      // Fast hook endpoint: resolve token-budgeted brief by cwd or project slug (Claude Code SessionStart)
+      // Fast hook endpoint: resolve token-budgeted brief by cwd or project slug (Claude Code & Antigravity hooks)
       if (req.method === 'GET' && pathname === '/api/code-projects/resolve-brief') {
         const key = url.searchParams.get('project') || url.searchParams.get('cwd') || '';
         const maxTokens = url.searchParams.get('maxTokens') ? Number(url.searchParams.get('maxTokens')) : undefined;
         const query = url.searchParams.get('query') || '';
         const mode = url.searchParams.get('mode') || 'session';
-        const brief = brain.buildCodeProjectBrief(key, { maxTokens, query, mode });
+        const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
+        const brief = brain.buildCodeProjectBrief(key, { maxTokens, query, mode, refresh, autoRefresh: true });
         if (!brief) return sendJson(res, 404, { matched: false }, origin);
         return sendJson(res, 200, { matched: true, ...brief }, origin);
+      }
+
+      // Fast hook endpoint: delta re-index after Antigravity / Claude Code file edit
+      if (req.method === 'POST' && pathname === '/api/code-projects/hook-reindex') {
+        const body = await readJsonBody(req);
+        const candidates = [
+          body.project,
+          body.cwd,
+          body.filePath ? path.dirname(String(body.filePath)) : '',
+        ].filter(Boolean);
+        let proj = null;
+        for (const c of candidates) {
+          proj = brain.resolveCodeProject(c);
+          if (proj) break;
+        }
+        if (!proj) return sendJson(res, 404, { ok: false, matched: false }, origin);
+        const stats = brain.indexCodeProject(proj.slug, { emitOnlyIfChanged: true });
+        return sendJson(res, 200, { ok: true, matched: true, project: brain.resolveCodeProject(proj.slug), stats }, origin);
       }
 
       // Fast hook endpoint: save PreCompact checkpoint matched by cwd and return recovery brief
@@ -841,6 +1094,9 @@ function createBrainServer(brain, options = {}) {
             includeMcp: body.includeMcp !== false,
             includeClaudeHooks: body.includeClaudeHooks !== false,
             includeAntigravitySkill: body.includeAntigravitySkill !== false,
+            includeAntigravityHooks: body.includeAntigravityHooks !== false,
+            includeAntigravityRule: body.includeAntigravityRule !== false,
+            includeAntigravityGlobalMcp: body.includeAntigravityGlobalMcp !== false,
           });
           return sendJson(res, 200, result, origin);
         }

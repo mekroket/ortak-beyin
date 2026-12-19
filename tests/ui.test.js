@@ -20,6 +20,7 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'server', 'auth.js'),
     path.join(ROOT, 'server', 'mysql-store.js'),
     path.join(ROOT, 'server', 'cloud-sync.js'),
+    path.join(ROOT, 'server', 'datasets.js'),
     path.join(ROOT, 'hosting-php', 'app.js'),
     path.join(ROOT, 'hosting-php', 'landing.js'),
     path.join(ROOT, 'hosting-php', 'sw.js'),
@@ -144,6 +145,8 @@ test('UI 5. Extension manifest, icons, popup DOM IDs, and Trusted Types safety (
   for (const iconRel of Object.values(manifest.icons || {})) {
     assert.ok(fs.existsSync(path.join(ROOT, 'extension', iconRel)), `Missing icon: ${iconRel}`);
   }
+  assert.ok(Array.isArray(manifest.permissions) && manifest.permissions.includes('alarms'), 'extension manifest must include alarms permission for periodic sync');
+  assert.ok(Array.isArray(manifest.host_permissions) && manifest.host_permissions.includes('https://omnibase.com.tr/*'), 'extension manifest must include omnibase.com.tr host permission');
 
   // Google gemini.google.com enforces Trusted Types CSP — content.js MUST NOT use .innerHTML
   const contentJs = fs.readFileSync(path.join(ROOT, 'extension', 'content.js'), 'utf8');
@@ -186,6 +189,7 @@ test('UI 6. Claude Code Marketplace, plugin bundles, hooks, and commands are val
   const claudeHooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'claude-code-plugin', 'hooks', 'hooks.json'), 'utf8'));
   assert.ok(Array.isArray(claudeHooks.hooks.SessionStart));
   assert.ok(Array.isArray(claudeHooks.hooks.PreCompact));
+  assert.ok(Array.isArray(claudeHooks.hooks.UserPromptSubmit));
 
   const hookJs = path.join(ROOT, 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
   execFileSync(process.execPath, ['--check', hookJs], { stdio: 'pipe' });

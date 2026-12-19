@@ -8,6 +8,9 @@ const IGNORED_DIRS = new Set([
   '.git',
   '.hg',
   '.svn',
+  '.agents',
+  '.claude',
+  '.obsidian',
   'node_modules',
   'dist',
   'build',
@@ -291,6 +294,20 @@ function extractFileSkeleton(relPath, lang, content) {
         addSymbol(m[1], 'class', lineNum);
       } else if ((m = trimmed.match(/(?:public|private|protected|internal|fun|func)\s+(?:static\s+)?(?:async\s+)?(?:[\w<>[\]?]+\s+)?([A-Za-z_][\w]*)\s*\(/))) {
         addSymbol(m[1], 'fn', lineNum);
+      }
+    } else if (lang === 'php') {
+      let m;
+      if ((m = trimmed.match(/^(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+&?\s*([A-Za-z_][\w]*)\s*\(/i))) {
+        if (!m[1].startsWith('__')) addSymbol(m[1], 'fn', lineNum);
+      } else if ((m = trimmed.match(/^(?:final\s+|abstract\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][\w]*)/i))) {
+        addSymbol(m[1], 'class', lineNum);
+      } else if ((m = trimmed.match(/(?:\$(?:route|action|cmd|method)\s*===\s*|case\s+)['"]([A-Za-z0-9_/:.-]{2,48})['"]/))) {
+        addSymbol(m[1], 'route', lineNum);
+      } else if ((m = trimmed.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z_][\w]*)`?/i))) {
+        addSymbol(m[1], 'table', lineNum);
+      }
+      if ((m = trimmed.match(/(?:require|require_once|include|include_once)\s*(?:\(|\s)+.*?['"]([^'"]+\.php)['"]/i))) {
+        addImport(m[1]);
       }
     } else if (lang === 'sql') {
       let m;

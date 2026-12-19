@@ -960,7 +960,8 @@ try {
             );
             foreach (($body['facts'] ?? []) as $f) {
                 if (empty($f['id']) || empty($f['fact_key'])) continue;
-                $fid = $userId === 'owner' ? (string) $f['id'] : ($userId . ':' . (string) $f['id']);
+                $cleanFid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $f['id']);
+                $fid = $userId === 'owner' ? $cleanFid : ($userId . ':' . $cleanFid);
                 $stmtFact->execute([
                     $fid, $userId, (string) ($f['category'] ?? 'genel'), (string) $f['fact_key'],
                     (string) ($f['value'] ?? ''), isset($f['project_slug']) && $f['project_slug'] !== '' ? (string) $f['project_slug'] : null,
@@ -982,7 +983,8 @@ try {
             );
             foreach (($body['conversations'] ?? []) as $c) {
                 if (empty($c['id'])) continue;
-                $cid = $userId === 'owner' ? (string) $c['id'] : ($userId . ':' . (string) $c['id']);
+                $cleanCid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $c['id']);
+                $cid = $userId === 'owner' ? $cleanCid : ($userId . ':' . $cleanCid);
                 $msgs = is_array($c['messages'] ?? null) ? json_encode($c['messages'], JSON_UNESCAPED_UNICODE) : (string) ($c['messages_json'] ?? '[]');
                 $stmtConv->execute([
                     $cid, $userId, isset($c['external_id']) ? (string) $c['external_id'] : null,
@@ -1005,7 +1007,8 @@ try {
             );
             foreach (($body['codeDecisions'] ?? []) as $d) {
                 if (empty($d['id']) || empty($d['project_slug'])) continue;
-                $did = $userId === 'owner' ? (string) $d['id'] : ($userId . ':' . (string) $d['id']);
+                $cleanDid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $d['id']);
+                $did = $userId === 'owner' ? $cleanDid : ($userId . ':' . $cleanDid);
                 $stmtDec->execute([
                     $did, $userId, (string) $d['project_slug'], (string) ($d['kind'] ?? 'karar'),
                     (string) ($d['title'] ?? 'Karar'), (string) ($d['rationale'] ?? ''),
@@ -1022,7 +1025,8 @@ try {
             );
             foreach (($body['codeCheckpoints'] ?? []) as $cp) {
                 if (empty($cp['id']) || empty($cp['project_slug'])) continue;
-                $cpid = $userId === 'owner' ? (string) $cp['id'] : ($userId . ':' . (string) $cp['id']);
+                $cleanCpid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $cp['id']);
+                $cpid = $userId === 'owner' ? $cleanCpid : ($userId . ':' . $cleanCpid);
                 $stmtCp->execute([
                     $cpid, $userId, (string) $cp['project_slug'], (string) ($cp['summary'] ?? ''),
                     (string) ($cp['completed_json'] ?? '[]'), (string) ($cp['next_steps_json'] ?? '[]'),
@@ -1055,10 +1059,24 @@ try {
         $nStmt->execute([$userId]);
         $fStmt = $pdo->prepare('SELECT id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at FROM ob_facts WHERE user_id = ? ORDER BY updated_at DESC');
         $fStmt->execute([$userId]);
+        $facts = [];
+        $seenFacts = [];
+        foreach ($fStmt->fetchAll() as $f) {
+            $cleanId = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $f['id']);
+            if (isset($seenFacts[$cleanId])) continue;
+            $seenFacts[$cleanId] = true;
+            $f['id'] = $cleanId;
+            $facts[] = $f;
+        }
         $cStmt = $pdo->prepare('SELECT id, external_id, source_ai, title, project_slug, summary, messages_json, created_at, updated_at FROM ob_conversations WHERE user_id = ? ORDER BY updated_at DESC');
         $cStmt->execute([$userId]);
         $conversations = [];
+        $seenConvs = [];
         foreach ($cStmt->fetchAll() as $c) {
+            $cleanId = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $c['id']);
+            if (isset($seenConvs[$cleanId])) continue;
+            $seenConvs[$cleanId] = true;
+            $c['id'] = $cleanId;
             $msgs = json_decode((string) ($c['messages_json'] ?? '[]'), true);
             $c['messages'] = is_array($msgs) ? $msgs : [];
             unset($c['messages_json']);
@@ -1066,8 +1084,26 @@ try {
         }
         $dStmt = $pdo->prepare('SELECT id, project_slug, kind, title, rationale, files_json, source_tool, status, created_at, updated_at FROM ob_code_decisions WHERE user_id = ? ORDER BY updated_at DESC');
         $dStmt->execute([$userId]);
+        $decisions = [];
+        $seenDecs = [];
+        foreach ($dStmt->fetchAll() as $d) {
+            $cleanId = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $d['id']);
+            if (isset($seenDecs[$cleanId])) continue;
+            $seenDecs[$cleanId] = true;
+            $d['id'] = $cleanId;
+            $decisions[] = $d;
+        }
         $cpStmt = $pdo->prepare('SELECT id, project_slug, summary, completed_json, next_steps_json, changed_files_json, open_blockers_json, source_tool, trigger_kind, created_at FROM ob_code_checkpoints WHERE user_id = ? ORDER BY created_at DESC');
         $cpStmt->execute([$userId]);
+        $checkpoints = [];
+        $seenCps = [];
+        foreach ($cpStmt->fetchAll() as $cp) {
+            $cleanId = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $cp['id']);
+            if (isset($seenCps[$cleanId])) continue;
+            $seenCps[$cleanId] = true;
+            $cp['id'] = $cleanId;
+            $checkpoints[] = $cp;
+        }
         $mStmt = $pdo->prepare('SELECT meta_value FROM ob_sync_meta WHERE meta_key = ?');
         $mStmt->execute([$syncMetaKey]);
         $metaRow = $mStmt->fetch();
@@ -1077,10 +1113,10 @@ try {
             'lastSyncAt' => $metaRow ? $metaRow['meta_value'] : null,
             'projects' => $pStmt->fetchAll(),
             'notes' => $nStmt->fetchAll(),
-            'facts' => $fStmt->fetchAll(),
+            'facts' => $facts,
             'conversations' => $conversations,
-            'codeDecisions' => $dStmt->fetchAll(),
-            'codeCheckpoints' => $cpStmt->fetchAll(),
+            'codeDecisions' => $decisions,
+            'codeCheckpoints' => $checkpoints,
         ]);
     }
 

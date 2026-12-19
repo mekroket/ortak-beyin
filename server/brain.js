@@ -1,10 +1,16 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const EventEmitter = require('node:events');
 const { DatabaseSync } = require('node:sqlite');
+const {
+  buildOmnibaseMcpServerEntry,
+  registerAntigravityGlobalMcp,
+  syncLocalPluginConfigs,
+} = require('../desktop/setup-plugins');
 
 const {
   slugify,
@@ -117,6 +123,9 @@ class BrainEngine {
     this.watcher = null;
     this.watchTimer = null;
     this.pendingWatchPaths = new Set();
+    this.watcherRunning = false;
+    this.codeWatchers = new Map(); // slug -> { watcher, timer, rootPath }
+    this.lastCodeRefreshAt = new Map(); // slug -> timestampMs
     this.db = null;
     this.initialized = false;
   }
@@ -139,6 +148,7 @@ class BrainEngine {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this._createSchema();
+    this._cleanupPrefixedDuplicates();
 
     const noteCountRow = this.db.prepare('SELECT COUNT(*) AS cnt FROM notes').get();
     const factCountRow = this.db.prepare('SELECT COUNT(*) AS cnt FROM user_facts').get();
@@ -353,9 +363,42 @@ class BrainEngine {
         answered_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS sync_sources (
+        source TEXT PRIMARY KEY,
+        account_email TEXT DEFAULT '',
+        status TEXT DEFAULT 'idle',
+        total_synced INTEGER DEFAULT 0,
+        last_sync_at TEXT,
+        last_batch_count INTEGER DEFAULT 0,
+        last_error TEXT DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS custom_datasets (
+        id TEXT PRIMARY KEY,
+        slug TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        source_kind TEXT DEFAULT 'snapshot',
+        columns_json TEXT DEFAULT '[]',
+        tags_json TEXT DEFAULT '[]',
+        row_count INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS custom_dataset_rows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dataset_id TEXT NOT NULL,
+        row_index INTEGER NOT NULL,
+        row_json TEXT NOT NULL,
+        FOREIGN KEY (dataset_id) REFERENCES custom_datasets(id) ON DELETE CASCADE
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_project ON conversations(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_source ON conversations(source);
+      CREATE INDEX IF NOT EXISTS idx_convs_ext ON conversations(source, external_id);
       CREATE INDEX IF NOT EXISTS idx_facts_status ON user_facts(status);
       CREATE INDEX IF NOT EXISTS idx_facts_cat_key ON user_facts(category, fact_key);
       CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_name);
@@ -363,7 +406,94 @@ class BrainEngine {
       CREATE INDEX IF NOT EXISTS idx_code_decisions_project ON code_decisions(project_slug, status);
       CREATE INDEX IF NOT EXISTS idx_code_checkpoints_project ON code_checkpoints(project_slug, created_at);
       CREATE INDEX IF NOT EXISTS idx_code_questions_project ON code_questions(project_slug, status);
+      CREATE INDEX IF NOT EXISTS idx_custom_ds_rows ON custom_dataset_rows(dataset_id, row_index);
     `);
+
+    // Safe additive schema migrations for existing SQLite databases
+    const convCols = this.db.prepare('PRAGMA table_info(conversations)').all();
+    if (!convCols.some((c) => c.name === 'account_email')) {
+      this.db.exec("ALTER TABLE conversations ADD COLUMN account_email TEXT DEFAULT ''");
+    }
+  }
+
+  /**
+   * Cleans up any legacy cloud-sync duplicate rows whose IDs were recursively prefixed
+   * with `usr_<hex>:` while preserving the canonical unprefixed record and messages.
+   */
+  _cleanupPrefixedDuplicates() {
+    const stripPrefix = (id) => String(id || '').replace(/^(?:usr_[a-f0-9]+:)+/i, '');
+    const prefixedConvs = this.db.prepare("SELECT * FROM conversations WHERE id LIKE 'usr_%:%'").all();
+    if (prefixedConvs.length > 0) {
+      for (const c of prefixedConvs) {
+        const cleanId = stripPrefix(c.id);
+        if (!cleanId) continue;
+        const canonical = this.db.prepare('SELECT id, message_count FROM conversations WHERE id = ?').get(cleanId);
+        if (!canonical) {
+          const msgs = this.db.prepare('SELECT seq, role, content, timestamp FROM messages WHERE conversation_id = ? ORDER BY seq ASC').all(c.id);
+          this.db.prepare(`
+            INSERT OR IGNORE INTO conversations (id, source, external_id, title, project_slug, summary, note_path, message_count, tags_json, account_email, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            cleanId, c.source, c.external_id, c.title, c.project_slug, c.summary,
+            c.note_path, msgs.length || c.message_count, c.tags_json, c.account_email || '',
+            c.created_at, c.updated_at
+          );
+          const insM = this.db.prepare('INSERT OR IGNORE INTO messages (id, conversation_id, seq, role, content, timestamp) VALUES (?, ?, ?, ?, ?, ?)');
+          const insF = this.db.prepare('INSERT INTO messages_fts (conversation_id, role, content) VALUES (?, ?, ?)');
+          msgs.forEach((m, idx) => {
+            insM.run(`${cleanId}_m${idx}`, cleanId, m.seq, m.role, m.content, m.timestamp);
+            insF.run(cleanId, m.role, m.content);
+          });
+        }
+        this.db.prepare('DELETE FROM messages_fts WHERE conversation_id = ?').run(c.id);
+        this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(c.id);
+        this.db.prepare('DELETE FROM conversations WHERE id = ?').run(c.id);
+      }
+    }
+
+    const prefixedFacts = this.db.prepare("SELECT * FROM user_facts WHERE id LIKE 'usr_%:%'").all();
+    if (prefixedFacts.length > 0) {
+      for (const f of prefixedFacts) {
+        const cleanId = stripPrefix(f.id);
+        if (cleanId) {
+          const canonical = this.db.prepare('SELECT id FROM user_facts WHERE id = ?').get(cleanId);
+          if (!canonical) {
+            this.db.prepare(`
+              INSERT OR IGNORE INTO user_facts (id, category, fact_key, fact_value, confidence, source_ai, source_ref, project_slug, status, superseded_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              cleanId, f.category, f.fact_key, f.fact_value, f.confidence, f.source_ai,
+              f.source_ref, f.project_slug, f.status, f.superseded_by, f.created_at, f.updated_at
+            );
+          }
+        }
+        this.db.prepare('DELETE FROM user_facts WHERE id = ?').run(f.id);
+      }
+    }
+
+    const prefixedDecs = this.db.prepare("SELECT * FROM code_decisions WHERE id LIKE 'usr_%:%'").all();
+    for (const d of prefixedDecs) {
+      const cleanId = stripPrefix(d.id);
+      if (cleanId && !this.db.prepare('SELECT id FROM code_decisions WHERE id = ?').get(cleanId)) {
+        this.db.prepare(`
+          INSERT OR IGNORE INTO code_decisions (id, project_slug, kind, title, rationale, files_json, source_tool, status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(cleanId, d.project_slug, d.kind, d.title, d.rationale, d.files_json, d.source_tool, d.status, d.created_at, d.updated_at);
+      }
+      this.db.prepare('DELETE FROM code_decisions WHERE id = ?').run(d.id);
+    }
+
+    const prefixedCps = this.db.prepare("SELECT * FROM code_checkpoints WHERE id LIKE 'usr_%:%'").all();
+    for (const cp of prefixedCps) {
+      const cleanId = stripPrefix(cp.id);
+      if (cleanId && !this.db.prepare('SELECT id FROM code_checkpoints WHERE id = ?').get(cleanId)) {
+        this.db.prepare(`
+          INSERT OR IGNORE INTO code_checkpoints (id, project_slug, trigger_kind, source_tool, summary, completed_json, next_steps_json, changed_files_json, open_blockers_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(cleanId, cp.project_slug, cp.trigger_kind, cp.source_tool, cp.summary, cp.completed_json, cp.next_steps_json, cp.changed_files_json, cp.open_blockers_json, cp.created_at);
+      }
+      this.db.prepare('DELETE FROM code_checkpoints WHERE id = ?').run(cp.id);
+    }
   }
 
   _seedInitialBrain() {
@@ -704,7 +834,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * Starts recursive file watcher on the Vault directory (ignores self-writes).
    */
   startWatcher() {
-    if (this.watcher) return;
+    if (this.watcherRunning) return;
+    this.watcherRunning = true;
     try {
       this.watcher = fs.watch(this.vaultDir, { recursive: true }, (eventType, filename) => {
         if (!filename) return;
@@ -719,6 +850,77 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     } catch {
       // Fallback safely if OS doesn't support recursive watch
     }
+    this._startAllCodeProjectWatchers();
+  }
+
+  _isIgnoredCodeWatchPath(filename) {
+    const rel = String(filename || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel) return true;
+    const parts = rel.split('/');
+    const ignoredDirs = new Set([
+      '.git', '.hg', '.svn', 'node_modules', 'dist', 'build', '.next', '.nuxt',
+      'out', 'coverage', 'vendor', '.venv', 'venv', '__pycache__', 'target',
+      '.cache', '.idea', '.vs', '.claude', '.agents', '.obsidian', 'vault', 'data',
+      'tmp', 'temp', 'logs',
+    ]);
+    for (const part of parts.slice(0, -1)) {
+      if (ignoredDirs.has(part)) return true;
+    }
+    const base = parts[parts.length - 1] || '';
+    if (ignoredDirs.has(base)) return true;
+    if (base === '.DS_Store' || base === 'Thumbs.db' || /\.(?:sqlite|sqlite-wal|sqlite-shm|db|log|tmp|swp)$/i.test(base)) {
+      return true;
+    }
+    return false;
+  }
+
+  _startAllCodeProjectWatchers() {
+    if (!this.db) return;
+    const projects = this.listCodeProjects();
+    for (const proj of projects) {
+      this._watchCodeProject(proj);
+    }
+  }
+
+  _watchCodeProject(proj) {
+    if (!proj || !proj.slug || !proj.rootPath || !fs.existsSync(proj.rootPath)) return;
+    const existing = this.codeWatchers.get(proj.slug);
+    if (existing && existing.rootPath === proj.rootPath) return;
+    if (existing) this._unwatchCodeProject(proj.slug);
+
+    try {
+      const state = { watcher: null, timer: null, rootPath: proj.rootPath };
+      state.watcher = fs.watch(proj.rootPath, { recursive: true }, (_eventType, filename) => {
+        if (filename && this._isIgnoredCodeWatchPath(filename)) return;
+        if (state.timer) clearTimeout(state.timer);
+        state.timer = setTimeout(() => {
+          state.timer = null;
+          if (!this.db) return;
+          try {
+            this.indexCodeProject(proj.slug, { emitOnlyIfChanged: true });
+          } catch {
+            // ignore transient file lock or deletion errors
+          }
+        }, 850);
+      });
+      state.watcher.on('error', () => {
+        this._unwatchCodeProject(proj.slug);
+      });
+      this.codeWatchers.set(proj.slug, state);
+    } catch {
+      // Ignore if OS doesn't support recursive fs.watch on this path
+    }
+  }
+
+  _unwatchCodeProject(slug) {
+    const cleanSlug = slugify(slug);
+    const entry = this.codeWatchers.get(cleanSlug);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.watcher) {
+      try { entry.watcher.close(); } catch { /* ignore */ }
+    }
+    this.codeWatchers.delete(cleanSlug);
   }
 
   _flushWatchEvents() {
@@ -749,6 +951,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   stop() {
+    this.watcherRunning = false;
     if (this.watchTimer) {
       clearTimeout(this.watchTimer);
       this.watchTimer = null;
@@ -761,6 +964,10 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       }
       this.watcher = null;
     }
+    for (const slug of Array.from(this.codeWatchers.keys())) {
+      this._unwatchCodeProject(slug);
+    }
+    this.lastCodeRefreshAt.clear();
     if (this.db) {
       try {
         this.db.close();
@@ -1139,10 +1346,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * Automatically extracts <brain_update> blocks + heuristic facts, classifies project,
    * writes a linked Markdown archive file, updates project index, daily note, and core profile.
    */
-  ingestConversation({ source = 'manual', externalId = null, title = '', project = '', messages = [], createdAt = null, updatedAt = null, tags = [] }) {
+  ingestConversation({ source = 'manual', externalId = null, title = '', project = '', messages = [], createdAt = null, updatedAt = null, tags = [], accountEmail = '', deferRefresh = false }) {
     const cleanSource = ['chatgpt', 'gemini', 'claude', 'manual'].includes(slugify(source))
       ? slugify(source)
       : 'manual';
+    const cleanAccountEmail = String(accountEmail || '').trim().slice(0, 160);
 
     const cleanMessages = (Array.isArray(messages) ? messages : [])
       .filter((m) => m && typeof m.content === 'string' && m.content.trim())
@@ -1285,7 +1493,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       mdLines.push(`### ${speaker}`, cleanedBody, '');
     }
 
-    const mdFileContent = serializeFrontmatter({
+    const fmObj = {
       title: cleanTitle,
       type: 'conversation',
       source: cleanSource,
@@ -1293,14 +1501,16 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       tags: mergedTags,
       created: convCreated,
       updated: convUpdated,
-    }, mdLines.join('\n'));
+    };
+    if (cleanAccountEmail) fmObj.account = cleanAccountEmail;
+    const mdFileContent = serializeFrontmatter(fmObj, mdLines.join('\n'));
 
     // 7. Save conversation + messages to SQLite
     this.db.prepare(`
       INSERT INTO conversations (
         id, source, external_id, title, project_slug, summary,
-        note_path, message_count, tags_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        note_path, message_count, tags_json, account_email, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         project_slug = excluded.project_slug,
@@ -1308,6 +1518,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         note_path = excluded.note_path,
         message_count = excluded.message_count,
         tags_json = excluded.tags_json,
+        account_email = CASE WHEN excluded.account_email != '' THEN excluded.account_email ELSE conversations.account_email END,
         updated_at = excluded.updated_at
     `).run(
       toSqlVal(convId),
@@ -1319,6 +1530,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       toSqlVal(noteRelPath),
       toSqlVal(cleanMessages.length),
       toSqlVal(JSON.stringify(mergedTags)),
+      toSqlVal(cleanAccountEmail),
       toSqlVal(convCreated),
       toSqlVal(convUpdated)
     );
@@ -1336,21 +1548,33 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
     // Write conversation markdown + update project index + daily note + core files
     this._writeVaultFile(noteRelPath, mdFileContent, { skipEmit: true });
-    if (projectSlug !== 'genel') {
-      this._refreshProjectIndexFile(projectSlug);
-    }
-    this._appendChatToDailyNote(datePrefix, cleanSource, cleanTitle, noteRelPath, projectSlug);
-    this.refreshCoreBrainFiles();
-    this._resolveAllLinkTargets();
+    if (!deferRefresh) {
+      if (projectSlug !== 'genel') {
+        this._refreshProjectIndexFile(projectSlug);
+      }
+      this._appendChatToDailyNote(datePrefix, cleanSource, cleanTitle, noteRelPath, projectSlug);
+      this.refreshCoreBrainFiles();
+      this._resolveAllLinkTargets();
 
-    this.events.emit('change', {
-      type: 'conversation',
-      conversationId: convId,
-      source: cleanSource,
-      project: projectSlug,
-      factsLearned: factResults.length,
-      at: new Date().toISOString(),
-    });
+      if (cleanSource !== 'manual') {
+        this.reportSyncSource({
+          source: cleanSource,
+          accountEmail: cleanAccountEmail,
+          status: 'synced',
+          lastBatchCount: 1,
+          markSynced: true,
+        });
+      }
+
+      this.events.emit('change', {
+        type: 'conversation',
+        conversationId: convId,
+        source: cleanSource,
+        project: projectSlug,
+        factsLearned: factResults.length,
+        at: new Date().toISOString(),
+      });
+    }
 
     return {
       conversation: this.getConversation(convId),
@@ -1358,6 +1582,219 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       factsProcessed: factResults.length,
       brainUpdatesFound: brainUpdates.found,
     };
+  }
+
+  /**
+   * Returns a lightweight lookup table of already-synced conversations for incremental backfill.
+   * @param {string} [source]
+   */
+  getKnownConversationIndex(source = '') {
+    const cleanSource = source ? slugify(source) : '';
+    const rows = cleanSource
+      ? this.db.prepare('SELECT id, source, external_id, title, message_count, updated_at, account_email FROM conversations WHERE source = ?').all(cleanSource)
+      : this.db.prepare('SELECT id, source, external_id, title, message_count, updated_at, account_email FROM conversations').all();
+    const byExternalId = {};
+    for (const r of rows) {
+      if (r.external_id) {
+        byExternalId[r.external_id] = {
+          id: r.id,
+          source: r.source,
+          title: r.title,
+          messageCount: r.message_count || 0,
+          updatedAt: r.updated_at || null,
+          accountEmail: r.account_email || '',
+        };
+      }
+    }
+    return {
+      source: cleanSource || 'all',
+      count: rows.length,
+      byExternalId,
+    };
+  }
+
+  /**
+   * Batch-ingests multiple conversations with idempotent skip of unchanged items
+   * and a single deferred vault/core index refresh at the end.
+   */
+  ingestConversationBatch({ items = [], source = '', accountEmail = '', project = '', force = false } = {}) {
+    const list = Array.isArray(items) ? items.slice(0, 100) : [];
+    const defaultSource = source ? slugify(source) : '';
+    const defaultAccount = String(accountEmail || '').trim().slice(0, 160);
+    const touchedProjects = new Set();
+    const touchedSources = new Set();
+
+    let ingestedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    let factsProcessed = 0;
+    const errors = [];
+
+    for (const item of list) {
+      try {
+        if (!item || !Array.isArray(item.messages) || item.messages.length === 0) {
+          skippedCount += 1;
+          continue;
+        }
+        const itemSource = slugify(item.source || defaultSource || 'manual');
+        const extId = item.externalId ? String(item.externalId).trim() : null;
+        const itemMsgCount = item.messages.filter((m) => m && typeof m.content === 'string' && m.content.trim()).length;
+        if (itemMsgCount === 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        if (!force && extId) {
+          const existing = this.db.prepare(
+            'SELECT id, message_count, updated_at FROM conversations WHERE source = ? AND external_id = ?'
+          ).get(itemSource, extId);
+          if (existing) {
+            const existingTime = Date.parse(existing.updated_at || '') || 0;
+            const incomingTime = Date.parse(item.updatedAt || '') || 0;
+            if (existing.message_count >= itemMsgCount && (incomingTime === 0 || incomingTime <= existingTime + 1000)) {
+              skippedCount += 1;
+              continue;
+            }
+          }
+        }
+
+        const res = this.ingestConversation({
+          source: itemSource,
+          externalId: extId,
+          title: item.title || '',
+          project: item.project || project || '',
+          messages: item.messages,
+          createdAt: item.createdAt || null,
+          updatedAt: item.updatedAt || null,
+          tags: item.tags || [],
+          accountEmail: item.accountEmail || defaultAccount,
+          deferRefresh: true,
+        });
+        ingestedCount += 1;
+        factsProcessed += res.factsProcessed || 0;
+        if (res.conversation && res.conversation.project_slug && res.conversation.project_slug !== 'genel') {
+          touchedProjects.add(res.conversation.project_slug);
+        }
+        if (itemSource !== 'manual') touchedSources.add(itemSource);
+      } catch (err) {
+        failedCount += 1;
+        errors.push(err && err.message ? err.message : String(err));
+      }
+    }
+
+    if (ingestedCount > 0) {
+      for (const projSlug of touchedProjects) {
+        this._refreshProjectIndexFile(projSlug);
+      }
+      this.refreshCoreBrainFiles();
+      this._resolveAllLinkTargets();
+    }
+
+    const sourcesToUpdate = touchedSources.size > 0 ? Array.from(touchedSources) : (defaultSource && defaultSource !== 'manual' ? [defaultSource] : []);
+    for (const src of sourcesToUpdate) {
+      this.reportSyncSource({
+        source: src,
+        accountEmail: defaultAccount,
+        status: failedCount > 0 && ingestedCount === 0 ? 'error' : 'synced',
+        lastBatchCount: ingestedCount,
+        lastError: errors[0] || '',
+        markSynced: true,
+      });
+    }
+
+    if (ingestedCount > 0) {
+      this.events.emit('change', {
+        type: 'conversation-batch',
+        source: defaultSource || sourcesToUpdate[0] || 'all',
+        ingestedCount,
+        skippedCount,
+        factsProcessed,
+        at: new Date().toISOString(),
+      });
+    }
+
+    const totalForSource = defaultSource
+      ? this.db.prepare('SELECT COUNT(*) AS cnt FROM conversations WHERE source = ?').get(defaultSource).cnt
+      : this.db.prepare('SELECT COUNT(*) AS cnt FROM conversations').get().cnt;
+
+    return {
+      ok: true,
+      ingestedCount,
+      skippedCount,
+      failedCount,
+      factsProcessed,
+      totalForSource,
+      errors: errors.slice(0, 5),
+    };
+  }
+
+  /**
+   * Records live sync state for ChatGPT, Claude, or Gemini from the browser extension.
+   */
+  reportSyncSource({ source, accountEmail = '', status = 'idle', lastBatchCount = 0, lastError = '', markSynced = false } = {}) {
+    const cleanSource = ['chatgpt', 'claude', 'gemini'].includes(slugify(source)) ? slugify(source) : null;
+    if (!cleanSource) return null;
+
+    const now = new Date().toISOString();
+    const cleanEmail = String(accountEmail || '').trim().slice(0, 160);
+    const totalSynced = this.db.prepare('SELECT COUNT(*) AS cnt FROM conversations WHERE source = ?').get(cleanSource).cnt;
+    const existing = this.db.prepare('SELECT * FROM sync_sources WHERE source = ?').get(cleanSource);
+    const finalEmail = cleanEmail || (existing && existing.account_email) || '';
+    const finalLastSync = markSynced ? now : ((existing && existing.last_sync_at) || null);
+    const finalBatch = Number.isFinite(Number(lastBatchCount)) ? Number(lastBatchCount) : ((existing && existing.last_batch_count) || 0);
+
+    this.db.prepare(`
+      INSERT INTO sync_sources (source, account_email, status, total_synced, last_sync_at, last_batch_count, last_error, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(source) DO UPDATE SET
+        account_email = excluded.account_email,
+        status = excluded.status,
+        total_synced = excluded.total_synced,
+        last_sync_at = excluded.last_sync_at,
+        last_batch_count = excluded.last_batch_count,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at
+    `).run(
+      cleanSource,
+      finalEmail,
+      String(status || 'idle').slice(0, 40),
+      totalSynced,
+      finalLastSync,
+      finalBatch,
+      String(lastError || '').slice(0, 240),
+      now
+    );
+
+    return this.db.prepare('SELECT * FROM sync_sources WHERE source = ?').get(cleanSource);
+  }
+
+  /**
+   * Lists sync status and conversation counts for ChatGPT, Claude, and Gemini.
+   */
+  listSyncSources() {
+    const known = ['chatgpt', 'claude', 'gemini'];
+    const rows = this.db.prepare('SELECT * FROM sync_sources').all();
+    const bySource = new Map(rows.map((r) => [r.source, r]));
+
+    return known.map((src) => {
+      const row = bySource.get(src);
+      const liveStats = this.db.prepare(`
+        SELECT COUNT(*) AS cnt, MAX(updated_at) AS last_conv_at,
+               MAX(CASE WHEN account_email != '' THEN account_email ELSE NULL END) AS last_email
+        FROM conversations WHERE source = ?
+      `).get(src);
+      return {
+        source: src,
+        label: SOURCE_LABELS[src] || src,
+        accountEmail: (row && row.account_email) || liveStats.last_email || '',
+        status: (row && row.status) || (liveStats.cnt > 0 ? 'synced' : 'idle'),
+        totalSynced: liveStats.cnt || 0,
+        lastSyncAt: (row && row.last_sync_at) || liveStats.last_conv_at || null,
+        lastBatchCount: (row && row.last_batch_count) || 0,
+        lastError: (row && row.last_error) || '',
+        updatedAt: (row && row.updated_at) || liveStats.last_conv_at || null,
+      };
+    });
   }
 
   _appendChatToDailyNote(dateStr, source, title, noteRelPath, projectSlug) {
@@ -1878,6 +2315,488 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   /**
+   * Checks whether a memory text likely contains credentials or private tokens
+   * that should never be auto-appended into external AI chat prompts.
+   * @param {string} text
+   * @returns {boolean}
+   */
+  _isSensitiveMemoryText(text) {
+    const s = String(text || '');
+    return /\b(password|parola|şifre|sifre|api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?token|refresh[_-]?token|sync[_-]?token)\b/i.test(s)
+      || /\b(ghp_[a-zA-Z0-9]{20,}|sk-[a-zA-Z0-9]{16,}|ob_sync_[a-zA-Z0-9]{10,}|Bearer\s+[a-zA-Z0-9._-]{16,})\b/.test(s);
+  }
+
+  /**
+   * Extracts a concise excerpt around the lines best matching prompt keywords.
+   * @param {string} rawMarkdown
+   * @param {string[]} keywords
+   * @param {number} maxLen
+   * @returns {string}
+   */
+  _extractMatchingSnippet(rawMarkdown, keywords, maxLen = 240) {
+    const parsed = parseFrontmatter(rawMarkdown || '');
+    const body = String(parsed.body || rawMarkdown || '')
+      .replace(/<brain_update>[\s\S]*?<\/brain_update>/gi, '')
+      .trim();
+    if (!body) return '';
+
+    const lines = body
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, '').replace(/\s+/g, ' ').trim())
+      .filter((l) => l && !l.startsWith('---') && !l.startsWith('<!--'));
+
+    let bestIdx = 0;
+    let bestHits = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const lower = toTurkishLower(lines[i]);
+      let hits = 0;
+      for (const kw of keywords) {
+        if (lower.includes(kw)) hits += 1;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestIdx = i;
+      }
+    }
+
+    const slice = lines.slice(bestIdx, bestIdx + 3).join(' · ');
+    return slice.length > maxLen ? `${slice.slice(0, maxLen - 1).trim()}…` : slice;
+  }
+
+  /**
+   * Strips Gemini/ChatGPT/Claude web UI chrome boilerplate from stored chat messages
+   * so search and prompt recall deliver clean, signal-rich content.
+   * @param {string} text
+   * @returns {string}
+   */
+  _cleanAiUiNoise(text) {
+    let s = String(text || '')
+      .replace(/<brain_update>[\s\S]*?<\/brain_update>/gi, '')
+      .replace(/\r\n/g, '\n')
+      .trim();
+    // Strip Gemini UI prefixes ("Şunu dediniz:", "Kodu göster", "Gemini şunu dedi:")
+    s = s
+      .replace(/^(?:Kodu göster\s*\n+)+/i, '')
+      .replace(/^(?:Gemini şunu dedi:\s*\n*)+/i, '')
+      .replace(/^(?:You said:\s*\n*)+/i, '')
+      .replace(/^(?:Şunu dediniz:\s*)+/i, '')
+      .trim();
+    // Gemini user-query often repeats the user prompt twice separated by blank line
+    const dupBlocks = s.split(/\n{2,}/);
+    if (dupBlocks.length === 2 && dupBlocks[0].trim().length >= 12) {
+      const a = dupBlocks[0].replace(/…$/, '').trim();
+      const b = dupBlocks[1].trim();
+      if (b.startsWith(a.slice(0, Math.min(40, a.length)))) {
+        s = b;
+      }
+    }
+    return s;
+  }
+
+  /**
+   * Builds a clean, complete multi-turn transcript of a recalled conversation within maxChars.
+   * Includes ALL messages in full when they fit within maxChars (no arbitrary per-turn chopping).
+   * Only if a giant conversation exceeds maxChars does it keep the opening prompt + latest full turns.
+   */
+  _formatConversationForRecall(conv, maxChars = 55000) {
+    const msgs = Array.isArray(conv && conv.messages) ? conv.messages : [];
+    const cleaned = msgs
+      .map((m) => ({
+        role: m.role === 'user' ? 'Kullanıcı' : (SOURCE_LABELS[conv.source] || 'AI'),
+        text: this._cleanAiUiNoise(m.content || ''),
+      }))
+      .filter((m) => m.text && !this._isSensitiveMemoryText(m.text));
+
+    if (cleaned.length === 0) {
+      return this._cleanAiUiNoise(conv.summary || '').slice(0, maxChars);
+    }
+
+    // Fast path: full chronological transcript without ANY truncation when it fits inside budget
+    const fullEntries = cleaned.map((t, i) => `  [${i + 1}. ${t.role}]:\n${t.text}`);
+    const fullJoined = fullEntries.join('\n\n');
+    if (fullJoined.length <= maxChars) {
+      return fullJoined;
+    }
+
+    // Large conversation fallback: always keep turn 0 (opening request) + as many latest complete turns as fit
+    const selectedIndices = new Set([0]);
+    let used = fullEntries[0].length + 2;
+    for (let i = fullEntries.length - 1; i >= 1; i--) {
+      if (used + fullEntries[i].length + 2 <= maxChars) {
+        selectedIndices.add(i);
+        used += fullEntries[i].length + 2;
+      } else if (selectedIndices.size === 1) {
+        // Ensure at least the latest turn is included even if single turn > budget
+        selectedIndices.add(i);
+        break;
+      } else {
+        break;
+      }
+    }
+
+    const ordered = Array.from(selectedIndices).sort((a, b) => a - b);
+    const out = [];
+    let curLen = 0;
+    for (let k = 0; k < ordered.length; k++) {
+      const idx = ordered[k];
+      if (k > 0 && idx > ordered[k - 1] + 1) {
+        out.push(`  [... aradaki ${idx - ordered[k - 1] - 1} mesaj sığmadığı için atlandı ...]`);
+      }
+      const remaining = maxChars - curLen;
+      if (remaining < 120) break;
+      const piece = fullEntries[idx].length > remaining
+        ? `${fullEntries[idx].slice(0, remaining - 1).trim()}…`
+        : fullEntries[idx];
+      out.push(piece);
+      curLen += piece.length + 2;
+    }
+    return out.join('\n\n');
+  }
+
+  /**
+   * Matches an outgoing user prompt against local memory (facts, projects, notes,
+   * past conversations, and code decisions) and builds a compact or rich recall block
+   * ONLY when genuinely relevant records exist in memory.
+   */
+  matchPromptMemory({ prompt = '', project = 'all', maxChars = 60000 } = {}) {
+    const startedAt = Date.now();
+    const rawPrompt = String(prompt || '').trim();
+
+    if (rawPrompt.length < 6) {
+      return { matched: false, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
+    }
+    if (
+      rawPrompt.includes('[OmniBase Hafıza Bağlamı') ||
+      rawPrompt.includes('### OMNIBASE BAĞLAM PAKETİ')
+    ) {
+      return { matched: false, alreadyEnriched: true, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
+    }
+
+    const lowerPrompt = toTurkishLower(rawPrompt);
+
+    // 1. Detect explicit platform intent ("GEMİNİDEN", "CHATGPT'DEN", "CLAUDE'DAN")
+    let requestedSource = 'all';
+    if (/\bgemini\p{L}*/iu.test(lowerPrompt)) {
+      requestedSource = 'gemini';
+    } else if (/\b(?:chatgpt|gpt)\p{L}*/iu.test(lowerPrompt)) {
+      requestedSource = 'chatgpt';
+    } else if (/\bclaude\p{L}*/iu.test(lowerPrompt)) {
+      requestedSource = 'claude';
+    }
+
+    // 2. Detect explicit recall intent ("sohbetini getir", "özetle", "hatırla", "hepsini getir", "tamamını")
+    const isRecallIntent = requestedSource !== 'all' ||
+      /\b(getir|hepsi\p{L}*|tamam\p{L}*|tüm\p{L}*|tum\p{L}*|sohbet\p{L}*|konuşma\p{L}*|konusma\p{L}*|hatırla\p{L}*|hatirla\p{L}*|özetle\p{L}*|ozetle\p{L}*|geçmiş\p{L}*|gecmis\p{L}*|önceki\p{L}*|onceki\p{L}*|kayıtlı\p{L}*|kayitli\p{L}*|hafıza\p{L}*|hafiza\p{L}*)\b/iu.test(lowerPrompt);
+
+    const reqBudget = Number(maxChars);
+    const budget = isRecallIntent
+      ? Math.max(4000, Math.min(80000, Number.isFinite(reqBudget) && reqBudget > 0 ? reqBudget : 60000))
+      : Math.max(600, Math.min(8000, Number.isFinite(reqBudget) && reqBudget > 0 ? Math.min(reqBudget, 4000) : 3200));
+
+    const GENERIC_PROMPT_WORDS = new Set([
+      'merhaba', 'selam', 'nasilsin', 'nasılsın', 'tesekkur', 'teşekkür', 'tesekkurler', 'teşekkürler',
+      'tamam', 'evet', 'hayir', 'hayır', 'lutfen', 'lütfen', 'yardim', 'yardım', 'hello', 'thanks',
+      'please', 'okay', 'yap', 'yaz', 'ver', 'anlat', 'goster', 'göster', 'nedir', 'hakkinda',
+      'hakkında', 'ilgili', 'detay', 'detaylar', 'bilgi', 'bana', 'bunu', 'sunu', 'şunu', 'nasil',
+      'nasıl', 'neden', 'kadar', 'uzere', 'üzere', 'simdi', 'şimdi', 'sonra', 'once', 'önce',
+      'istiyorum', 'lazim', 'lazım', 'gerek', 'gerekiyor', 'olsun', 'edelim', 'yapalim', 'yapalım',
+      'konuda', 'konusunda', 'benim', 'senin', 'bizim', 'veri', 'veriler',
+      'getir', 'sohbet', 'sohbeti', 'sohbetini', 'sohbetler', 'konusma', 'konuşma', 'konuşmayı',
+      'ozetle', 'özetle', 'hatirla', 'hatırla', 'bul', 'bak', 'bakalım', 'gecmis', 'geçmiş',
+      'gemini', 'geminiden', 'geminide', 'geminideki', 'chatgpt', 'chatgptden', 'chatgptde',
+      'claude', 'claudedan', 'claudeda', 'claudedaki',
+    ]);
+
+    const rawWords = (lowerPrompt.match(/[\p{L}\p{N}_-]+/gu) || [])
+      .filter((w) => w.length >= 3 && !GENERIC_PROMPT_WORDS.has(w) && !/^(gemini|chatgpt|claude)/i.test(w));
+    const uniqueWords = Array.from(new Set(rawWords));
+    if (uniqueWords.length === 0) {
+      return { matched: false, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
+    }
+
+    // Build stem-friendly matchers (handles Turkish suffixes like planı -> plan, şeması -> şema)
+    const matchers = uniqueWords.map((w) => ({
+      word: w,
+      stem: w.length >= 6 ? w.slice(0, w.length - 2) : (w.length >= 5 ? w.slice(0, 4) : w),
+    }));
+
+    const countWordHits = (text) => {
+      const hay = toTurkishLower(text || '');
+      let exact = 0;
+      let stem = 0;
+      for (const m of matchers) {
+        if (hay.includes(m.word)) {
+          exact += 1;
+        } else if (m.stem.length >= 4 && hay.includes(m.stem)) {
+          stem += 1;
+        }
+      }
+      return { exact, stem, total: exact + stem * 0.7 };
+    };
+
+    const topicQuery = uniqueWords.join(' ');
+    const qVec = computeTfVector(topicQuery || rawPrompt);
+    const projFilter = project && project !== 'all' ? slugify(project) : 'all';
+    const candidates = [];
+
+    // 1. Registered projects explicitly referenced in prompt
+    const allProjects = this.listProjects();
+    for (const p of allProjects) {
+      if (p.slug === 'genel') continue;
+      const pNameLower = toTurkishLower(p.name);
+      const pSlugLower = toTurkishLower(p.slug);
+      const kwList = Array.isArray(p.keywords) ? p.keywords.map((k) => toTurkishLower(k)).filter((k) => k.length >= 4) : [];
+      const directNameHit = (pNameLower.length >= 4 && lowerPrompt.includes(pNameLower))
+        || (pSlugLower.length >= 4 && lowerPrompt.includes(pSlugLower));
+      const kwHits = kwList.filter((k) => lowerPrompt.includes(k)).length;
+      if (directNameHit || kwHits >= 2) {
+        const desc = String(p.description || '').trim();
+        if (desc && !this._isSensitiveMemoryText(desc)) {
+          candidates.push({
+            kind: 'project',
+            label: `Proje · ${p.name}`,
+            text: desc.slice(0, 220),
+            score: directNameHit ? 0.9 : 0.6,
+          });
+        }
+      }
+    }
+
+    // 2. Active user_facts
+    const activeFacts = this.listFacts({ status: 'active', project: projFilter });
+    for (const f of activeFacts) {
+      const combined = `${f.fact_key} ${f.fact_value}`;
+      if (this._isSensitiveMemoryText(combined)) continue;
+      const hits = countWordHits(combined);
+      if (hits.total < 1) continue;
+      const cos = cosineSimilarity(qVec, computeTfVector(combined));
+      const keyHit = f.fact_key && f.fact_key.length >= 4 && lowerPrompt.includes(toTurkishLower(f.fact_key).replace(/-/g, ' '));
+      const sourceBoost = (requestedSource !== 'all' && f.source_ai === requestedSource) ? 0.25 : 0;
+      const score = cos * 0.5 + Math.min(0.45, hits.exact * 0.22 + hits.stem * 0.14) + (keyHit ? 0.35 : 0) + sourceBoost;
+      if (score >= 0.24 || hits.exact >= 2 || keyHit) {
+        const catLabel = CATEGORY_LABELS[f.category] || f.category || 'Hafıza';
+        candidates.push({
+          kind: 'fact',
+          label: `Hafıza · ${catLabel}`,
+          text: String(f.fact_value || '').trim().slice(0, 260),
+          score: Number(score.toFixed(4)),
+        });
+      }
+    }
+
+    // 3. Conversations — Direct title + content + platform-aware scoring (no duplicate flooding!)
+    const ftsConvScores = new Map();
+    const ftsQuery = this._buildFtsQuery(topicQuery || rawPrompt);
+    if (ftsQuery) {
+      try {
+        const mRows = this.db.prepare(`
+          SELECT conversation_id, bm25(messages_fts) AS rank FROM messages_fts
+          WHERE messages_fts MATCH ? LIMIT 80
+        `).all(ftsQuery);
+        for (const r of mRows) {
+          const s = 1 / (1 + Math.abs(r.rank || 1));
+          ftsConvScores.set(r.conversation_id, Math.max(ftsConvScores.get(r.conversation_id) || 0, s));
+        }
+      } catch {
+        // ignore FTS syntax edge cases
+      }
+    }
+
+    const allConvs = requestedSource !== 'all'
+      ? this.db.prepare('SELECT * FROM conversations WHERE source = ? ORDER BY updated_at DESC').all(requestedSource)
+      : this.db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all();
+    const convPool = allConvs.length > 0
+      ? allConvs
+      : this.db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all();
+
+    const scoredConvs = [];
+    const seenConvKeys = new Set();
+    for (const c of convPool) {
+      if (projFilter !== 'all' && c.project_slug !== projFilter) continue;
+      const dedupeKey = c.external_id ? `${c.source}:${c.external_id}` : c.id;
+      if (seenConvKeys.has(dedupeKey)) continue;
+      seenConvKeys.add(dedupeKey);
+
+      const cleanTitle = String(c.title || '').replace(/\s*[-|]\s*(Google Gemini|ChatGPT|Claude).*$/i, '').trim();
+      const titleHits = countWordHits(cleanTitle);
+      const summaryHits = countWordHits(this._cleanAiUiNoise(c.summary || ''));
+      const titleCoverage = uniqueWords.length > 0 ? titleHits.total / uniqueWords.length : 0;
+      const fts = ftsConvScores.get(c.id) || 0;
+      const cos = cosineSimilarity(qVec, computeTfVector(`${cleanTitle}\n${c.summary || ''}`));
+
+      // Require real topic relevance BEFORE adding platform/length boosts (prevents unrelated chats leaking in)
+      const topicScore =
+        titleCoverage * 0.95 +
+        Math.min(0.45, titleHits.exact * 0.18 + titleHits.stem * 0.1) +
+        fts * 0.45 +
+        cos * 0.3 +
+        Math.min(0.25, summaryHits.total * 0.08);
+
+      if (topicScore < 0.28) continue;
+
+      const sourceMatchBoost = (requestedSource !== 'all' && c.source === requestedSource) ? 0.45 : 0;
+      const richContentBoost = (c.message_count || 0) >= 4 ? 0.12 : 0;
+      const score = topicScore + sourceMatchBoost + richContentBoost;
+
+      scoredConvs.push({ conv: c, cleanTitle, titleCoverage, topicScore, score });
+    }
+    scoredConvs.sort((a, b) => b.score - a.score);
+
+    // If top conversation is a direct title match, do not drag weak unrelated 2nd conversations along
+    const topConv = scoredConvs[0];
+    const selectedConvs = topConv
+      ? scoredConvs.filter((entry, idx) => {
+          if (idx === 0) return true;
+          if (idx >= (isRecallIntent ? 2 : 3)) return false;
+          if (topConv.titleCoverage >= 0.65 && entry.titleCoverage < 0.5 && entry.topicScore < topConv.topicScore * 0.7) {
+            return false;
+          }
+          return true;
+        })
+      : [];
+
+    for (const entry of selectedConvs) {
+      const fullConv = this.getConversation(entry.conv.id);
+      if (!fullConv || !Array.isArray(fullConv.messages) || fullConv.messages.length === 0) continue;
+
+      const srcLabel = SOURCE_LABELS[fullConv.source] || fullConv.source;
+      const dateStr = String(fullConv.updated_at || fullConv.created_at || '').slice(0, 10);
+
+      if (isRecallIntent || entry.titleCoverage >= 0.5) {
+        const recallCap = entry === scoredConvs[0]
+          ? Math.floor(budget * 0.88)
+          : Math.min(8000, Math.floor(budget * 0.25));
+        const transcript = this._formatConversationForRecall(fullConv, recallCap);
+        if (!transcript) continue;
+        candidates.push({
+          kind: 'conversation',
+          isFullRecall: true,
+          label: `Geçmiş Sohbet · ${srcLabel} · ${entry.cleanTitle} (${dateStr}, ${fullConv.messages.length} mesaj — TAM İÇERİK)`,
+          text: `\n${transcript}`,
+          score: Number((entry.score + 0.5).toFixed(4)),
+        });
+      } else {
+        let bestMsg = '';
+        let bestMsgHits = 0;
+        for (const m of fullConv.messages) {
+          const cleanM = this._cleanAiUiNoise(m.content || '');
+          if (!cleanM || this._isSensitiveMemoryText(cleanM)) continue;
+          const h = countWordHits(cleanM);
+          if (h.total > bestMsgHits) {
+            bestMsgHits = h.total;
+            bestMsg = cleanM;
+          }
+        }
+        const snippet = this._extractMatchingSnippet(bestMsg || this._cleanAiUiNoise(fullConv.summary || ''), uniqueWords, 700);
+        if (!snippet || this._isSensitiveMemoryText(snippet)) continue;
+        candidates.push({
+          kind: 'conversation',
+          label: `Geçmiş Sohbet · ${srcLabel} · ${entry.cleanTitle.slice(0, 56)}`,
+          text: snippet,
+          score: Number(entry.score.toFixed(4)),
+        });
+      }
+    }
+
+    // 4. Vault notes via hybridSearch
+    const searchHits = this.hybridSearch({ query: topicQuery || rawPrompt, project: projFilter, limit: 6 });
+    for (const n of (searchHits.notes || []).slice(0, 4)) {
+      if (n.path.startsWith('00-Merkez-Beyin/') || n.path.startsWith('03-Sohbet-Arsivi/')) continue;
+      const noteObj = this.readNote(n.path);
+      if (!noteObj || !noteObj.content) continue;
+      if (this._isSensitiveMemoryText(noteObj.content)) continue;
+      const hits = countWordHits(`${n.title}\n${noteObj.content.slice(0, 4000)}`);
+      if (hits.total < 1) continue;
+      if (n.score < 0.22 && hits.exact < 2) continue;
+      const titleCov = uniqueWords.length > 0 ? countWordHits(n.title).total / uniqueWords.length : 0;
+      const snippet = (isRecallIntent || titleCov >= 0.5)
+        ? String(parseFrontmatter(noteObj.content).body || noteObj.content).trim().slice(0, 12000)
+        : this._extractMatchingSnippet(noteObj.content, uniqueWords, 550);
+      if (!snippet) continue;
+      candidates.push({
+        kind: 'note',
+        label: `Not · ${n.title}`,
+        text: snippet,
+        score: Number((n.score + hits.exact * 0.08).toFixed(4)),
+      });
+    }
+
+    // 5. Active Code Decisions
+    const decisions = this.db.prepare("SELECT project_slug, kind, title, rationale FROM code_decisions WHERE status = 'active'").all();
+    for (const d of decisions) {
+      const combined = `${d.title} ${d.rationale || ''}`;
+      if (this._isSensitiveMemoryText(combined)) continue;
+      const hits = countWordHits(combined);
+      if (hits.total < 1) continue;
+      const cos = cosineSimilarity(qVec, computeTfVector(combined));
+      const score = cos * 0.55 + Math.min(0.45, hits.exact * 0.24 + hits.stem * 0.12);
+      if (score >= 0.26 || hits.exact >= 2) {
+        candidates.push({
+          kind: 'decision',
+          label: `Mimari Karar · ${d.project_slug}`,
+          text: `${d.title}${d.rationale ? ` — ${d.rationale}` : ''}`.slice(0, 240),
+          score: Number(score.toFixed(4)),
+        });
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { matched: false, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const kindLimits = { project: 2, fact: 4, note: 2, conversation: 2, decision: 2 };
+    const kindCounts = { project: 0, fact: 0, note: 0, conversation: 0, decision: 0 };
+    const seenTexts = new Set();
+    const selected = [];
+
+    const header = isRecallIntent
+      ? '[OmniBase Hafıza Bağlamı — Aşağıdaki kayıtlar kullanıcının OmniBase yerel hafızasından otomatik getirilmiştir. Kullanıcının isteğini doğrudan bu içeriklere dayanarak yanıtla.]'
+      : '[OmniBase Hafıza Bağlamı — İlgili Kayıtlı Detaylar]';
+    const lines = [header];
+    let usedChars = header.length;
+
+    for (const cand of candidates) {
+      if (selected.length >= 6) break;
+      if ((kindCounts[cand.kind] || 0) >= (kindLimits[cand.kind] || 2)) continue;
+      const normKey = toTurkishLower(cand.label + '::' + cand.text).slice(0, 110);
+      if (seenTexts.has(normKey)) continue;
+
+      const line = `- [${cand.label}] ${cand.text}`;
+      if (usedChars + line.length + 1 > budget) {
+        if (selected.length > 0) break;
+        const trimmed = line.slice(0, Math.max(200, budget - usedChars - 2)) + '…';
+        lines.push(trimmed);
+        usedChars += trimmed.length + 1;
+        seenTexts.add(normKey);
+        kindCounts[cand.kind] = (kindCounts[cand.kind] || 0) + 1;
+        selected.push(cand);
+        break;
+      }
+
+      lines.push(line);
+      usedChars += line.length + 1;
+      seenTexts.add(normKey);
+      kindCounts[cand.kind] = (kindCounts[cand.kind] || 0) + 1;
+      selected.push(cand);
+    }
+
+    if (selected.length === 0) {
+      return { matched: false, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
+    }
+
+    return {
+      matched: true,
+      requestedSource,
+      isRecallIntent,
+      matchCount: selected.length,
+      items: selected,
+      appendixText: lines.join('\n'),
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  /**
    * Builds a compact Turkish Context Pack ready to inject into ChatGPT Free, Gemini Pro, or Claude Pro,
    * including autonomous <brain_update> self-update instructions.
    */
@@ -2076,8 +2995,12 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     }
 
     const indexStats = this.indexCodeProject(slug);
+    const hydrated = this.resolveCodeProject(slug);
+    if (this.watcherRunning && hydrated) {
+      this._watchCodeProject(hydrated);
+    }
     return {
-      project: this.resolveCodeProject(slug),
+      project: hydrated,
       indexStats,
     };
   }
@@ -2115,6 +3038,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
   deleteCodeProject(slug) {
     const cleanSlug = slugify(slug);
+    this._unwatchCodeProject(cleanSlug);
+    this.lastCodeRefreshAt.delete(cleanSlug);
     this.db.prepare('DELETE FROM code_files_fts WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_files WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_decisions WHERE project_slug = ?').run(cleanSlug);
@@ -2125,7 +3050,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     return { deleted: true, slug: cleanSlug };
   }
 
-  indexCodeProject(slug) {
+  indexCodeProject(slug, { emitOnlyIfChanged = false } = {}) {
     const cleanSlug = slugify(slug);
     const row = this.db.prepare('SELECT * FROM code_projects WHERE slug = ?').get(cleanSlug);
     if (!row) throw new Error(`Kod projesi bulunamadı: ${slug}`);
@@ -2146,6 +3071,25 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         delFts.run(cleanSlug, prev.rel_path);
         removedCount++;
       }
+    }
+
+    const updatedCount = scan.updatedFiles.length;
+    const hasChanges = updatedCount > 0 || removedCount > 0;
+    this.lastCodeRefreshAt.set(cleanSlug, Date.now());
+
+    if (emitOnlyIfChanged && !hasChanges) {
+      return {
+        slug: cleanSlug,
+        fileCount: Number(row.file_count || 0),
+        symbolCount: Number(row.symbol_count || 0),
+        rawTokensEstimate: Number(row.raw_tokens_estimate || 0),
+        updatedCount: 0,
+        unchangedCount: scan.unchangedCount,
+        removedCount: 0,
+        skippedCount: scan.skippedCount,
+        stack: JSON.parse(row.stack_json || '[]'),
+        changed: false,
+      };
     }
 
     // Upsert modified/new files
@@ -2210,24 +3154,56 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     );
 
     this.syncCodeProjectVaultNote(cleanSlug);
-    this.events.emit('change', { type: 'code-index', project: cleanSlug, at: now });
+    this.events.emit('change', {
+      type: 'code-index',
+      project: cleanSlug,
+      updatedCount,
+      removedCount,
+      auto: emitOnlyIfChanged,
+      at: now,
+    });
 
     return {
       slug: cleanSlug,
       fileCount: totals.file_count || 0,
       symbolCount,
       rawTokensEstimate: totals.raw_tokens || 0,
-      updatedCount: scan.updatedFiles.length,
+      updatedCount,
       unchangedCount: scan.unchangedCount,
       removedCount,
       skippedCount: scan.skippedCount,
       stack: scan.stack,
+      changed: hasChanges,
     };
   }
 
-  searchCodeFiles(slugOrCwd, query = '', limit = 12) {
+  /**
+   * Performs a fast throttled delta re-index on a registered code project if enough time
+   * has elapsed since the last check (or if `force: true`). Guarantees MCP tools and hooks
+   * always reflect newly created, edited, or deleted code files without manual clicks.
+   */
+  refreshCodeProjectIfStale(slugOrCwd, { minIntervalMs = 3000, force = false } = {}) {
+    const proj = this.resolveCodeProject(slugOrCwd);
+    if (!proj || !proj.rootPath || !fs.existsSync(proj.rootPath)) return null;
+    const now = Date.now();
+    const lastCheck = this.lastCodeRefreshAt.get(proj.slug) || 0;
+    if (!force && minIntervalMs > 0 && (now - lastCheck) < minIntervalMs) {
+      return { refreshed: false, changed: false, slug: proj.slug };
+    }
+    try {
+      const stats = this.indexCodeProject(proj.slug, { emitOnlyIfChanged: true });
+      return { refreshed: true, changed: Boolean(stats.changed), slug: proj.slug, stats };
+    } catch {
+      return { refreshed: false, changed: false, slug: proj.slug };
+    }
+  }
+
+  searchCodeFiles(slugOrCwd, query = '', limit = 12, { autoRefresh = true, forceRefresh = false } = {}) {
     const proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) return [];
+    if (autoRefresh) {
+      this.refreshCodeProjectIfStale(proj.slug, { force: forceRefresh });
+    }
     const max = Math.max(1, Math.min(40, Number(limit) || 12));
     const q = String(query || '').trim();
 
@@ -2530,9 +3506,17 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * Builds a strictly token-budgeted Project Capsule for Claude Code / Antigravity.
    * Balances maximum clarity against minimal token expenditure (Tier 0 + Tier 1 pointers only).
    */
-  buildCodeProjectBrief(slugOrCwd, { maxTokens, query = '', mode = 'session' } = {}) {
-    const proj = this.resolveCodeProject(slugOrCwd);
+  buildCodeProjectBrief(slugOrCwd, { maxTokens, query = '', mode = 'session', refresh = false, autoRefresh = true } = {}) {
+    let proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) return null;
+
+    let refreshInfo = null;
+    if (autoRefresh) {
+      refreshInfo = this.refreshCodeProjectIfStale(proj.slug, { force: Boolean(refresh) });
+      if (refreshInfo && refreshInfo.changed) {
+        proj = this.resolveCodeProject(proj.slug) || proj;
+      }
+    }
 
     const targetTokens = Math.max(220, Math.min(2400, Number(maxTokens) || proj.tokenBudget || 600));
     const maxChars = Math.floor(targetTokens * 3.7);
@@ -2542,7 +3526,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const decisions = this.listCodeDecisions(proj.slug);
     const checkpoints = this.listCodeCheckpoints(proj.slug, 3);
     const answeredQs = this.listCodeQuestions(proj.slug).filter((item) => item.answer);
-    const matchedFiles = this.searchCodeFiles(proj.slug, q, mode === 'compact' ? 5 : 8);
+    const matchedFiles = this.searchCodeFiles(proj.slug, q, mode === 'compact' ? 5 : 8, { autoRefresh: false });
 
     const scoreByQuery = (text) => {
       if (qTerms.length === 0) return 0;
@@ -2645,18 +3629,23 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       matchedDecisions: rankedDecisions.slice(0, 6),
       matchedQuestions: rankedQs,
       matchedFiles,
+      refreshed: Boolean(refreshInfo && refreshInfo.changed),
+      refreshStats: (refreshInfo && refreshInfo.stats) || null,
     };
   }
 
-  analyzeCodeQuestion(slugOrCwd, question, { maxTokens = 550 } = {}) {
-    const proj = this.resolveCodeProject(slugOrCwd);
+  analyzeCodeQuestion(slugOrCwd, question, { maxTokens = 550, refresh = false, autoRefresh = true } = {}) {
+    let proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) throw new Error(`Kod projesi bulunamadı: ${slugOrCwd}`);
     const cleanQ = String(question || '').trim();
     const brief = this.buildCodeProjectBrief(proj.slug, {
       maxTokens: Math.min(Number(maxTokens) || 550, Math.max(400, proj.tokenBudget)),
       query: cleanQ,
       mode: 'query',
+      refresh,
+      autoRefresh,
     });
+    if (brief && brief.project) proj = brief.project;
 
     // Also check general vault facts & notes for cross-AI context
     const vaultHits = cleanQ ? this.hybridSearch({ query: cleanQ, project: proj.slug, limit: 3 }) : { notes: [], facts: [] };
@@ -2742,16 +3731,31 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   /**
-   * Explicitly installs non-destructive Claude Code & Antigravity integration files into a registered code project.
+   * Explicitly installs non-destructive Claude Code & Antigravity integration files into a registered code project
+   * AND registers the `omnibase` MCP server in Antigravity's global config (~/.gemini/config/mcp_config.json).
    */
-  installCodeProjectIntegration(slug, { includeMcp = true, includeClaudeHooks = true, includeAntigravitySkill = true } = {}) {
+  installCodeProjectIntegration(slug, {
+    includeMcp = true,
+    includeClaudeHooks = true,
+    includeAntigravitySkill = true,
+    includeAntigravityHooks = true,
+    includeAntigravityRule = true,
+    includeAntigravityGlobalMcp = true,
+    antigravityMcpConfigPath = null,
+  } = {}) {
     const proj = this.resolveCodeProject(slug);
     if (!proj) throw new Error(`Kod projesi bulunamadı: ${slug}`);
     if (!fs.existsSync(proj.rootPath)) throw new Error(`Klasör bulunamadı: ${proj.rootPath}`);
 
-    const mcpScript = path.resolve(this.rootDir, 'server', 'mcp-server.js');
-    const hookScript = path.resolve(this.rootDir, 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
+    const nodeBin = process.execPath || 'node';
+    const port = String(process.env.OMNIBASE_PORT || process.env.PORT || 3847);
+    const mcpEntry = buildOmnibaseMcpServerEntry({ rootDir: this.rootDir, port, nodePath: nodeBin });
+    const claudeHookScript = path.resolve(this.rootDir, 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
+    const agyHookScript = path.resolve(this.rootDir, 'antigravity-plugin', 'omnibase', 'hooks', 'omnibase-agy-hook.js');
     const written = [];
+    let globalMcpPath = null;
+    let antigravityHooksPath = null;
+    let agentsRulePath = null;
 
     if (includeMcp) {
       const mcpPath = path.join(proj.rootPath, '.mcp.json');
@@ -2760,10 +3764,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         try { existing = JSON.parse(fs.readFileSync(mcpPath, 'utf8')); } catch { existing = { mcpServers: {} }; }
       }
       if (!existing.mcpServers || typeof existing.mcpServers !== 'object') existing.mcpServers = {};
-      existing.mcpServers.omnibase = {
-        command: 'node',
-        args: ['--no-warnings', mcpScript],
-      };
+      existing.mcpServers.omnibase = mcpEntry;
       fs.writeFileSync(mcpPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
       written.push(mcpPath);
     }
@@ -2778,25 +3779,32 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       }
       if (!cfg.hooks || typeof cfg.hooks !== 'object') cfg.hooks = {};
 
-      const sessionCmd = `node --no-warnings "${hookScript}" session-start`;
-      const compactCmd = `node --no-warnings "${hookScript}" pre-compact`;
+      const sessionCmd = `"${nodeBin}" --no-warnings "${claudeHookScript}" session-start`;
+      const compactCmd = `"${nodeBin}" --no-warnings "${claudeHookScript}" pre-compact`;
+      const promptCmd = `"${nodeBin}" --no-warnings "${claudeHookScript}" user-prompt`;
+      const postEditCmd = `"${nodeBin}" --no-warnings "${claudeHookScript}" post-edit`;
 
-      const ensureHookEntry = (eventName, matcher, command) => {
+      const ensureHookEntry = (eventName, matcher, command, timeout = 6) => {
         const list = Array.isArray(cfg.hooks[eventName]) ? cfg.hooks[eventName] : [];
-        const exists = list.some((entry) =>
+        const existingIdx = list.findIndex((entry) =>
           Array.isArray(entry.hooks) && entry.hooks.some((h) => String(h.command || '').includes('omnibase-hook.js'))
         );
-        if (!exists) {
-          list.push({
-            matcher,
-            hooks: [{ type: 'command', command, timeout: 5 }],
-          });
+        const nextEntry = {
+          matcher,
+          hooks: [{ type: 'command', command, timeout }],
+        };
+        if (existingIdx >= 0) {
+          list[existingIdx] = nextEntry;
+        } else {
+          list.push(nextEntry);
         }
         cfg.hooks[eventName] = list;
       };
 
-      ensureHookEntry('SessionStart', 'startup|resume|compact', sessionCmd);
-      ensureHookEntry('PreCompact', '', compactCmd);
+      ensureHookEntry('SessionStart', 'startup|resume|compact', sessionCmd, 6);
+      ensureHookEntry('PreCompact', '', compactCmd, 6);
+      ensureHookEntry('UserPromptSubmit', '', promptCmd, 4);
+      ensureHookEntry('PostToolUse', 'Write|Edit|MultiEdit', postEditCmd, 6);
       fs.writeFileSync(settingsPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
       written.push(settingsPath);
     }
@@ -2813,7 +3821,104 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       written.push(skillPath);
     }
 
-    return { slug: proj.slug, rootPath: proj.rootPath, written };
+    if (includeAntigravityHooks) {
+      const agentsDir = path.join(proj.rootPath, '.agents');
+      fs.mkdirSync(agentsDir, { recursive: true });
+      const hooksPath = path.join(agentsDir, 'hooks.json');
+      let hooksCfg = {};
+      if (fs.existsSync(hooksPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) hooksCfg = parsed;
+        } catch {
+          hooksCfg = {};
+        }
+      }
+
+      hooksCfg['omnibase-memory'] = {
+        enabled: true,
+        SessionStart: [
+          {
+            type: 'command',
+            command: `"${nodeBin}" --no-warnings "${agyHookScript}" session-start`,
+            timeout: 10,
+          },
+        ],
+        PreInvocation: [
+          {
+            type: 'command',
+            command: `"${nodeBin}" --no-warnings "${agyHookScript}" pre-invocation`,
+            timeout: 8,
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: 'edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|run_command',
+            hooks: [
+              {
+                type: 'command',
+                command: `"${nodeBin}" --no-warnings "${agyHookScript}" post-edit`,
+                timeout: 10,
+              },
+            ],
+          },
+        ],
+      };
+
+      fs.writeFileSync(hooksPath, JSON.stringify(hooksCfg, null, 2) + '\n', 'utf8');
+      written.push(hooksPath);
+      antigravityHooksPath = hooksPath;
+    }
+
+    if (includeAntigravityRule) {
+      const rulePath = path.join(proj.rootPath, 'AGENTS.md');
+      const ruleSrc = path.resolve(this.rootDir, 'antigravity-plugin', 'omnibase', 'rules', 'AGENTS.md');
+      const ruleCore = fs.existsSync(ruleSrc)
+        ? fs.readFileSync(ruleSrc, 'utf8').trim()
+        : '# OmniBase — Canlı Kod Hafızası\n\n1. Görev başında `code_get_brief` aracını çağır.\n2. Kod aramak için `code_search_symbols`, satır okumak için `code_read_slice` kullan.\n3. Mimari kararları `code_log_decision`, ilerlemeleri `code_save_checkpoint` ile kaydet.';
+      const managedBlock = `<!-- OMNIBASE:START -->\n${ruleCore}\n<!-- OMNIBASE:END -->`;
+      let nextRuleText = `${managedBlock}\n`;
+      if (fs.existsSync(rulePath)) {
+        const prev = fs.readFileSync(rulePath, 'utf8');
+        if (/<!--\s*OMNIBASE:START\s*-->[\s\S]*?<!--\s*OMNIBASE:END\s*-->/.test(prev)) {
+          nextRuleText = prev.replace(/<!--\s*OMNIBASE:START\s*-->[\s\S]*?<!--\s*OMNIBASE:END\s*-->/, managedBlock);
+        } else {
+          nextRuleText = `${prev.trimEnd()}\n\n${managedBlock}\n`;
+        }
+      }
+      fs.writeFileSync(rulePath, nextRuleText, 'utf8');
+      written.push(rulePath);
+      agentsRulePath = rulePath;
+    }
+
+    if (includeAntigravityGlobalMcp) {
+      try {
+        const reg = registerAntigravityGlobalMcp({
+          rootDir: this.rootDir,
+          port,
+          configPath: antigravityMcpConfigPath || undefined,
+          nodePath: nodeBin,
+        });
+        if (reg && reg.configPath) {
+          globalMcpPath = reg.configPath;
+          written.push(reg.configPath);
+        }
+        if (!antigravityMcpConfigPath) {
+          syncLocalPluginConfigs({ rootDir: this.rootDir });
+        }
+      } catch {
+        // Don't fail project install if global ~/.gemini is read-only
+      }
+    }
+
+    return {
+      slug: proj.slug,
+      rootPath: proj.rootPath,
+      written,
+      globalMcpPath,
+      antigravityHooksPath,
+      agentsRulePath,
+    };
   }
 
   getStats() {

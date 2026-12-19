@@ -8,7 +8,7 @@ const { BrainEngine } = require('./brain');
 function notifyLocalUi(payload) {
   try {
     const body = JSON.stringify(payload || { type: 'mcp-update' });
-    const port = Number(process.env.PORT || 3847);
+    const port = Number(process.env.OMNIBASE_PORT || process.env.PORT || 3847);
     const req = http.request({
       hostname: '127.0.0.1',
       port,
@@ -222,6 +222,17 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'code_reindex',
+    description: 'Kayıtlı kod projesindeki yeni, değişen veya silinen dosyaları anında delta-indeksler ve güncel dosya/sembol istatistiklerini döndürür.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Kod projesi slug adı' },
+        cwd: { type: 'string', description: 'Çalışma klasörü yolu (opsiyonel)' },
+      },
+    },
+  },
 ];
 
 const MCP_RESOURCES = [
@@ -401,6 +412,8 @@ function handleMcpJsonRpc(brain, req) {
           maxTokens: args.maxTokens,
           query: args.query || '',
           mode: args.mode || 'session',
+          refresh: Boolean(args.refresh),
+          autoRefresh: true,
         });
         if (!brief) {
           const all = brain.listCodeProjects().map((p) => `${p.slug} (${p.rootPath})`);
@@ -414,6 +427,9 @@ function handleMcpJsonRpc(brain, req) {
               }],
             },
           };
+        }
+        if (brief.refreshed) {
+          notifyLocalUi({ type: 'code-index', project: brief.project.slug, source: 'mcp' });
         }
         return {
           jsonrpc: '2.0',
@@ -429,7 +445,11 @@ function handleMcpJsonRpc(brain, req) {
 
       if (toolName === 'code_search_symbols') {
         const key = args.project || args.cwd || process.cwd();
-        const hits = brain.searchCodeFiles(key, args.query || '', args.limit || 8);
+        const refreshRes = brain.refreshCodeProjectIfStale(key, { force: Boolean(args.refresh) });
+        if (refreshRes && refreshRes.changed) {
+          notifyLocalUi({ type: 'code-index', project: refreshRes.slug, source: 'mcp' });
+        }
+        const hits = brain.searchCodeFiles(key, args.query || '', args.limit || 8, { autoRefresh: false });
         const compact = hits.map((f) => ({
           relPath: f.relPath,
           lineCount: f.lineCount,
@@ -440,6 +460,25 @@ function handleMcpJsonRpc(brain, req) {
           jsonrpc: '2.0',
           id,
           result: { content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }] },
+        };
+      }
+
+      if (toolName === 'code_reindex') {
+        const key = args.project || args.cwd || process.cwd();
+        const proj = brain.resolveCodeProject(key);
+        if (!proj) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32004, message: `Kod projesi bulunamadı: ${key}` },
+          };
+        }
+        const stats = brain.indexCodeProject(proj.slug);
+        notifyLocalUi({ type: 'code-index', project: proj.slug, source: 'mcp' });
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: JSON.stringify(stats, null, 2) }] },
         };
       }
 
@@ -630,7 +669,9 @@ function handleMcpJsonRpc(brain, req) {
 }
 
 function startStdioMcpServer() {
-  const rootDir = path.resolve(__dirname, '..');
+  const rootDir = process.env.OMNIBASE_ROOT
+    ? path.resolve(process.env.OMNIBASE_ROOT)
+    : path.resolve(__dirname, '..');
   const brain = new BrainEngine({ rootDir });
   brain.init();
   brain.startWatcher();

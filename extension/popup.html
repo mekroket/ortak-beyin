@@ -6,19 +6,19 @@
   <style>
     * { box-sizing: border-box; }
     body {
-      width: 320px;
+      width: 348px;
       margin: 0;
-      padding: 14px;
+      padding: 13px;
       background: #141413;
       color: #ecece9;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
-      font-size: 13px;
+      font-size: 12.5px;
     }
     .top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .brand {
       display: flex;
@@ -42,44 +42,138 @@
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 6px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .stat {
       background: #191918;
       border: 1px solid rgba(255,255,255,0.085);
       border-radius: 7px;
-      padding: 8px 6px;
+      padding: 7px 6px;
       text-align: center;
     }
-    .stat b { display: block; font-size: 15px; color: #ecece9; }
-    .stat span { font-size: 11px; color: #9a9a94; }
+    .stat b { display: block; font-size: 14.5px; color: #ecece9; }
+    .stat span { font-size: 10.5px; color: #9a9a94; }
+    .card {
+      background: #191918;
+      border: 1px solid rgba(255,255,255,0.085);
+      border-radius: 8px;
+      padding: 9px 10px;
+      margin-bottom: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #b5b5ae;
+    }
+    .muted {
+      font-size: 11px;
+      color: #9a9a94;
+      line-height: 1.35;
+    }
+    .platform-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 7px;
+      background: #141413;
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 6px;
+    }
+    .platform-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .platform-name {
+      font-weight: 600;
+      font-size: 12px;
+      color: #ecece9;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .platform-count {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: #9a9a94;
+    }
+    .platform-meta {
+      font-size: 10.5px;
+      color: #8c8c85;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btn-mini {
+      width: auto;
+      padding: 4px 8px;
+      font-size: 11px;
+      border-radius: 5px;
+      background: #232320;
+      color: #ecece9;
+      border: 1px solid rgba(255,255,255,0.1);
+      flex-shrink: 0;
+    }
+    .btn-mini:hover { background: #2d2d29; }
+    .schedule-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .chk-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #d6d6cf;
+      cursor: pointer;
+    }
+    .chk-label input {
+      width: auto;
+      margin: 0;
+    }
+    .interval-select {
+      width: auto;
+      padding: 3px 6px;
+      font-size: 11px;
+    }
     .tab-actions {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      padding-bottom: 10px;
-      margin-bottom: 10px;
-      border-bottom: 1px solid rgba(255,255,255,0.085);
+      margin-bottom: 9px;
     }
     .tab-hint {
       font-size: 11px;
       color: #9a9a94;
-      margin-bottom: 2px;
     }
     .form {
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 6px;
       margin-bottom: 8px;
     }
     select, input {
       width: 100%;
-      background: #191918;
+      background: #141413;
       color: #ecece9;
       border: 1px solid rgba(255,255,255,0.1);
       border-radius: 6px;
       padding: 6px 8px;
-      font-size: 12.5px;
+      font-size: 12px;
       font-family: inherit;
     }
     select:focus, input:focus {
@@ -92,7 +186,7 @@
       border-radius: 6px;
       padding: 7px 10px;
       font-weight: 600;
-      font-size: 12.5px;
+      font-size: 12px;
       font-family: inherit;
       cursor: pointer;
     }
@@ -102,22 +196,28 @@
     }
     .btn-primary:hover { opacity: 0.9; }
     .btn-secondary {
-      background: #1f1f1d;
+      background: #232320;
       color: #ecece9;
       border: 1px solid rgba(255,255,255,0.1);
       font-weight: 500;
     }
-    .btn-secondary:hover { background: #262624; }
+    .btn-secondary:hover { background: #2c2c28; }
     .btn-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 6px;
     }
+    .btn-row-wide {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 6px;
+    }
     #msg {
-      font-size: 11.5px;
+      font-size: 11px;
       color: #34a853;
-      min-height: 16px;
-      margin-top: 7px;
+      min-height: 15px;
+      margin-top: 6px;
+      line-height: 1.35;
     }
     #msg.err { color: #e05252; }
   </style>
@@ -135,6 +235,71 @@
     <div class="stat"><b id="st-notes">-</b><span>Not</span></div>
     <div class="stat"><b id="st-chats">-</b><span>Sohbet</span></div>
     <div class="stat"><b id="st-facts">-</b><span>Hafıza</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <span class="card-title">Google Hesabı &amp; Bulut Kasa</span>
+      <span class="muted" id="google-status-tag">Kontrol...</span>
+    </div>
+    <div class="muted" id="google-account-text">Google hesabı bağlantısı kontrol ediliyor...</div>
+    <button class="btn-primary" id="btn-google-sync">Google Hesabını Bağla &amp; Verileri Çek</button>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <span class="card-title">Otomatik Sohbet Geçmişi</span>
+      <span class="muted" id="queue-badge"></span>
+    </div>
+
+    <div class="platform-row">
+      <div class="platform-info">
+        <div class="platform-name">ChatGPT <span class="platform-count" id="cnt-chatgpt">0</span></div>
+        <div class="platform-meta" id="meta-chatgpt">Hazır</div>
+      </div>
+      <button class="btn-mini" id="btn-sync-chatgpt">Çek</button>
+    </div>
+
+    <div class="platform-row">
+      <div class="platform-info">
+        <div class="platform-name">Claude <span class="platform-count" id="cnt-claude">0</span></div>
+        <div class="platform-meta" id="meta-claude">Hazır</div>
+      </div>
+      <button class="btn-mini" id="btn-sync-claude">Çek</button>
+    </div>
+
+    <div class="platform-row">
+      <div class="platform-info">
+        <div class="platform-name">Gemini <span class="platform-count" id="cnt-gemini">0</span></div>
+        <div class="platform-meta" id="meta-gemini">Hazır</div>
+      </div>
+      <button class="btn-mini" id="btn-sync-gemini">Çek</button>
+    </div>
+
+    <div class="btn-row-wide">
+      <button class="btn-primary" id="btn-sync-all">Tüm Geçmişi Çek (3 Platform)</button>
+      <button class="btn-secondary" id="btn-sync-stop">Durdur</button>
+    </div>
+
+    <div class="schedule-row">
+      <label class="chk-label">
+        <input type="checkbox" id="chk-periodic" checked />
+        <span>Düzenli Otomatik Senkron</span>
+      </label>
+      <select id="sel-interval" class="interval-select" aria-label="Senkron Aralığı">
+        <option value="5">5 dk</option>
+        <option value="15" selected>15 dk</option>
+        <option value="30">30 dk</option>
+        <option value="60">60 dk</option>
+      </select>
+    </div>
+
+    <div class="schedule-row">
+      <label class="chk-label">
+        <input type="checkbox" id="chk-auto-enrich" checked />
+        <span>Prompta Otomatik Hafıza Ekle</span>
+      </label>
+    </div>
   </div>
 
   <div class="tab-actions">

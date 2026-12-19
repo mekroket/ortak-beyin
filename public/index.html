@@ -56,6 +56,11 @@
           <span class="nav-label">Kod Projeleri</span>
           <span class="nav-count" id="nav-badge-code">0</span>
         </button>
+        <button class="nav-item" data-view="datasets">
+          <span data-icon="database" data-size="15"></span>
+          <span class="nav-label">Veri Setleri</span>
+          <span class="nav-count" id="nav-badge-datasets">6</span>
+        </button>
       </nav>
 
       <div class="sidebar-scroll">
@@ -521,7 +526,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2>Tek Tıkla Bu Kod Projesine Kur</h2>
-                          <p class="muted-xs">Proje klasörüne mevcut ayarları bozmadan <code>.mcp.json</code>, Claude Code <code>.claude/settings.local.json</code> (SessionStart + PreCompact hook) ve Antigravity <code>.agents/skills/omnibase-code-memory/SKILL.md</code> ekler.</p>
+                          <p class="muted-xs">Mevcut ayarları bozmadan proje klasörüne <code>.mcp.json</code>, <code>.claude/settings.local.json</code>, Antigravity <code>.agents/hooks.json</code> (SessionStart + PreInvocation + PostToolUse canlı indeks), <code>AGENTS.md</code>, <code>.agents/skills/omnibase-code-memory/SKILL.md</code> ve Antigravity global <code>~/.gemini/config/mcp_config.json</code> kaydını ekler.</p>
                         </div>
                       </div>
                       <div class="inline-row">
@@ -579,6 +584,105 @@
           </div>
         </section>
 
+        <!-- View 5b: Structured Datasets Hub (Hugging Face-style Data Warehouse) -->
+        <section id="view-datasets" class="view">
+          <div class="datasets-layout">
+            <div class="datasets-list-pane">
+              <div class="pane-head-row">
+                <div>
+                  <h2>Veri Merkezi</h2>
+                  <p class="muted-xs">Ayrıştırılmış veri setleri &amp; kişisel depo</p>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-ds-new">+ Yeni</button>
+              </div>
+
+              <div class="ds-bulk-exports">
+                <button type="button" class="btn btn-sm" id="btn-ds-export-all-xlsx">
+                  <span data-icon="download" data-size="13"></span>
+                  <span>Tümünü Excel (.xlsx)</span>
+                </button>
+                <button type="button" class="btn btn-sm" id="btn-ds-export-all-sql">
+                  <span data-icon="database" data-size="13"></span>
+                  <span>Tümünü SQL (.sql)</span>
+                </button>
+              </div>
+
+              <div id="datasets-catalog-list" class="datasets-catalog-list"></div>
+            </div>
+
+            <div class="datasets-viewer-pane">
+              <div class="ds-viewer-head">
+                <div>
+                  <div class="ds-title-row">
+                    <h1 id="ds-title">Veri Seti</h1>
+                    <span id="ds-meta-badges" class="ds-meta-badges"></span>
+                  </div>
+                  <p id="ds-desc" class="muted"></p>
+                </div>
+                <div class="ds-head-actions">
+                  <button type="button" class="btn btn-sm" id="btn-ds-snapshot">Filtreyi Kaydet</button>
+                  <button type="button" class="btn btn-sm danger-btn hidden" id="btn-ds-delete">Sil</button>
+                </div>
+              </div>
+
+              <div id="ds-schema-pills" class="ds-schema-pills"></div>
+
+              <div class="ds-toolbar">
+                <div class="ds-filter-group">
+                  <input id="ds-search" type="search" placeholder="Satırlarda ara..." />
+                  <select id="ds-filter-source" class="styled-select" aria-label="Kaynak Filtresi">
+                    <option value="all">Tüm Kaynaklar</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="claude">Claude</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="manual">Manuel</option>
+                  </select>
+                  <select id="ds-filter-project" class="styled-select" aria-label="Proje Filtresi">
+                    <option value="all">Tüm Projeler</option>
+                  </select>
+                  <label class="inline-check">
+                    <input id="ds-mask-secrets" type="checkbox" checked />
+                    <span>Gizli verileri maskele</span>
+                  </label>
+                </div>
+
+                <div class="ds-export-group">
+                  <select id="ds-sql-dialect" class="styled-select" aria-label="SQL Lehçesi">
+                    <option value="sqlite">SQLite SQL</option>
+                    <option value="mysql">MySQL SQL</option>
+                    <option value="postgres">PostgreSQL SQL</option>
+                  </select>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-ds-xlsx">Excel (.xlsx)</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-csv">CSV</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-sql">SQL (.sql)</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-jsonl">JSONL</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-json">JSON</button>
+                </div>
+              </div>
+
+              <div class="ds-table-wrap">
+                <table class="ds-table">
+                  <thead id="ds-table-head"></thead>
+                  <tbody id="ds-table-body"></tbody>
+                </table>
+              </div>
+
+              <div class="ds-pagination">
+                <span id="ds-page-info" class="muted-xs">0 satır</span>
+                <div class="ds-page-controls">
+                  <select id="ds-page-size" class="styled-select" aria-label="Sayfa Boyutu">
+                    <option value="25">25 satır</option>
+                    <option value="50" selected>50 satır</option>
+                    <option value="100">100 satır</option>
+                  </select>
+                  <button type="button" class="btn btn-sm" id="btn-ds-prev">Önceki</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-next">Sonraki</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- View 6: AI Connections & Desktop App Settings -->
         <section id="view-connect" class="view">
           <div class="settings-scroll">
@@ -615,6 +719,20 @@
                 <button class="btn btn-sm" id="btn-cloud-pull">Buluttan Çek</button>
               </div>
               <div id="cloud-sync-status" class="status-text"></div>
+            </div>
+
+            <div class="settings-section">
+              <div class="section-head-row">
+                <div>
+                  <h2>Otomatik Sohbet Senkronu (ChatGPT · Claude · Gemini)</h2>
+                  <p class="muted">Tarayıcı eklentisi (v2.0) açık oturumlarındaki tüm geçmiş ve yeni sohbetleri düzenli aralıklarla yerel belleğine ve bağlı Google bulut kasana aktarır.</p>
+                </div>
+                <button class="btn btn-sm" id="btn-refresh-sync-sources">Durumu Yenile</button>
+              </div>
+              <div id="sync-sources-list" class="kv-grid">
+                <span class="muted">Yükleniyor...</span>
+                <span></span>
+              </div>
             </div>
 
             <div class="settings-section">

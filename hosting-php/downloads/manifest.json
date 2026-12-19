@@ -1,19 +1,19 @@
 {
   "version": "1.0.0",
-  "builtAt": "2026-12-18T18:38:29.395Z",
+  "builtAt": "2026-12-19T16:38:17.208Z",
   "platforms": {
     "windows": {
       "filename": "OmniBase-Windows.zip",
-      "bytes": 186534,
-      "fileCount": 59,
-      "sha256": "ef67c0ff33c8c44c8763244056206a6c48d69fb1b47fec3863e2fdf58ae37007",
+      "bytes": 239547,
+      "fileCount": 61,
+      "sha256": "20814987ebc06f79673f86130649df952ea5de46b7d55e6accfd7a5e684e23d1",
       "downloadPath": "/indir/windows"
     },
     "mac": {
       "filename": "OmniBase-macOS.zip",
-      "bytes": 182841,
-      "fileCount": 56,
-      "sha256": "4e65906ad3326bfae6a0dbf185d8ef2dd38c0e11237aeb492aef9ee9310eeaf6",
+      "bytes": 235846,
+      "fileCount": 58,
+      "sha256": "877f66ec4c3c3814110c44eb59036530d1ff2b8c6c941f9ce261dafc9789eb77",
       "downloadPath": "/indir/mac"
     }
   }
