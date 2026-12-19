@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>OmniBase — Tüm Yapay Zekaların İçin Tek Kalıcı Beyin</title>
-  <meta name="description" content="ChatGPT, Gemini, Claude, Claude Code ve Antigravity için yerel öncelikli, Obsidian uyumlu ve bulut senkronlu kişisel hafıza sistemi." />
+  <title data-i18n="meta.title">OmniBase — One Persistent Brain for All Your AIs</title>
+  <meta name="description" data-i18n-attr="content:meta.desc" content="A local-first, Obsidian-compatible, cloud-synced personal memory system for ChatGPT, Gemini, Claude, Claude Code and Antigravity." />
   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -22,28 +22,29 @@
         <img src="/icon.svg" alt="OmniBase" width="24" height="24" />
         <span>OmniBase</span>
       </a>
-      <nav class="nav-links" aria-label="Ana Menü">
-        <a href="#ozellikler">Özellikler</a>
-        <a href="#indir">Masaüstü İndir</a>
-        <a href="#guvenlik">Güvenlik</a>
+      <nav class="nav-links" aria-label="Main menu" data-i18n-attr="aria-label:nav.aria">
+        <a href="#ozellikler" data-i18n="nav.features">Features</a>
+        <a href="#indir" data-i18n="nav.download">Download Desktop</a>
+        <a href="#guvenlik" data-i18n="nav.security">Security</a>
       </nav>
       <div class="nav-actions">
-        <button id="btn-nav-auth" class="nav-cta">Başla</button>
+        <button id="btn-lang" class="nav-lang" type="button" lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+        <button id="btn-nav-auth" class="nav-cta">Get Started</button>
       </div>
     </header>
 
     <div class="hero-content">
-      <div class="hero-pill">OmniBase 2.0 · Yerel &amp; Bulut Ortak Hafıza &rarr;</div>
-      <h1 class="hero-title">Tüm Yapay Zekaların İçin<br />Tek Bir Kalıcı Beyin</h1>
-      <p class="hero-sub">ChatGPT, Gemini, Claude ve kod editörlerinin öğrendiği her şeyi kendi bilgisayarında sakla; şifreli bulut yedeğinle telefondan her yerden eriş.</p>
+      <div class="hero-pill" data-i18n="hero.pill">OmniBase 2.0 · Local &amp; Cloud Shared Memory &rarr;</div>
+      <h1 class="hero-title" data-i18n="hero.title">One Persistent Brain<br />for All Your AIs</h1>
+      <p class="hero-sub" data-i18n="hero.sub">Keep everything ChatGPT, Gemini, Claude and your code editors learn on your own computer, and reach it from your phone anywhere with an encrypted cloud backup.</p>
       <div class="hero-ctas">
-        <button id="btn-hero-start" class="cta-dark">Ücretsiz Başla</button>
-        <a id="btn-hero-download" href="#indir" class="cta-light">Bilgisayarına İndir</a>
+        <button id="btn-hero-start" class="cta-dark">Start for Free</button>
+        <a id="btn-hero-download" href="#indir" class="cta-light">Download to Your Computer</a>
       </div>
-      <div class="hero-trust">Yerel öncelikli · Obsidian uyumlu · Google ile tek tıkla giriş</div>
+      <div class="hero-trust" data-i18n="hero.trust">Local-first · Obsidian compatible · One-click Google sign-in</div>
     </div>
 
-    <div class="hero-logos" aria-label="Desteklenen Platformlar">
+    <div class="hero-logos" aria-label="Supported platforms" data-i18n-attr="aria-label:hero.logosAria">
       <div class="hero-logo-item">
         <img src="/logos/chatgpt.svg" alt="ChatGPT" width="20" height="20" />
         <span>ChatGPT</span>
@@ -75,8 +76,8 @@
   <section id="ozellikler" class="section-dark">
     <div class="container">
       <div class="section-header">
-        <h2 class="serif-title">Hız ve Gizlilik İçin<br />Tasarlanan Zeka.</h2>
-        <p class="section-sub">Otomasyonun ötesine geçen çapraz AI hafızası, token dostu kod belleği ve her cihazdan anında erişim — tek bir sade kasada.</p>
+        <h2 class="serif-title" data-i18n="feat.title">Intelligence Designed<br />for Speed and Privacy.</h2>
+        <p class="section-sub" data-i18n="feat.sub">Cross-AI memory that goes beyond automation, token-friendly code memory and instant access from any device — in one simple vault.</p>
       </div>
 
       <!-- Top 3-Column Bento Grid -->
@@ -85,37 +86,37 @@
           <div class="bento-visual">
             <div class="mini-kpi-grid">
               <div class="mini-kpi">
-                <div class="mini-kpi-label">Kayıtlı Not</div>
+                <div class="mini-kpi-label" data-i18n="kpi.notes">Saved Notes</div>
                 <div class="mini-kpi-val">1,240</div>
                 <div class="mini-kpi-tag green">Obsidian .md</div>
               </div>
               <div class="mini-kpi">
-                <div class="mini-kpi-label">Öğrenilen Bilgi</div>
+                <div class="mini-kpi-label" data-i18n="kpi.facts">Learned Facts</div>
                 <div class="mini-kpi-val">482</div>
-                <div class="mini-kpi-tag blue">3 AI Kaynağı</div>
+                <div class="mini-kpi-tag blue" data-i18n="kpi.sources">3 AI Sources</div>
               </div>
               <div class="mini-kpi">
-                <div class="mini-kpi-label">Bağlam Tasarrufu</div>
+                <div class="mini-kpi-label" data-i18n="kpi.context">Context Saved</div>
                 <div class="mini-kpi-val">94.8%</div>
-                <div class="mini-kpi-tag green">Düşük Token</div>
+                <div class="mini-kpi-tag green" data-i18n="kpi.lowToken">Low Token</div>
               </div>
               <div class="mini-kpi">
-                <div class="mini-kpi-label">Senkron Hızı</div>
+                <div class="mini-kpi-label" data-i18n="kpi.sync">Sync Speed</div>
                 <div class="mini-kpi-val">180ms</div>
                 <div class="mini-kpi-tag neutral">HTTPS + TLS</div>
               </div>
             </div>
           </div>
-          <h3>Çapraz AI Ortak Hafızası</h3>
-          <p>ChatGPT, Gemini ve Claude sohbetlerinde öğrendiklerin tek merkezde toplanır; her yeni sohbette kendini tekrar etmezsin.</p>
+          <h3 data-i18n="card1.title">Cross-AI Shared Memory</h3>
+          <p data-i18n="card1.desc">What you teach ChatGPT, Gemini and Claude is gathered in one place, so you never have to repeat yourself in a new chat.</p>
         </article>
 
         <article class="bento-card">
           <div class="bento-visual">
             <div class="mini-chart">
               <div class="mini-chart-head">
-                <span class="mini-chip">Kod Belleği</span>
-                <span class="mini-val-sm">-95% Token</span>
+                <span class="mini-chip" data-i18n="chip.code">Code Memory</span>
+                <span class="mini-val-sm" data-i18n="chip.tokens">-95% Tokens</span>
               </div>
               <svg viewBox="0 0 260 92" class="mini-svg" aria-hidden="true">
                 <defs>
@@ -130,8 +131,8 @@
               </svg>
             </div>
           </div>
-          <h3>Token Dostu Kod Projeleri</h3>
-          <p>Claude Code ve Antigravity için 3 katmanlı yerel kod haritası, mimari kararlar ve otomatik bağlam daralması checkpointleri.</p>
+          <h3 data-i18n="card2.title">Token-Friendly Code Projects</h3>
+          <p data-i18n="card2.desc">A 3-layer local code map, architecture decisions and automatic context-compaction checkpoints for Claude Code and Antigravity.</p>
         </article>
 
         <article class="bento-card">
@@ -140,28 +141,28 @@
               <div class="mini-feed-row">
                 <span class="dot green"></span>
                 <div>
-                  <div class="mini-feed-title">Mimari Karar Kaydedildi</div>
-                  <div class="mini-feed-sub">Claude Code · HttpOnly cookie oturumu</div>
+                  <div class="mini-feed-title" data-i18n="feed1.title">Architecture Decision Saved</div>
+                  <div class="mini-feed-sub" data-i18n="feed1.sub">Claude Code · HttpOnly cookie session</div>
                 </div>
               </div>
               <div class="mini-feed-row">
                 <span class="dot blue"></span>
                 <div>
-                  <div class="mini-feed-title">Mobil Not Senkronlandı</div>
-                  <div class="mini-feed-sub">omnibase.com.tr &rarr; Yerel Obsidian Vault</div>
+                  <div class="mini-feed-title" data-i18n="feed2.title">Mobile Note Synced</div>
+                  <div class="mini-feed-sub" data-i18n="feed2.sub">omnibase.com.tr &rarr; Local Obsidian Vault</div>
                 </div>
               </div>
               <div class="mini-feed-row">
                 <span class="dot amber"></span>
                 <div>
-                  <div class="mini-feed-title">ChatGPT Sohbeti İndekslendi</div>
-                  <div class="mini-feed-sub">Proje otomatik eşleştirildi</div>
+                  <div class="mini-feed-title" data-i18n="feed3.title">ChatGPT Chat Indexed</div>
+                  <div class="mini-feed-sub" data-i18n="feed3.sub">Project matched automatically</div>
                 </div>
               </div>
             </div>
           </div>
-          <h3>Obsidian Uyumlu Canlı Kasa</h3>
-          <p>Tüm notların standart Markdown, wikilink ve etiketlerle kendi diskinde tutulur; dilediğin an Obsidian ile de açabilirsin.</p>
+          <h3 data-i18n="card3.title">Obsidian-Compatible Live Vault</h3>
+          <p data-i18n="card3.desc">All your notes live on your own disk as standard Markdown with wikilinks and tags; open them in Obsidian whenever you like.</p>
         </article>
       </div>
 
@@ -171,36 +172,36 @@
           <div class="bento-visual tall">
             <div class="sync-diagram">
               <div class="sync-node">
-                <div class="sync-node-title">Bilgisayarın (Lokal)</div>
-                <div class="sync-node-sub">SQLite + Vault + MCP + Eklenti</div>
+                <div class="sync-node-title" data-i18n="sync.local">Your Computer (Local)</div>
+                <div class="sync-node-sub" data-i18n="sync.localSub">SQLite + Vault + MCP + Extension</div>
               </div>
               <div class="sync-line">&harr; HTTPS Bearer Sync &harr;</div>
               <div class="sync-node accent">
                 <div class="sync-node-title">omnibase.com.tr</div>
-                <div class="sync-node-sub">Kişisel İzole Bulut Kasan</div>
+                <div class="sync-node-sub" data-i18n="sync.cloudSub">Your Private, Isolated Cloud Vault</div>
               </div>
-              <div class="sync-line">&harr; Mobil PWA &harr;</div>
+              <div class="sync-line" data-i18n="sync.mobile">&harr; Mobile PWA &harr;</div>
               <div class="sync-node">
-                <div class="sync-node-title">Telefon &amp; Web</div>
-                <div class="sync-node-sub">iOS / Android Ana Ekran</div>
+                <div class="sync-node-title" data-i18n="sync.phone">Phone &amp; Web</div>
+                <div class="sync-node-sub" data-i18n="sync.phoneSub">iOS / Android Home Screen</div>
               </div>
             </div>
           </div>
-          <h3>Yerelde Hızlı, Bulutta Her Yerden Erişilebilir</h3>
-          <p>Bilgisayarında sıfır gecikmeyle ve internetsiz çalış; değişikliklerin şifreli kanaldan kendi hesabına yedeklensin, telefondan eklediklerin bilgisayarına geri çekilsin.</p>
+          <h3 data-i18n="card4.title">Fast Locally, Reachable Anywhere in the Cloud</h3>
+          <p data-i18n="card4.desc">Work offline with zero latency on your computer; your changes are backed up to your own account over an encrypted channel, and what you add on your phone is pulled back to your computer.</p>
         </article>
 
         <article class="bento-card wide">
           <div class="bento-visual tall">
             <div class="sec-grid-preview">
-              <div class="sec-pill-row"><span>Google OAuth 2.0</span><strong>Aktif</strong></div>
-              <div class="sec-pill-row"><span>Kullanıcı İzolasyonu</span><strong>%100 Özel Kasa</strong></div>
-              <div class="sec-pill-row"><span>Oturum Güvenliği</span><strong>HttpOnly · CSRF · İptal</strong></div>
-              <div class="sec-pill-row"><span>Brute-Force Koruması</span><strong>5 Hata / 15 dk Kilit</strong></div>
+              <div class="sec-pill-row"><span>Google OAuth 2.0</span><strong data-i18n="sec.active">Active</strong></div>
+              <div class="sec-pill-row"><span data-i18n="sec.isolation">User Isolation</span><strong data-i18n="sec.private">100% Private Vault</strong></div>
+              <div class="sec-pill-row"><span data-i18n="sec.session">Session Security</span><strong data-i18n="sec.sessionVal">HttpOnly · CSRF · Revocation</strong></div>
+              <div class="sec-pill-row"><span data-i18n="sec.brute">Brute-Force Protection</span><strong data-i18n="sec.bruteVal">5 Failures / 15 min Lockout</strong></div>
             </div>
           </div>
-          <h3>Kurumsal Siber Güvenlik &amp; Özel Hesap İzolasyonu</h3>
-          <p>Her kullanıcının verisi kendi hesabına izole edilir. Google ile tek tıkla giriş, Bcrypt şifreleme, aktif cihaz yönetimi ve kişisel Sync Token yenileme dahildir.</p>
+          <h3 data-i18n="card5.title">Enterprise-Grade Security &amp; Private Account Isolation</h3>
+          <p data-i18n="card5.desc">Every user's data is isolated in their own account. One-click Google sign-in, Bcrypt password hashing, active device management and personal Sync Token rotation are included.</p>
         </article>
       </div>
     </div>
@@ -212,13 +213,13 @@
       <div class="download-box">
         <div class="download-left">
           <div class="download-head-row">
-            <div class="eyebrow">MASAÜSTÜ UYGULAMASI</div>
+            <div class="eyebrow" data-i18n="dl.eyebrow">DESKTOP APP</div>
             <span id="os-detected-pill" class="os-pill hidden"></span>
           </div>
-          <h2 class="serif-title left">Bilgisayarına İndir,<br />Kendi Hesabınla Eşleştir.</h2>
-          <p class="section-sub left">Lokal OmniBase bilgisayarında ücretsiz ve sıfır bağımlılıkla çalışır. Hesabına bağlandığında tüm notların ve yapay zeka hafızan bulut kasanla senkronlanır.</p>
+          <h2 class="serif-title left" data-i18n="dl.title">Download to Your Computer,<br />Pair It with Your Account.</h2>
+          <p class="section-sub left" data-i18n="dl.sub">Local OmniBase runs on your computer for free with zero dependencies. Once you connect your account, all your notes and AI memory sync with your cloud vault.</p>
 
-          <div class="os-switcher" role="tablist" aria-label="İşletim Sistemi Seçimi">
+          <div class="os-switcher" role="tablist" aria-label="Operating system" data-i18n-attr="aria-label:dl.osAria">
             <button type="button" id="os-tab-windows" class="os-tab" role="tab" aria-selected="false" data-os="windows">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5 10.8 2.3v8.9H2V3.5zm9.9-1.3L22 .8v10.4H11.9V2.2zM2 12.6h8.8v8.9L2 20.3v-7.7zm9.9 0H22v10.6l-10.1-1.4v-9.2z"/></svg>
               <span>Windows</span>
@@ -231,39 +232,39 @@
 
           <div class="download-actions">
             <a id="btn-os-download" href="/indir/windows" download="OmniBase-Windows.zip" class="cta-light cta-download">
-              <span id="btn-os-download-label">Windows için İndir (.zip)</span>
+              <span id="btn-os-download-label">Download for Windows (.zip)</span>
             </a>
-            <button id="btn-download-start" class="cta-outline">Hesap Aç ve Token Al</button>
+            <button id="btn-download-start" class="cta-outline" data-i18n="dl.start">Create Account &amp; Get Token</button>
           </div>
 
           <div class="download-meta">
             <span id="download-file-meta">OmniBase-Windows.zip · Node.js 22.13+</span>
             <span class="meta-sep">·</span>
-            <a id="btn-alt-os-download" href="/indir/mac" download="OmniBase-macOS.zip" class="alt-os-link">macOS için İndir (.zip)</a>
+            <a id="btn-alt-os-download" href="/indir/mac" download="OmniBase-macOS.zip" class="alt-os-link">Download for macOS (.zip)</a>
           </div>
-          <p id="download-mobile-note" class="download-mobile-note hidden">Telefondan bağlanıyorsun — tarayıcıdan Web &amp; Mobil PWA kullanabilir veya bilgisayarın için yukarıdan Windows / macOS paketini indirebilirsin.</p>
+          <p id="download-mobile-note" class="download-mobile-note hidden" data-i18n="dl.mobileNote">You're on a phone — use the Web &amp; Mobile PWA in your browser, or download the Windows / macOS package above for your computer.</p>
         </div>
 
         <div class="download-steps">
           <div class="step-row">
             <span class="step-num">01</span>
             <div>
-              <strong id="step-1-title">İndir &amp; Başlat</strong>
-              <p id="step-1-desc"><code>OmniBase-Windows.zip</code> dosyasını çıkar ve <code>Baslat-Ortak-Beyin.bat</code> dosyasına çift tıkla; <code>http://127.0.0.1:3847</code> anında açılır.</p>
+              <strong id="step-1-title">Download &amp; Launch</strong>
+              <p id="step-1-desc">Extract <code>OmniBase-Windows.zip</code> and double-click <code>Baslat-Ortak-Beyin.bat</code>; <code>http://127.0.0.1:3847</code> opens instantly.</p>
             </div>
           </div>
           <div class="step-row">
             <span class="step-num">02</span>
             <div>
-              <strong id="step-2-title">Hesabına Giriş Yap</strong>
-              <p id="step-2-desc"><code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.</p>
+              <strong id="step-2-title">Sign In to Your Account</strong>
+              <p id="step-2-desc">Create your personal vault at <code>omnibase.com.tr</code> with Google or email.</p>
             </div>
           </div>
           <div class="step-row">
             <span class="step-num">03</span>
             <div>
-              <strong id="step-3-title">Google ile Tek Tıkla Eşleştir</strong>
-              <p id="step-3-desc">Lokal uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat.bat</code> ile açılışta otomatik çalıştır.</p>
+              <strong id="step-3-title">Pair with One Click via Google</strong>
+              <p id="step-3-desc">In the local app, open the <strong>Bağlantı</strong> (Connection) tab and click <strong>Google ile Hesabını Bağla</strong> (Connect Your Account with Google). Optionally use <code>Arka-Plani-Otomatik-Baslat.bat</code> to run it automatically at startup.</p>
             </div>
           </div>
         </div>
@@ -279,15 +280,15 @@
             <img src="/icon.svg" alt="OmniBase" width="24" height="24" />
             <span>OmniBase</span>
           </a>
-          <p class="footer-tagline">Tüm yapay zeka sohbetlerini, notlarını ve kod belleğini tek bir güvenli kasada birleştirir.</p>
-          <div class="footer-socials" aria-label="Bağlantılar">
+          <p class="footer-tagline" data-i18n="footer.tagline">Brings all your AI chats, notes and code memory together in one secure vault.</p>
+          <div class="footer-socials" aria-label="Links" data-i18n-attr="aria-label:footer.linksAria">
             <a href="https://github.com/mekroket/ortak-beyin" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.8 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
             </a>
-            <a href="/app.html" title="Web Kasası" aria-label="Web Kasası">
+            <a href="/app.html" title="Web Vault" aria-label="Web Vault" data-i18n-attr="title:footer.webVault,aria-label:footer.webVault">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </a>
-            <a href="/gizlilik" title="Gizlilik ve Güvenlik" aria-label="Gizlilik">
+            <a href="/gizlilik" title="Privacy &amp; Security" aria-label="Privacy" data-i18n-attr="title:footer.privacyTitle,aria-label:footer.privacyAria">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </a>
           </div>
@@ -295,31 +296,31 @@
 
         <div class="footer-columns">
           <div class="footer-col">
-            <h4>Ürün</h4>
-            <a href="#ozellikler">Çapraz AI Hafızası</a>
-            <a href="#ozellikler">Kod Projeleri Belleği</a>
-            <a href="#indir">Masaüstü Uygulaması</a>
-            <a href="/app.html">Web &amp; Mobil PWA</a>
+            <h4 data-i18n="footer.product">Product</h4>
+            <a href="#ozellikler" data-i18n="footer.crossAi">Cross-AI Memory</a>
+            <a href="#ozellikler" data-i18n="footer.codeMem">Code Project Memory</a>
+            <a href="#indir" data-i18n="footer.desktop">Desktop App</a>
+            <a href="/app.html" data-i18n="footer.pwa">Web &amp; Mobile PWA</a>
           </div>
           <div class="footer-col">
-            <h4>Güvenlik</h4>
+            <h4 data-i18n="nav.security">Security</h4>
             <a href="#guvenlik">Google OAuth 2.0</a>
-            <a href="#guvenlik">İzole Kişisel Kasa</a>
-            <a href="/gizlilik">Gizlilik Politikası</a>
-            <a href="/kosullar">Kullanım Koşulları</a>
+            <a href="#guvenlik" data-i18n="footer.isolated">Isolated Personal Vault</a>
+            <a href="/gizlilik" data-i18n="footer.privacy">Privacy Policy</a>
+            <a href="/kosullar" data-i18n="footer.terms">Terms of Use</a>
           </div>
           <div class="footer-col">
-            <h4>Kaynaklar</h4>
-            <a href="https://github.com/mekroket/ortak-beyin" target="_blank" rel="noopener noreferrer">GitHub Deposu</a>
-            <a href="#indir">Kurulum Rehberi</a>
-            <a href="mailto:destek@omnibase.com.tr">İletişim &amp; Destek</a>
+            <h4 data-i18n="footer.resources">Resources</h4>
+            <a href="https://github.com/mekroket/ortak-beyin" target="_blank" rel="noopener noreferrer" data-i18n="footer.github">GitHub Repository</a>
+            <a href="#indir" data-i18n="footer.setup">Setup Guide</a>
+            <a href="mailto:destek@omnibase.com.tr" data-i18n="footer.contact">Contact &amp; Support</a>
           </div>
         </div>
       </div>
 
       <div class="footer-divider-bar">
-        <span>omnibase.com.tr · Yerel &amp; Bulut İkinci Beyin</span>
-        <span>OmniBase &copy; 2026. Tüm Hakları Saklıdır.</span>
+        <span data-i18n="footer.brandLine">omnibase.com.tr · Local &amp; Cloud Second Brain</span>
+        <span data-i18n="footer.copy">OmniBase &copy; 2026. All Rights Reserved.</span>
       </div>
     </div>
   </footer>
@@ -332,12 +333,12 @@
           <img src="/icon.svg" alt="" width="22" height="22" />
           <span>OmniBase</span>
         </div>
-        <button id="btn-modal-close" class="modal-close" aria-label="Kapat">&times;</button>
+        <button id="btn-modal-close" class="modal-close" aria-label="Close" data-i18n-attr="aria-label:modal.close">&times;</button>
       </div>
 
       <div class="auth-tabs">
-        <button id="tab-login" class="auth-tab active" type="button">Giriş Yap</button>
-        <button id="tab-register" class="auth-tab" type="button">Kayıt Ol</button>
+        <button id="tab-login" class="auth-tab active" type="button" data-i18n="modal.login">Sign In</button>
+        <button id="tab-register" class="auth-tab" type="button" data-i18n="modal.register">Sign Up</button>
       </div>
 
       <a id="btn-google-auth" href="/api.php?route=auth/google-start" class="google-btn">
@@ -347,26 +348,26 @@
           <path fill="#FBBC05" d="M5.28 14.29A7.22 7.22 0 0 1 4.9 12c0-.79.14-1.56.38-2.29V6.62H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.99-3.09z"/>
           <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.99 3.09c.95-2.84 3.6-4.96 6.72-4.96z"/>
         </svg>
-        <span>Google ile Devam Et</span>
+        <span data-i18n="modal.google">Continue with Google</span>
       </a>
 
-      <div class="auth-divider"><span>veya e-posta ile</span></div>
+      <div class="auth-divider"><span data-i18n="modal.or">or with email</span></div>
 
       <form id="auth-form" class="auth-form">
         <div id="field-name-wrap" class="field hidden">
-          <label for="input-name">Ad Soyad</label>
-          <input id="input-name" type="text" autocomplete="name" placeholder="Adın Soyadın" />
+          <label for="input-name" data-i18n="modal.name">Full Name</label>
+          <input id="input-name" type="text" autocomplete="name" placeholder="Your full name" data-i18n-attr="placeholder:modal.namePh" />
         </div>
         <div class="field">
-          <label for="input-email">E-posta</label>
-          <input id="input-email" type="email" autocomplete="email" placeholder="ornek@eposta.com" required />
+          <label for="input-email" data-i18n="modal.email">Email</label>
+          <input id="input-email" type="email" autocomplete="email" placeholder="you@example.com" data-i18n-attr="placeholder:modal.emailPh" required />
         </div>
         <div class="field">
-          <label for="input-password">Şifre</label>
-          <input id="input-password" type="password" autocomplete="current-password" placeholder="En az 8 karakter" required />
+          <label for="input-password" data-i18n="modal.password">Password</label>
+          <input id="input-password" type="password" autocomplete="current-password" placeholder="At least 8 characters" data-i18n-attr="placeholder:modal.passwordPh" required />
         </div>
         <div id="auth-error" class="auth-error hidden"></div>
-        <button id="btn-auth-submit" type="submit" class="cta-light full">Giriş Yap</button>
+        <button id="btn-auth-submit" type="submit" class="cta-light full">Sign In</button>
       </form>
     </div>
   </div>

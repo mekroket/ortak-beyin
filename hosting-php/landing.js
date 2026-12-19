@@ -9,40 +9,286 @@
 
   const el = (id) => document.getElementById(id);
 
+  // ---------------------------------------------------------------------------
+  // Language (default: English; the visitor's choice is remembered)
+  // ---------------------------------------------------------------------------
+  const LANG_STORAGE_KEY = 'omnibase-lang';
+  const SUPPORTED_LANGS = ['en', 'tr'];
+  const DEFAULT_LANG = 'en';
+
+  function readSavedLang() {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      return SUPPORTED_LANGS.includes(saved) ? saved : DEFAULT_LANG;
+    } catch {
+      return DEFAULT_LANG;
+    }
+  }
+
+  let lang = readSavedLang();
+
+  // Static page text. English comes from index.html itself; Turkish lives here.
+  const STATIC_TR = {
+    'meta.title': 'OmniBase — Tüm Yapay Zekaların İçin Tek Kalıcı Beyin',
+    'meta.desc': 'ChatGPT, Gemini, Claude, Claude Code ve Antigravity için yerel öncelikli, Obsidian uyumlu ve bulut senkronlu kişisel hafıza sistemi.',
+    'nav.aria': 'Ana Menü',
+    'nav.features': 'Özellikler',
+    'nav.download': 'Masaüstü İndir',
+    'nav.security': 'Güvenlik',
+    'hero.pill': 'OmniBase 2.0 · Yerel &amp; Bulut Ortak Hafıza &rarr;',
+    'hero.title': 'Tüm Yapay Zekaların İçin<br />Tek Bir Kalıcı Beyin',
+    'hero.sub': 'ChatGPT, Gemini, Claude ve kod editörlerinin öğrendiği her şeyi kendi bilgisayarında sakla; şifreli bulut yedeğinle telefondan her yerden eriş.',
+    'hero.trust': 'Yerel öncelikli · Obsidian uyumlu · Google ile tek tıkla giriş',
+    'hero.logosAria': 'Desteklenen Platformlar',
+    'feat.title': 'Hız ve Gizlilik İçin<br />Tasarlanan Zeka.',
+    'feat.sub': 'Otomasyonun ötesine geçen çapraz AI hafızası, token dostu kod belleği ve her cihazdan anında erişim — tek bir sade kasada.',
+    'kpi.notes': 'Kayıtlı Not',
+    'kpi.facts': 'Öğrenilen Bilgi',
+    'kpi.sources': '3 AI Kaynağı',
+    'kpi.context': 'Bağlam Tasarrufu',
+    'kpi.lowToken': 'Düşük Token',
+    'kpi.sync': 'Senkron Hızı',
+    'card1.title': 'Çapraz AI Ortak Hafızası',
+    'card1.desc': 'ChatGPT, Gemini ve Claude sohbetlerinde öğrendiklerin tek merkezde toplanır; her yeni sohbette kendini tekrar etmezsin.',
+    'chip.code': 'Kod Belleği',
+    'chip.tokens': '-95% Token',
+    'card2.title': 'Token Dostu Kod Projeleri',
+    'card2.desc': 'Claude Code ve Antigravity için 3 katmanlı yerel kod haritası, mimari kararlar ve otomatik bağlam daralması checkpointleri.',
+    'feed1.title': 'Mimari Karar Kaydedildi',
+    'feed1.sub': 'Claude Code · HttpOnly cookie oturumu',
+    'feed2.title': 'Mobil Not Senkronlandı',
+    'feed2.sub': 'omnibase.com.tr &rarr; Yerel Obsidian Vault',
+    'feed3.title': 'ChatGPT Sohbeti İndekslendi',
+    'feed3.sub': 'Proje otomatik eşleştirildi',
+    'card3.title': 'Obsidian Uyumlu Canlı Kasa',
+    'card3.desc': 'Tüm notların standart Markdown, wikilink ve etiketlerle kendi diskinde tutulur; dilediğin an Obsidian ile de açabilirsin.',
+    'sync.local': 'Bilgisayarın (Lokal)',
+    'sync.localSub': 'SQLite + Vault + MCP + Eklenti',
+    'sync.cloudSub': 'Kişisel İzole Bulut Kasan',
+    'sync.mobile': '&harr; Mobil PWA &harr;',
+    'sync.phone': 'Telefon &amp; Web',
+    'sync.phoneSub': 'iOS / Android Ana Ekran',
+    'card4.title': 'Yerelde Hızlı, Bulutta Her Yerden Erişilebilir',
+    'card4.desc': 'Bilgisayarında sıfır gecikmeyle ve internetsiz çalış; değişikliklerin şifreli kanaldan kendi hesabına yedeklensin, telefondan eklediklerin bilgisayarına geri çekilsin.',
+    'sec.active': 'Aktif',
+    'sec.isolation': 'Kullanıcı İzolasyonu',
+    'sec.private': '%100 Özel Kasa',
+    'sec.session': 'Oturum Güvenliği',
+    'sec.sessionVal': 'HttpOnly · CSRF · İptal',
+    'sec.brute': 'Brute-Force Koruması',
+    'sec.bruteVal': '5 Hata / 15 dk Kilit',
+    'card5.title': 'Kurumsal Siber Güvenlik &amp; Özel Hesap İzolasyonu',
+    'card5.desc': 'Her kullanıcının verisi kendi hesabına izole edilir. Google ile tek tıkla giriş, Bcrypt şifreleme, aktif cihaz yönetimi ve kişisel Sync Token yenileme dahildir.',
+    'dl.eyebrow': 'MASAÜSTÜ UYGULAMASI',
+    'dl.title': 'Bilgisayarına İndir,<br />Kendi Hesabınla Eşleştir.',
+    'dl.sub': 'Lokal OmniBase bilgisayarında ücretsiz ve sıfır bağımlılıkla çalışır. Hesabına bağlandığında tüm notların ve yapay zeka hafızan bulut kasanla senkronlanır.',
+    'dl.osAria': 'İşletim Sistemi Seçimi',
+    'dl.start': 'Hesap Aç ve Token Al',
+    'dl.mobileNote': 'Telefondan bağlanıyorsun — tarayıcıdan Web &amp; Mobil PWA kullanabilir veya bilgisayarın için yukarıdan Windows / macOS paketini indirebilirsin.',
+    'footer.tagline': 'Tüm yapay zeka sohbetlerini, notlarını ve kod belleğini tek bir güvenli kasada birleştirir.',
+    'footer.linksAria': 'Bağlantılar',
+    'footer.webVault': 'Web Kasası',
+    'footer.privacyTitle': 'Gizlilik ve Güvenlik',
+    'footer.privacyAria': 'Gizlilik',
+    'footer.product': 'Ürün',
+    'footer.crossAi': 'Çapraz AI Hafızası',
+    'footer.codeMem': 'Kod Projeleri Belleği',
+    'footer.desktop': 'Masaüstü Uygulaması',
+    'footer.pwa': 'Web &amp; Mobil PWA',
+    'footer.isolated': 'İzole Kişisel Kasa',
+    'footer.privacy': 'Gizlilik Politikası',
+    'footer.terms': 'Kullanım Koşulları',
+    'footer.resources': 'Kaynaklar',
+    'footer.github': 'GitHub Deposu',
+    'footer.setup': 'Kurulum Rehberi',
+    'footer.contact': 'İletişim &amp; Destek',
+    'footer.brandLine': 'omnibase.com.tr · Yerel &amp; Bulut İkinci Beyin',
+    'footer.copy': 'OmniBase &copy; 2026. Tüm Hakları Saklıdır.',
+    'modal.close': 'Kapat',
+    'modal.login': 'Giriş Yap',
+    'modal.register': 'Kayıt Ol',
+    'modal.google': 'Google ile Devam Et',
+    'modal.or': 'veya e-posta ile',
+    'modal.name': 'Ad Soyad',
+    'modal.namePh': 'Adın Soyadın',
+    'modal.email': 'E-posta',
+    'modal.emailPh': 'ornek@eposta.com',
+    'modal.password': 'Şifre',
+    'modal.passwordPh': 'En az 8 karakter',
+  };
+
+  // Text set from script (auth state, detected OS, download steps).
+  const STRINGS = {
+    en: {
+      navStart: 'Get Started',
+      navVault: 'Go to My Vault',
+      heroStart: 'Start for Free',
+      heroOpenVault: 'Open My Vault',
+      heroDownload: 'Download to Your Computer',
+      submitLogin: 'Sign In',
+      submitRegister: 'Create Free Account',
+      authFailed: 'Something went wrong',
+      langToggle: 'TR',
+      langToggleTitle: 'Türkçe',
+      langToggleLang: 'tr',
+      os: {
+        windows: {
+          heroLabel: 'Download for Windows',
+          buttonLabel: 'Download for Windows (.zip)',
+          altLabel: 'Download for macOS (.zip)',
+          detectedBadge: 'Windows detected',
+          step1Title: 'Download & Double-Click to Launch',
+          step1Html: 'Extract <code>OmniBase-Windows.zip</code> and double-click <code>Baslat-Ortak-Beyin.bat</code>; the desktop window at <code>http://127.0.0.1:3847</code> opens instantly.',
+          step2Title: 'Sign In to Your Account',
+          step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
+          step3Title: 'Pair & Auto-Start',
+          step3Html: 'In the app, open the <strong>Bağlantı</strong> (Connection) tab and click <strong>Google ile Hesabını Bağla</strong> (Connect Your Account with Google). Optionally use <code>Arka-Plani-Otomatik-Baslat.bat</code> to run it automatically at Windows startup.',
+        },
+        mac: {
+          heroLabel: 'Download for macOS',
+          buttonLabel: 'Download for macOS (.zip)',
+          altLabel: 'Download for Windows (.zip)',
+          detectedBadge: 'macOS detected',
+          step1Title: 'Download & Double-Click to Launch',
+          step1Html: 'Open <code>OmniBase-macOS.zip</code> and double-click <code>Baslat-Ortak-Beyin.command</code> (on first launch, right-click &rarr; <strong>Open</strong>; requires Node.js 22.13+).',
+          step2Title: 'Sign In to Your Account',
+          step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
+          step3Title: 'Pair & Start at Mac Login',
+          step3Html: 'In the app, open the <strong>Bağlantı</strong> (Connection) tab and click <strong>Google ile Hesabını Bağla</strong> (Connect Your Account with Google). Optionally use <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> to start it in the background when your Mac starts up.',
+        },
+      },
+    },
+    tr: {
+      navStart: 'Başla',
+      navVault: 'Kasama Git',
+      heroStart: 'Ücretsiz Başla',
+      heroOpenVault: 'Kasamı Aç',
+      heroDownload: 'Bilgisayarına İndir',
+      submitLogin: 'Giriş Yap',
+      submitRegister: 'Ücretsiz Hesap Oluştur',
+      authFailed: 'İşlem başarısız',
+      langToggle: 'EN',
+      langToggleTitle: 'English',
+      langToggleLang: 'en',
+      os: {
+        windows: {
+          heroLabel: 'Windows için İndir',
+          buttonLabel: 'Windows için İndir (.zip)',
+          altLabel: 'macOS için İndir (.zip)',
+          detectedBadge: 'Windows algılandı',
+          step1Title: 'İndir & Çift Tıkla Başlat',
+          step1Html: '<code>OmniBase-Windows.zip</code> paketini çıkar ve <code>Baslat-Ortak-Beyin.bat</code> dosyasına çift tıkla; <code>http://127.0.0.1:3847</code> masaüstü penceresi anında açılır.',
+          step2Title: 'Hesabına Giriş Yap',
+          step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
+          step3Title: 'Eşleştir & Otomatik Başlat',
+          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat.bat</code> ile Windows açılışında otomatik çalıştır.',
+        },
+        mac: {
+          heroLabel: 'macOS için İndir',
+          buttonLabel: 'macOS için İndir (.zip)',
+          altLabel: 'Windows için İndir (.zip)',
+          detectedBadge: 'macOS algılandı',
+          step1Title: 'İndir & Çift Tıkla Başlat',
+          step1Html: '<code>OmniBase-macOS.zip</code> paketini aç ve <code>Baslat-Ortak-Beyin.command</code> dosyasına çift tıkla (ilk açılışta sağ tık &rarr; <strong>Aç</strong>; Node.js 22.13+ gerekir).',
+          step2Title: 'Hesabına Giriş Yap',
+          step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
+          step3Title: 'Eşleştir & Mac Açılışında Başlat',
+          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> ile Mac açılışında arka planda başlat.',
+        },
+      },
+    },
+  };
+
+  const t = (key) => STRINGS[lang][key];
+  const osText = (osKey) => STRINGS[lang].os[osKey];
+
+  // Capture the English text that index.html ships with, so it is not duplicated here.
+  const STATIC_EN = {};
+  const textNodes = Array.from(document.querySelectorAll('[data-i18n]'));
+  const attrNodes = Array.from(document.querySelectorAll('[data-i18n-attr]'));
+
+  function parseAttrSpec(node) {
+    return node.getAttribute('data-i18n-attr').split(',').map((pair) => {
+      const [attr, key] = pair.split(':').map((s) => s.trim());
+      return { attr, key };
+    });
+  }
+
+  textNodes.forEach((node) => {
+    const key = node.getAttribute('data-i18n');
+    if (!(key in STATIC_EN)) STATIC_EN[key] = node.innerHTML;
+  });
+  attrNodes.forEach((node) => {
+    parseAttrSpec(node).forEach(({ attr, key }) => {
+      if (!(key in STATIC_EN)) STATIC_EN[key] = node.getAttribute(attr);
+    });
+  });
+
+  function staticText(key) {
+    if (lang === 'tr' && key in STATIC_TR) return STATIC_TR[key];
+    return STATIC_EN[key];
+  }
+
+  function applyStaticText() {
+    document.documentElement.lang = lang;
+    textNodes.forEach((node) => {
+      const value = staticText(node.getAttribute('data-i18n'));
+      if (value != null) node.innerHTML = value;
+    });
+    attrNodes.forEach((node) => {
+      parseAttrSpec(node).forEach(({ attr, key }) => {
+        const value = staticText(key);
+        if (value != null) node.setAttribute(attr, value);
+      });
+    });
+
+    const langBtn = el('btn-lang');
+    if (langBtn) {
+      langBtn.textContent = t('langToggle');
+      langBtn.title = t('langToggleTitle');
+      langBtn.setAttribute('aria-label', t('langToggleTitle'));
+      langBtn.setAttribute('lang', t('langToggleLang'));
+    }
+  }
+
+  function renderAuthButtons() {
+    el('btn-nav-auth').textContent = isAuthenticated ? t('navVault') : t('navStart');
+    el('btn-hero-start').textContent = isAuthenticated ? t('heroOpenVault') : t('heroStart');
+  }
+
+  function renderSubmitLabel() {
+    el('btn-auth-submit').textContent = mode === 'register' ? t('submitRegister') : t('submitLogin');
+  }
+
+  function setLanguage(next) {
+    lang = SUPPORTED_LANGS.includes(next) ? next : DEFAULT_LANG;
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // storage unavailable (private mode); the choice lasts for this page only
+    }
+    applyStaticText();
+    renderAuthButtons();
+    renderSubmitLabel();
+    renderHeroDownload();
+    renderDownloadPlatform(activeOs);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Platform detection & download section
+  // ---------------------------------------------------------------------------
   const OS_CONFIG = {
     windows: {
       key: 'windows',
-      label: 'Windows',
-      heroLabel: 'Windows için İndir',
-      buttonLabel: 'Windows için İndir (.zip)',
-      altLabel: 'macOS için İndir (.zip)',
       altKey: 'mac',
       filename: 'OmniBase-Windows.zip',
       downloadUrl: '/indir/windows',
-      detectedBadge: 'Windows algılandı',
-      step1Title: 'İndir & Çift Tıkla Başlat',
-      step1Html: '<code>OmniBase-Windows.zip</code> paketini çıkar ve <code>Baslat-Ortak-Beyin.bat</code> dosyasına çift tıkla; <code>http://127.0.0.1:3847</code> masaüstü penceresi anında açılır.',
-      step2Title: 'Hesabına Giriş Yap',
-      step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
-      step3Title: 'Eşleştir & Otomatik Başlat',
-      step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat.bat</code> ile Windows açılışında otomatik çalıştır.',
     },
     mac: {
       key: 'mac',
-      label: 'macOS',
-      heroLabel: 'macOS için İndir',
-      buttonLabel: 'macOS için İndir (.zip)',
-      altLabel: 'Windows için İndir (.zip)',
       altKey: 'windows',
       filename: 'OmniBase-macOS.zip',
       downloadUrl: '/indir/mac',
-      detectedBadge: 'macOS algılandı',
-      step1Title: 'İndir & Çift Tıkla Başlat',
-      step1Html: '<code>OmniBase-macOS.zip</code> paketini aç ve <code>Baslat-Ortak-Beyin.command</code> dosyasına çift tıkla (ilk açılışta sağ tık &rarr; <strong>Aç</strong>; Node.js 22.13+ gerekir).',
-      step2Title: 'Hesabına Giriş Yap',
-      step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
-      step3Title: 'Eşleştir & Mac Açılışında Başlat',
-      step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> ile Mac açılışında arka planda başlat.',
     },
   };
 
@@ -75,6 +321,7 @@
     activeOs = osKey === 'mac' ? 'mac' : 'windows';
     const cfg = OS_CONFIG[activeOs];
     const altCfg = OS_CONFIG[cfg.altKey];
+    const txt = osText(activeOs);
 
     const winTab = el('os-tab-windows');
     const macTab = el('os-tab-mac');
@@ -90,14 +337,14 @@
     if (dlBtn && dlLabel) {
       dlBtn.href = cfg.downloadUrl;
       dlBtn.setAttribute('download', cfg.filename);
-      dlLabel.textContent = cfg.buttonLabel;
+      dlLabel.textContent = txt.buttonLabel;
     }
 
     const altLink = el('btn-alt-os-download');
     if (altLink) {
       altLink.href = altCfg.downloadUrl;
       altLink.setAttribute('download', altCfg.filename);
-      altLink.textContent = cfg.altLabel;
+      altLink.textContent = txt.altLabel;
     }
 
     const metaEl = el('download-file-meta');
@@ -116,37 +363,45 @@
     const s2d = el('step-2-desc');
     const s3t = el('step-3-title');
     const s3d = el('step-3-desc');
-    if (s1t) s1t.textContent = cfg.step1Title;
-    if (s1d) s1d.innerHTML = cfg.step1Html;
-    if (s2t) s2t.textContent = cfg.step2Title;
-    if (s2d) s2d.innerHTML = cfg.step2Html;
-    if (s3t) s3t.textContent = cfg.step3Title;
-    if (s3d) s3d.innerHTML = cfg.step3Html;
+    if (s1t) s1t.textContent = txt.step1Title;
+    if (s1d) s1d.innerHTML = txt.step1Html;
+    if (s2t) s2t.textContent = txt.step2Title;
+    if (s2d) s2d.innerHTML = txt.step2Html;
+    if (s3t) s3t.textContent = txt.step3Title;
+    if (s3d) s3d.innerHTML = txt.step3Html;
+  }
+
+  function renderHeroDownload() {
+    const pill = el('os-detected-pill');
+    const heroBtn = el('btn-hero-download');
+
+    if (detectedOs === 'mac' || detectedOs === 'windows') {
+      const cfg = OS_CONFIG[detectedOs];
+      const txt = osText(detectedOs);
+      if (pill) {
+        pill.textContent = txt.detectedBadge;
+        pill.classList.remove('hidden');
+      }
+      if (heroBtn) {
+        heroBtn.textContent = txt.heroLabel;
+        heroBtn.href = cfg.downloadUrl;
+        heroBtn.setAttribute('download', cfg.filename);
+      }
+    } else if (heroBtn) {
+      heroBtn.textContent = t('heroDownload');
+    }
   }
 
   function initPlatformDetection() {
     detectedOs = detectClientOs();
     const initialOs = detectedOs === 'mac' ? 'mac' : 'windows';
 
-    const pill = el('os-detected-pill');
-    const heroBtn = el('btn-hero-download');
     const mobileNote = el('download-mobile-note');
-
-    if (detectedOs === 'mac' || detectedOs === 'windows') {
-      const cfg = OS_CONFIG[detectedOs];
-      if (pill) {
-        pill.textContent = cfg.detectedBadge;
-        pill.classList.remove('hidden');
-      }
-      if (heroBtn) {
-        heroBtn.textContent = cfg.heroLabel;
-        heroBtn.href = cfg.downloadUrl;
-        heroBtn.setAttribute('download', cfg.filename);
-      }
-    } else if (detectedOs === 'mobile' && mobileNote) {
+    if (detectedOs === 'mobile' && mobileNote) {
       mobileNote.classList.remove('hidden');
     }
 
+    renderHeroDownload();
     renderDownloadPlatform(initialOs);
 
     const winTab = el('os-tab-windows');
@@ -155,13 +410,16 @@
     if (macTab) macTab.onclick = () => renderDownloadPlatform('mac');
   }
 
+  // ---------------------------------------------------------------------------
+  // Auth modal
+  // ---------------------------------------------------------------------------
   function openModal(initialMode = 'login', errorMsg = '') {
     mode = initialMode;
     el('tab-login').classList.toggle('active', mode === 'login');
     el('tab-register').classList.toggle('active', mode === 'register');
     el('field-name-wrap').classList.toggle('hidden', mode !== 'register');
     el('input-name').required = mode === 'register';
-    el('btn-auth-submit').textContent = mode === 'register' ? 'Ücretsiz Hesap Oluştur' : 'Giriş Yap';
+    renderSubmitLabel();
     el('input-password').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
 
     const errEl = el('auth-error');
@@ -187,6 +445,7 @@
     }
   }
 
+  el('btn-lang').onclick = () => setLanguage(lang === 'en' ? 'tr' : 'en');
   el('btn-nav-auth').onclick = () => handlePrimaryAction('login');
   el('btn-hero-start').onclick = () => handlePrimaryAction('register');
   el('btn-download-start').onclick = () => handlePrimaryAction('register');
@@ -229,7 +488,7 @@
       });
       const data = await res.json();
       if (!res.ok || data.ok === false) {
-        throw new Error(data.error || 'İşlem başarısız');
+        throw new Error(data.error || t('authFailed'));
       }
       window.location.href = '/app.html';
     } catch (err) {
@@ -241,6 +500,9 @@
   };
 
   async function init() {
+    applyStaticText();
+    renderAuthButtons();
+    renderSubmitLabel();
     initPlatformDetection();
 
     if ('serviceWorker' in navigator) {
@@ -270,8 +532,7 @@
       const data = await res.json();
       if (data.authenticated) {
         isAuthenticated = true;
-        el('btn-nav-auth').textContent = 'Kasama Git';
-        el('btn-hero-start').textContent = 'Kasamı Aç';
+        renderAuthButtons();
       }
     } catch {
       // ignore offline
