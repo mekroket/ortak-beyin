@@ -2,14 +2,10 @@
 
 (() => {
   const { icon } = window.CVIcons;
+  const i18n = window.OBI18n;
+  const t = i18n.t;
 
-  const VIEW_TITLES = {
-    editor: 'Notlar',
-    chats: 'Sohbet Arşivi',
-    memory: 'Öğrenilen Hafıza',
-    code: 'Kod Projeleri',
-    security: 'Güvenlik & Oturumlar',
-  };
+  const VIEW_NAMES = ['editor', 'chats', 'memory', 'code', 'security'];
 
   const state = {
     view: 'editor',
@@ -71,7 +67,7 @@
   function fmtDate(iso) {
     if (!iso) return '';
     try {
-      return new Date(iso).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+      return new Date(iso).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' });
     } catch {
       return iso;
     }
@@ -94,7 +90,7 @@
     const data = await res.json();
     if (res.status === 401 && route !== 'auth/login' && route !== 'auth/status') {
       showAuthGate();
-      throw new Error('Oturum süresi doldu, tekrar giriş yapın');
+      throw new Error(t('sessionExpired'));
     }
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || `HTTP ${res.status}`);
@@ -163,7 +159,7 @@
     codeBlocks.forEach((block, idx) => {
       html = html.replace(`@@CODEBLOCK_${idx}@@`, block);
     });
-    return html || '<p class="muted-xs">Bu not boş.</p>';
+    return html || `<p class="muted-xs">${escapeHtml(t('noteEmpty'))}</p>`;
   }
 
   function setMobileDrawer(open) {
@@ -191,7 +187,7 @@
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === `view-${viewName}`);
     });
-    el('view-title').textContent = VIEW_TITLES[viewName] || 'OmniBase';
+    el('view-title').textContent = VIEW_NAMES.includes(viewName) ? t(`view.${viewName}`) : 'OmniBase';
     el('topbar-editor-actions').classList.toggle('hidden', viewName !== 'editor');
     if (viewName === 'security') loadSecurityOverview();
   }
@@ -218,15 +214,15 @@
     el('nav-badge-code').textContent = String(state.data.codeDecisions.length + state.data.codeCheckpoints.length);
 
     el('sync-status-text').textContent = state.data.lastSyncAt
-      ? `Yedek: ${fmtDate(state.data.lastSyncAt)}`
-      : 'Bulut Yedek';
+      ? t('backupAt', { date: fmtDate(state.data.lastSyncAt) })
+      : t('cloudBackup');
 
     // Projects list
     const projBox = el('projects-list');
     projBox.innerHTML = '';
     const allBtn = document.createElement('button');
     allBtn.className = `tree-item${state.activeProject === 'all' ? ' active' : ''}`;
-    allBtn.innerHTML = `${icon('folder', 13)}<span>Tüm Projeler</span>`;
+    allBtn.innerHTML = `${icon('folder', 13)}<span>${escapeHtml(t('allProjects'))}</span>`;
     allBtn.onclick = () => { state.activeProject = 'all'; renderAllViews(); };
     projBox.appendChild(allBtn);
 
@@ -245,7 +241,7 @@
     const folders = new Map();
     for (const n of notes) {
       const parts = String(n.rel_path || '').split('/');
-      const folder = parts.length > 1 ? parts[0] : 'Kök';
+      const folder = parts.length > 1 ? parts[0] : t('rootFolder');
       if (!folders.has(folder)) folders.set(folder, []);
       folders.get(folder).push(n);
     }
@@ -295,7 +291,7 @@
     state.currentNotePath = '';
     state.dirty = true;
     el('note-title-input').value = '';
-    el('note-path-label').textContent = 'Yeni not (kaydedince buluta ve lokale senkronlanır)';
+    el('note-path-label').textContent = t('newNotePath');
     el('md-editor').value = '';
     el('md-preview').innerHTML = '';
     el('note-dirty-indicator').classList.remove('hidden');
@@ -320,7 +316,7 @@
       el('note-path-label').textContent = res.rel_path;
       el('note-dirty-indicator').classList.add('hidden');
       el('md-preview').innerHTML = renderMarkdown(content);
-      showToast('Not kaydedildi');
+      showToast(t('noteSaved'));
       await loadBootstrap();
     } catch (err) {
       showToast(err.message);
@@ -338,7 +334,7 @@
     });
     box.innerHTML = '';
     if (!items.length) {
-      box.innerHTML = '<div class="empty-state">Eşleşen sohbet yok.</div>';
+      box.innerHTML = `<div class="empty-state">${escapeHtml(t('noChats'))}</div>`;
       return;
     }
     for (const c of items) {
@@ -346,7 +342,7 @@
       row.className = `chat-row${state.selectedChatId === c.id ? ' active' : ''}`;
       const src = ['chatgpt', 'gemini', 'claude'].includes(c.source_ai) ? c.source_ai : 'manual';
       row.innerHTML = `
-        <div class="chat-row-title">${escapeHtml(c.title || 'Sohbet')}</div>
+        <div class="chat-row-title">${escapeHtml(c.title || t('chatFallback'))}</div>
         <div class="chat-row-meta">
           <span class="ai-dot ${src}"></span>
           <span>${escapeHtml(src)}</span>
@@ -368,7 +364,7 @@
       el('chat-detail-empty').classList.add('hidden');
       el('chat-detail-view').classList.remove('hidden');
       el('view-chats').querySelector('.split-layout').classList.add('chat-open');
-      el('chat-detail-title').textContent = c.title || 'Sohbet';
+      el('chat-detail-title').textContent = c.title || t('chatFallback');
       el('chat-detail-meta').textContent = `${c.source_ai || 'ai'} · ${c.project_slug || 'genel'} · ${fmtDate(c.updated_at)}`;
       const msgBox = el('chat-detail-messages');
       msgBox.innerHTML = '';
@@ -396,7 +392,7 @@
     });
     box.innerHTML = '';
     if (!items.length) {
-      box.innerHTML = '<div class="empty-state">Henüz hafıza kaydı yok.</div>';
+      box.innerHTML = `<div class="empty-state">${escapeHtml(t('noFacts'))}</div>`;
       return;
     }
     for (const f of items) {
@@ -419,7 +415,7 @@
     const decs = state.data.codeDecisions.filter(matchesProject);
     const cps = state.data.codeCheckpoints.filter(matchesProject);
 
-    decBox.innerHTML = decs.length ? '' : '<div class="empty-state">Kod kararı yok.</div>';
+    decBox.innerHTML = decs.length ? '' : `<div class="empty-state">${escapeHtml(t('noDecisions'))}</div>`;
     for (const d of decs) {
       const card = document.createElement('div');
       card.className = 'card';
@@ -434,7 +430,7 @@
       decBox.appendChild(card);
     }
 
-    cpBox.innerHTML = cps.length ? '' : '<div class="empty-state">Checkpoint yok.</div>';
+    cpBox.innerHTML = cps.length ? '' : `<div class="empty-state">${escapeHtml(t('noCheckpoints'))}</div>`;
     for (const cp of cps) {
       const card = document.createElement('div');
       card.className = 'card';
@@ -457,20 +453,20 @@
 
       el('security-badges').innerHTML = `
         <div class="sec-badge">
-          <div class="sec-badge-title">Şifre Saklama</div>
-          <div class="sec-badge-val ${sec.passwordHashed ? '' : 'warn'}">${sec.passwordHashed ? 'Bcrypt / Argon2 Hash' : 'Hash Önerilir'}</div>
+          <div class="sec-badge-title">${escapeHtml(t('passwordStorage'))}</div>
+          <div class="sec-badge-val ${sec.passwordHashed ? '' : 'warn'}">${sec.passwordHashed ? 'Bcrypt / Argon2 Hash' : escapeHtml(t('hashRecommended'))}</div>
         </div>
         <div class="sec-badge">
-          <div class="sec-badge-title">Oturum Koruması</div>
+          <div class="sec-badge-title">${escapeHtml(t('sessionProtection'))}</div>
           <div class="sec-badge-val">HttpOnly + SameSite=Strict</div>
         </div>
         <div class="sec-badge">
           <div class="sec-badge-title">CSRF &amp; Brute-Force</div>
-          <div class="sec-badge-val">Aktif (5 Hata / 15 dk Kilit)</div>
+          <div class="sec-badge-val">${escapeHtml(t('bruteActive'))}</div>
         </div>
         <div class="sec-badge">
           <div class="sec-badge-title">Google OAuth</div>
-          <div class="sec-badge-val ${sec.googleEnabled ? '' : 'warn'}">${sec.googleEnabled ? 'Aktif' : 'Yapılandırılabilir'}</div>
+          <div class="sec-badge-val ${sec.googleEnabled ? '' : 'warn'}">${escapeHtml(sec.googleEnabled ? t('active') : t('configurable'))}</div>
         </div>
       `;
 
@@ -486,8 +482,8 @@
         row.className = 'card';
         row.innerHTML = `
           <div class="fact-meta">
-            <span class="cat-tag">${s.current ? 'Bu Cihaz' : 'Diğer Cihaz'}</span>
-            <span>IP: ${escapeHtml(s.ip)} · Son işlem: ${escapeHtml(fmtDate(s.lastSeenAt))}</span>
+            <span class="cat-tag">${escapeHtml(s.current ? t('thisDevice') : t('otherDevice'))}</span>
+            <span>${escapeHtml(t('sessionMeta', { ip: s.ip, date: fmtDate(s.lastSeenAt) }))}</span>
           </div>
           <div class="muted-xs mt-6">${escapeHtml(s.ua)}</div>
         `;
@@ -543,12 +539,12 @@
     const hits = [];
     for (const n of state.data.notes) {
       if (!query || `${n.title} ${n.rel_path}`.toLowerCase().includes(query)) {
-        hits.push({ type: 'Not', label: n.title || n.rel_path, sub: n.rel_path, onClick: () => { switchView('editor'); openNote(n.rel_path); } });
+        hits.push({ type: t('paletteNote'), label: n.title || n.rel_path, sub: n.rel_path, onClick: () => { switchView('editor'); openNote(n.rel_path); } });
       }
     }
     for (const c of state.data.conversations) {
       if (!query || `${c.title} ${c.summary}`.toLowerCase().includes(query)) {
-        hits.push({ type: 'Sohbet', label: c.title || 'Sohbet', sub: c.source_ai || '', onClick: () => { switchView('chats'); openChat(c.id); } });
+        hits.push({ type: t('paletteChat'), label: c.title || t('chatFallback'), sub: c.source_ai || '', onClick: () => { switchView('chats'); openChat(c.id); } });
       }
     }
     for (const item of hits.slice(0, 20)) {
@@ -594,8 +590,12 @@
     };
     el('mobile-backdrop').onclick = () => setMobileDrawer(false);
     el('btn-theme-toggle').onclick = () => applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-    el('btn-refresh').onclick = () => loadBootstrap().then(() => showToast('Bulut yedeği yenilendi')).catch((e) => showToast(e.message));
+    el('btn-refresh').onclick = () => loadBootstrap().then(() => showToast(t('backupRefreshed'))).catch((e) => showToast(e.message));
     el('btn-new-note').onclick = startNewNote;
+    el('btn-lang').onclick = () => {
+      if (state.dirty && !confirm(t('confirmLangDirty'))) return;
+      i18n.toggle();
+    };
     el('btn-save-note').onclick = saveCurrentNote;
     el('btn-palette').onclick = openPalette;
 
@@ -636,7 +636,7 @@
         });
         el('fact-value-input').value = '';
         el('fact-form').classList.add('hidden');
-        showToast('Bilgi hafızaya eklendi');
+        showToast(t('factAdded'));
         await loadBootstrap();
       } catch (err) {
         showToast(err.message);
@@ -650,7 +650,7 @@
     };
 
     el('btn-logout-all').onclick = async () => {
-      if (!confirm('Tüm cihazlardaki aktif oturumlar sonlandırılsın mı?')) return;
+      if (!confirm(t('confirmLogoutAll'))) return;
       try {
         await api('auth/logout-all', { method: 'POST' });
         state.csrfToken = null;
@@ -666,18 +666,18 @@
         const tok = el('sec-sync-token').textContent.trim();
         if (!tok) return;
         await navigator.clipboard.writeText(tok);
-        showToast('Kişisel Sync Token kopyalandı');
+        showToast(t('tokenCopied'));
       };
     }
 
     const rotateTokBtn = el('btn-rotate-sync-token');
     if (rotateTokBtn) {
       rotateTokBtn.onclick = async () => {
-        if (!confirm('Mevcut Sync Token iptal edilip yeni bir token üretilsin mi?')) return;
+        if (!confirm(t('confirmRotate'))) return;
         try {
           const res = await api('auth/rotate-token', { method: 'POST' });
           el('sec-sync-token').textContent = res.syncToken;
-          showToast('Yeni Sync Token üretildi');
+          showToast(t('tokenRotated'));
         } catch (err) {
           showToast(err.message);
         }
@@ -734,6 +734,10 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
     hydrateIcons();
+    const langBtn = el('btn-lang');
+    langBtn.textContent = t('langToggle');
+    langBtn.title = t('langToggleTitle');
+    langBtn.setAttribute('aria-label', t('langToggleTitle'));
     applyTheme(state.theme);
     wireEvents();
 

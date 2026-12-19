@@ -142,7 +142,7 @@
           step2Title: 'Sign In to Your Account',
           step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
           step3Title: 'Pair & Auto-Start',
-          step3Html: 'In the app, open the <strong>Bağlantı</strong> (Connection) tab and click <strong>Google ile Hesabını Bağla</strong> (Connect Your Account with Google). Optionally use <code>Arka-Plani-Otomatik-Baslat.bat</code> to run it automatically at Windows startup.',
+          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>. Optionally use <code>Arka-Plani-Otomatik-Baslat.bat</code> to run it automatically at Windows startup.',
         },
         mac: {
           heroLabel: 'Download for macOS',
@@ -154,7 +154,7 @@
           step2Title: 'Sign In to Your Account',
           step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
           step3Title: 'Pair & Start at Mac Login',
-          step3Html: 'In the app, open the <strong>Bağlantı</strong> (Connection) tab and click <strong>Google ile Hesabını Bağla</strong> (Connect Your Account with Google). Optionally use <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> to start it in the background when your Mac starts up.',
+          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>. Optionally use <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> to start it in the background when your Mac starts up.',
         },
       },
     },

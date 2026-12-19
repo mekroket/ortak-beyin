@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -26,39 +26,39 @@
           <span class="app-name">OmniBase</span>
         </div>
         <div class="header-icon-group">
-          <button class="icon-btn" id="btn-palette" title="Hızlı Ara (Ctrl+K)" data-icon="search" data-size="15"></button>
-          <button class="icon-btn" id="btn-new-note" title="Yeni Not (Ctrl+N)" data-icon="plus" data-size="15"></button>
+          <button class="icon-btn" id="btn-palette" title="Quick Search (Ctrl+K)" data-icon="search" data-size="15" data-i18n-attr="title"></button>
+          <button class="icon-btn" id="btn-new-note" title="New Note (Ctrl+N)" data-icon="plus" data-size="15" data-i18n-attr="title"></button>
         </div>
       </div>
 
-      <nav class="nav-list" aria-label="Ana Görünümler">
+      <nav class="nav-list" aria-label="Main views" data-i18n-attr="aria-label">
         <button class="nav-item active" data-view="editor">
           <span data-icon="file-text" data-size="15"></span>
-          <span class="nav-label">Notlar</span>
+          <span class="nav-label" data-i18n>Notes</span>
           <span class="nav-count" id="nav-badge-notes">0</span>
         </button>
         <button class="nav-item" data-view="chats">
           <span data-icon="messages" data-size="15"></span>
-          <span class="nav-label">Sohbetler</span>
+          <span class="nav-label" data-i18n>Chats</span>
           <span class="nav-count" id="nav-badge-chats">0</span>
         </button>
         <button class="nav-item" data-view="memory">
           <span data-icon="layers" data-size="15"></span>
-          <span class="nav-label">Hafıza</span>
+          <span class="nav-label" data-i18n>Memory</span>
           <span class="nav-count" id="nav-badge-facts">0</span>
         </button>
         <button class="nav-item" data-view="graph">
           <span data-icon="graph" data-size="15"></span>
-          <span class="nav-label">Grafik</span>
+          <span class="nav-label" data-i18n>Graph</span>
         </button>
         <button class="nav-item" data-view="code">
           <span data-icon="code" data-size="15"></span>
-          <span class="nav-label">Kod Projeleri</span>
+          <span class="nav-label" data-i18n>Code Projects</span>
           <span class="nav-count" id="nav-badge-code">0</span>
         </button>
         <button class="nav-item" data-view="datasets">
           <span data-icon="database" data-size="15"></span>
-          <span class="nav-label">Veri Setleri</span>
+          <span class="nav-label" data-i18n>Datasets</span>
           <span class="nav-count" id="nav-badge-datasets">6</span>
         </button>
       </nav>
@@ -66,8 +66,8 @@
       <div class="sidebar-scroll">
         <div class="sidebar-group">
           <div class="group-header">
-            <span>PROJELER</span>
-            <button class="icon-btn-xs" id="btn-new-project" title="Yeni Proje" data-icon="plus" data-size="13"></button>
+            <span data-i18n>PROJECTS</span>
+            <button class="icon-btn-xs" id="btn-new-project" title="New Project" data-icon="plus" data-size="13" data-i18n-attr="title"></button>
           </div>
           <div id="sidebar-projects" class="project-list"></div>
         </div>
@@ -82,27 +82,28 @@
       </div>
 
       <div class="sidebar-footer">
-        <button class="footer-btn" id="btn-daily" title="Bugünün Günlük Notu">
+        <button class="footer-btn" id="btn-daily" title="Today's Daily Note" data-i18n-attr="title">
           <span data-icon="calendar" data-size="14"></span>
-          <span>Günlük</span>
+          <span data-i18n>Daily</span>
         </button>
-        <button class="footer-btn" id="btn-nav-connect" data-view="connect" title="AI Bağlantısı & Uygulama Ayarları">
+        <button class="footer-btn" id="btn-nav-connect" data-view="connect" title="AI Connection &amp; App Settings" data-i18n-attr="title">
           <span data-icon="plug" data-size="14"></span>
-          <span>Bağlantı</span>
+          <span data-i18n>Connect</span>
         </button>
-        <button class="icon-btn" id="btn-theme-toggle" title="Koyu / Açık Tema" data-icon="sun" data-size="14"></button>
+        <button class="icon-btn lang-btn" id="btn-lang" type="button" title="Türkçe" aria-label="Türkçe">TR</button>
+        <button class="icon-btn" id="btn-theme-toggle" title="Dark / Light Theme" data-icon="sun" data-size="14" data-i18n-attr="title"></button>
       </div>
     </aside>
 
     <!-- Draggable Resize Handle -->
-    <div id="sidebar-resizer" class="resizer" title="Genişliği ayarla"></div>
+    <div id="sidebar-resizer" class="resizer" title="Resize" data-i18n-attr="title"></div>
 
     <!-- Center Main Column -->
     <div id="main-column">
       <!-- Single Unified Desktop Window Header (48px) -->
       <header id="topbar">
         <div class="topbar-left">
-          <button class="icon-btn" id="btn-toggle-left" title="Kenar Çubuğu (Ctrl+\)" data-icon="panel-left" data-size="15"></button>
+          <button class="icon-btn" id="btn-toggle-left" title="Sidebar (Ctrl+\)" data-icon="panel-left" data-size="15" data-i18n-attr="title"></button>
           <div id="open-tabs-bar" class="open-tabs-bar"></div>
           <div id="view-title" class="view-title hidden"></div>
         </div>
@@ -110,27 +111,27 @@
         <!-- Contextual Actions: Editor -->
         <div id="topbar-editor-actions" class="topbar-right">
           <span id="editor-save-state" class="save-indicator"></span>
-          <button class="ghost-btn" id="btn-toggle-edit" title="Düzenle / Okuma (Ctrl+E)">
+          <button class="ghost-btn" id="btn-toggle-edit" title="Edit / Read (Ctrl+E)" data-i18n-attr="title">
             <span data-icon="edit" data-size="14"></span>
-            <span id="btn-toggle-edit-label">Düzenle</span>
+            <span id="btn-toggle-edit-label" data-i18n>Edit</span>
           </button>
-          <button class="icon-btn" id="btn-split-mode" title="Bölünmüş Görünüm" data-icon="columns" data-size="15"></button>
-          <button class="ghost-btn" id="btn-quick-copy-ctx" title="Aktif proje hafızasını ChatGPT, Gemini veya Claude için kopyala">
+          <button class="icon-btn" id="btn-split-mode" title="Split View" data-icon="columns" data-size="15" data-i18n-attr="title"></button>
+          <button class="ghost-btn" id="btn-quick-copy-ctx" title="Copy the active project's memory for ChatGPT, Gemini or Claude" data-i18n-attr="title">
             <span data-icon="copy" data-size="13"></span>
-            <span>Bağlamı Kopyala</span>
+            <span data-i18n>Copy Context</span>
           </button>
-          <button class="ghost-btn" id="btn-toggle-right" title="Bağlantılar ve İçindekiler">
+          <button class="ghost-btn" id="btn-toggle-right" title="Links and Outline" data-i18n-attr="title">
             <span data-icon="panel-right" data-size="14"></span>
-            <span id="btn-right-label">Bağlantılar</span>
+            <span id="btn-right-label" data-i18n>Links</span>
           </button>
-          <button class="icon-btn danger-hover" id="btn-delete-note" title="Notu Sil" data-icon="trash" data-size="14"></button>
+          <button class="icon-btn danger-hover" id="btn-delete-note" title="Delete Note" data-icon="trash" data-size="14" data-i18n-attr="title"></button>
         </div>
 
         <!-- Contextual Actions: Other Views -->
         <div id="topbar-other-actions" class="topbar-right hidden">
-          <button class="ghost-btn" id="btn-other-copy-ctx" title="Bağlam paketini kopyala">
+          <button class="ghost-btn" id="btn-other-copy-ctx" title="Copy the context pack" data-i18n-attr="title">
             <span data-icon="copy" data-size="13"></span>
-            <span>Bağlamı Kopyala</span>
+            <span data-i18n>Copy Context</span>
           </button>
         </div>
       </header>
@@ -139,22 +140,22 @@
         <!-- View 1: Notes (Obsidian Minimal Reading & Writing Canvas) -->
         <section id="view-editor" class="view active">
           <div id="md-format-bar" class="md-format-bar hidden">
-            <button class="fmt-btn" data-fmt="bold" title="Kalın" data-icon="bold" data-size="13"></button>
-            <button class="fmt-btn" data-fmt="italic" title="İtalik" data-icon="italic" data-size="13"></button>
-            <button class="fmt-btn" data-fmt="h2" title="Alt Başlık" data-icon="heading" data-size="13"></button>
+            <button class="fmt-btn" data-fmt="bold" title="Bold" data-icon="bold" data-size="13" data-i18n-attr="title"></button>
+            <button class="fmt-btn" data-fmt="italic" title="Italic" data-icon="italic" data-size="13" data-i18n-attr="title"></button>
+            <button class="fmt-btn" data-fmt="h2" title="Subheading" data-icon="heading" data-size="13" data-i18n-attr="title"></button>
             <button class="fmt-btn" data-fmt="wikilink" title="Wikilink [[...]]" data-icon="link" data-size="13"></button>
-            <button class="fmt-btn" data-fmt="task" title="Görev" data-icon="check-square" data-size="13"></button>
-            <button class="fmt-btn" data-fmt="code" title="Kod" data-icon="code" data-size="13"></button>
-            <button class="fmt-btn" data-fmt="table" title="Tablo" data-icon="table" data-size="13"></button>
+            <button class="fmt-btn" data-fmt="task" title="Task" data-icon="check-square" data-size="13" data-i18n-attr="title"></button>
+            <button class="fmt-btn" data-fmt="code" title="Code" data-icon="code" data-size="13" data-i18n-attr="title"></button>
+            <button class="fmt-btn" data-fmt="table" title="Table" data-icon="table" data-size="13" data-i18n-attr="title"></button>
             <span class="flex-spacer"></span>
-            <span id="status-words" class="muted-xs">0 kelime</span>
-            <button class="btn btn-sm" id="btn-save-note" title="Kaydet (Ctrl+S)">Kaydet</button>
+            <span id="status-words" class="muted-xs" data-i18n>0 words</span>
+            <button class="btn btn-sm" id="btn-save-note" title="Save (Ctrl+S)" data-i18n data-i18n-attr="title">Save</button>
           </div>
 
           <div id="editor-panes" class="mode-preview">
             <div class="pane-raw">
               <div class="editor-raw-inner">
-                <textarea id="md-editor" spellcheck="false" placeholder="Yazmaya başla... [[Not Adı]] ile bağlantı kur, #etiket ekle."></textarea>
+                <textarea id="md-editor" spellcheck="false" placeholder="Start writing... link notes with [[Note Name]], add #tags." data-i18n-attr="placeholder"></textarea>
               </div>
               <div id="wikilink-autocomplete" class="autocomplete-menu hidden"></div>
             </div>
@@ -174,12 +175,12 @@
               <div class="chats-controls">
                 <div class="search-field">
                   <span data-icon="search" data-size="13"></span>
-                  <input id="chat-search-input" type="search" placeholder="Sohbetlerde ara..." />
+                  <input id="chat-search-input" type="search" placeholder="Search chats..." data-i18n-attr="placeholder" />
                 </div>
-                <button class="btn btn-primary btn-sm" id="btn-paste-chat">Ekle</button>
+                <button class="btn btn-primary btn-sm" id="btn-paste-chat" data-i18n>Add</button>
               </div>
               <div id="chat-source-tabs" class="underline-tabs">
-                <button class="u-tab active" data-source="all">Tümü</button>
+                <button class="u-tab active" data-source="all" data-i18n>All</button>
                 <button class="u-tab" data-source="chatgpt">ChatGPT</button>
                 <button class="u-tab" data-source="gemini">Gemini</button>
                 <button class="u-tab" data-source="claude">Claude</button>
@@ -195,42 +196,42 @@
           <div class="memory-scroll">
             <div class="page-head">
               <div>
-                <h1>Öğrenilen Hafıza</h1>
-                <p class="muted">ChatGPT, Gemini ve Claude sohbetlerinden çıkarılan ve tüm projelerde ortak kullanılan bilgiler.</p>
+                <h1 data-i18n>Learned Memory</h1>
+                <p class="muted" data-i18n>Facts extracted from your ChatGPT, Gemini and Claude chats and shared across all projects.</p>
               </div>
-              <button class="btn btn-sm" id="btn-open-profile-md">Profil Notunu Aç</button>
+              <button class="btn btn-sm" id="btn-open-profile-md" data-i18n>Open Profile Note</button>
             </div>
 
             <form id="quick-fact-form" class="quick-fact-bar">
-              <select id="quick-fact-cat" class="styled-select" aria-label="Kategori">
-                <option value="tercih">Tercih</option>
-                <option value="teknoloji">Teknoloji</option>
-                <option value="kisit">Kısıt</option>
-                <option value="hedef">Hedef</option>
-                <option value="kimlik">Kimlik</option>
-                <option value="karar">Karar</option>
+              <select id="quick-fact-cat" class="styled-select" aria-label="Category" data-i18n-attr="aria-label">
+                <option value="tercih" data-i18n>Preference</option>
+                <option value="teknoloji" data-i18n>Technology</option>
+                <option value="kisit" data-i18n>Constraint</option>
+                <option value="hedef" data-i18n>Goal</option>
+                <option value="kimlik" data-i18n>Identity</option>
+                <option value="karar" data-i18n>Decision</option>
               </select>
-              <input id="quick-fact-input" type="text" placeholder="Kalıcı bilgi ekle (ör. Python ve SQL kullanıyorum)..." />
-              <button class="btn btn-primary btn-sm" type="submit">Ekle</button>
+              <input id="quick-fact-input" type="text" placeholder="Add a persistent fact (e.g. I use Python and SQL)..." data-i18n-attr="placeholder" />
+              <button class="btn btn-primary btn-sm" type="submit" data-i18n>Add</button>
             </form>
 
             <div class="memory-filters">
               <div id="fact-status-pills" class="underline-tabs">
-                <button class="u-tab active" data-status="active">Güncel</button>
-                <button class="u-tab" data-status="superseded">Geçmiş</button>
-                <button class="u-tab" data-status="all">Tümü</button>
+                <button class="u-tab active" data-status="active" data-i18n>Current</button>
+                <button class="u-tab" data-status="superseded" data-i18n>Superseded</button>
+                <button class="u-tab" data-status="all" data-i18n>All</button>
               </div>
               <div class="memory-filter-right">
-                <select id="fact-cat-select" class="styled-select" aria-label="Kategori Süzgeci">
-                  <option value="all">Tüm Kategoriler</option>
-                  <option value="kimlik">Kimlik</option>
-                  <option value="teknoloji">Teknoloji</option>
-                  <option value="tercih">Tercih</option>
-                  <option value="kisit">Kısıt</option>
-                  <option value="hedef">Hedef</option>
-                  <option value="karar">Karar</option>
+                <select id="fact-cat-select" class="styled-select" aria-label="Category filter" data-i18n-attr="aria-label">
+                  <option value="all" data-i18n>All Categories</option>
+                  <option value="kimlik" data-i18n>Identity</option>
+                  <option value="teknoloji" data-i18n>Technology</option>
+                  <option value="tercih" data-i18n>Preference</option>
+                  <option value="kisit" data-i18n>Constraint</option>
+                  <option value="hedef" data-i18n>Goal</option>
+                  <option value="karar" data-i18n>Decision</option>
                 </select>
-                <input id="fact-search-input" type="search" placeholder="Ara..." />
+                <input id="fact-search-input" type="search" placeholder="Search..." data-i18n-attr="placeholder" />
               </div>
             </div>
 
@@ -246,41 +247,41 @@
             <div class="graph-float-tl">
               <div class="graph-search-pill">
                 <span data-icon="search" data-size="13"></span>
-                <input id="graph-search" type="search" placeholder="Grafikte ara..." />
+                <input id="graph-search" type="search" placeholder="Search the graph..." data-i18n-attr="placeholder" />
               </div>
-              <span id="graph-stats-pill" class="graph-stats-pill">0 düğüm · 0 bağ</span>
+              <span id="graph-stats-pill" class="graph-stats-pill" data-i18n>0 nodes · 0 links</span>
             </div>
 
             <div class="graph-float-tr">
-              <button type="button" class="graph-tool-btn" id="btn-graph-zoom-out" title="Uzaklaştır" data-icon="zoom-out" data-size="14"></button>
-              <button type="button" class="graph-tool-btn" id="btn-graph-zoom-in" title="Yakınlaştır" data-icon="zoom-in" data-size="14"></button>
-              <button type="button" class="graph-tool-btn" id="btn-graph-center" title="Ekrana Sığdır" data-icon="maximize" data-size="14"></button>
-              <button type="button" class="graph-tool-btn" id="btn-graph-reheat" title="Yeniden Yerleştir" data-icon="refresh" data-size="14"></button>
-              <button type="button" class="graph-tool-btn" id="btn-graph-settings" title="Grafik Ayarları" aria-expanded="false" data-icon="sliders" data-size="14"></button>
+              <button type="button" class="graph-tool-btn" id="btn-graph-zoom-out" title="Zoom out" data-icon="zoom-out" data-size="14" data-i18n-attr="title"></button>
+              <button type="button" class="graph-tool-btn" id="btn-graph-zoom-in" title="Zoom in" data-icon="zoom-in" data-size="14" data-i18n-attr="title"></button>
+              <button type="button" class="graph-tool-btn" id="btn-graph-center" title="Fit to screen" data-icon="maximize" data-size="14" data-i18n-attr="title"></button>
+              <button type="button" class="graph-tool-btn" id="btn-graph-reheat" title="Re-layout" data-icon="refresh" data-size="14" data-i18n-attr="title"></button>
+              <button type="button" class="graph-tool-btn" id="btn-graph-settings" title="Graph settings" aria-expanded="false" data-icon="sliders" data-size="14" data-i18n-attr="title"></button>
             </div>
 
             <div id="graph-settings-panel" class="graph-settings-panel hidden">
-              <div class="gs-title">Filtreler</div>
-              <label class="gs-check"><input type="checkbox" id="graph-show-chats" checked /><span>AI Sohbetleri</span></label>
-              <label class="gs-check"><input type="checkbox" id="graph-show-orphans" checked /><span>Bağlantısız notlar</span></label>
-              <label class="gs-check"><input type="checkbox" id="graph-show-templates" /><span>Şablonlar</span></label>
-              <label class="gs-check"><input type="checkbox" id="graph-show-arrows" checked /><span>Yön okları</span></label>
+              <div class="gs-title" data-i18n>Filters</div>
+              <label class="gs-check"><input type="checkbox" id="graph-show-chats" checked /><span data-i18n>AI Chats</span></label>
+              <label class="gs-check"><input type="checkbox" id="graph-show-orphans" checked /><span data-i18n>Orphan notes</span></label>
+              <label class="gs-check"><input type="checkbox" id="graph-show-templates" /><span data-i18n>Templates</span></label>
+              <label class="gs-check"><input type="checkbox" id="graph-show-arrows" checked /><span data-i18n>Arrows</span></label>
               <div class="gs-divider"></div>
-              <div class="gs-title">Fizik & Düzen</div>
+              <div class="gs-title" data-i18n>Physics &amp; Layout</div>
               <label class="gs-slider">
-                <span>İtme gücü</span>
+                <span data-i18n>Repulsion</span>
                 <input type="range" id="graph-repulsion" min="1600" max="9000" step="200" value="5600" />
               </label>
               <label class="gs-slider">
-                <span>Bağ uzunluğu</span>
+                <span data-i18n>Link distance</span>
                 <input type="range" id="graph-link-dist" min="120" max="340" step="10" value="230" />
               </label>
             </div>
 
             <div id="graph-legend" class="graph-legend">
-              <button type="button" class="legend-chip" data-kind="core"><i class="dot dot-core"></i>Merkez</button>
-              <button type="button" class="legend-chip" data-kind="project"><i class="dot dot-project"></i>Proje</button>
-              <button type="button" class="legend-chip" data-kind="note"><i class="dot dot-note"></i>Not</button>
+              <button type="button" class="legend-chip" data-kind="core" data-i18n><i class="dot dot-core"></i>Core</button>
+              <button type="button" class="legend-chip" data-kind="project" data-i18n><i class="dot dot-project"></i>Project</button>
+              <button type="button" class="legend-chip" data-kind="note" data-i18n><i class="dot dot-note"></i>Note</button>
               <button type="button" class="legend-chip" data-kind="chat-chatgpt"><i class="dot dot-chatgpt"></i>ChatGPT</button>
               <button type="button" class="legend-chip" data-kind="chat-gemini"><i class="dot dot-gemini"></i>Gemini</button>
               <button type="button" class="legend-chip" data-kind="chat-claude"><i class="dot dot-claude"></i>Claude</button>
@@ -293,7 +294,7 @@
               </div>
               <div id="graph-node-meta" class="muted-xs"></div>
               <div id="graph-node-neighbors" class="node-neighbors"></div>
-              <button type="button" class="btn btn-primary btn-sm" id="graph-node-open">Notu Aç</button>
+              <button type="button" class="btn btn-primary btn-sm" id="graph-node-open" data-i18n>Open Note</button>
             </div>
           </div>
         </section>
@@ -303,16 +304,16 @@
           <div class="code-layout">
             <aside class="code-sidebar">
               <div class="code-sidebar-head">
-                <span class="code-sidebar-title">Kod Projeleri</span>
+                <span class="code-sidebar-title" data-i18n>Code Projects</span>
                 <button type="button" class="btn btn-primary btn-sm" id="btn-add-code-project">
                   <span data-icon="plus" data-size="13"></span>
-                  <span>Ekle</span>
+                  <span data-i18n>Add</span>
                 </button>
               </div>
               <div class="code-sidebar-search">
                 <div class="search-field">
                   <span data-icon="search" data-size="13"></span>
-                  <input id="code-proj-search" type="search" placeholder="Kod projesi ara..." />
+                  <input id="code-proj-search" type="search" placeholder="Search code projects..." data-i18n-attr="placeholder" />
                 </div>
               </div>
               <div id="code-projects-list" class="code-projects-list"></div>
@@ -321,11 +322,11 @@
             <div class="code-main">
               <div id="code-empty-state" class="empty-state">
                 <span data-icon="code" data-size="24"></span>
-                <div class="empty-title">Claude Code & Antigravity Kod Hafızası</div>
-                <div class="empty-desc">Yazılım projelerini yerel sembol haritası, mimari kararlar ve bağlam daralması (PreCompact) kayıtlarıyla indeksle; düşük tokenle yüksek proje netliği sağla.</div>
+                <div class="empty-title" data-i18n>Claude Code &amp; Antigravity Code Memory</div>
+                <div class="empty-desc" data-i18n>Index your software projects with a local symbol map, architecture decisions and context-compaction (PreCompact) checkpoints for a clear picture of the project at a low token cost.</div>
                 <div class="inline-row">
-                  <button type="button" class="btn btn-primary btn-sm" id="btn-code-empty-add">Kod Projesi Ekle</button>
-                  <button type="button" class="btn btn-sm" id="btn-code-index-self">Bu Projeyi (OmniBase) İndeksle</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-code-empty-add" data-i18n>Add Code Project</button>
+                  <button type="button" class="btn btn-sm" id="btn-code-index-self" data-i18n>Index This Project (OmniBase)</button>
                 </div>
               </div>
 
@@ -339,23 +340,23 @@
                     <div id="code-detail-path" class="code-detail-path"></div>
                   </div>
                   <div class="code-detail-actions">
-                    <button type="button" class="btn btn-sm" id="btn-code-reindex" title="Değişen dosyaları tara">
+                    <button type="button" class="btn btn-sm" id="btn-code-reindex" title="Scan changed files" data-i18n-attr="title">
                       <span data-icon="refresh" data-size="13"></span>
-                      <span>İndeksle</span>
+                      <span data-i18n>Reindex</span>
                     </button>
-                    <button type="button" class="btn btn-primary btn-sm" id="btn-code-copy-brief" title="Düşük tokenli proje kapsülünü kopyala">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-code-copy-brief" title="Copy the low-token project capsule" data-i18n-attr="title">
                       <span data-icon="copy" data-size="13"></span>
-                      <span>Kapsülü Kopyala</span>
+                      <span data-i18n>Copy Capsule</span>
                     </button>
-                    <button type="button" class="icon-btn danger-hover" id="btn-code-delete" title="Projeyi indeksten kaldır (kaynak dosyalar silinmez)" data-icon="trash" data-size="14"></button>
+                    <button type="button" class="icon-btn danger-hover" id="btn-code-delete" title="Remove the project from the index (source files are not deleted)" data-icon="trash" data-size="14" data-i18n-attr="title"></button>
                   </div>
                 </header>
 
                 <div class="underline-tabs code-subtabs" id="code-subtabs">
-                  <button type="button" class="u-tab active" data-ctab="overview">Özet & Token</button>
-                  <button type="button" class="u-tab" data-ctab="questions">Sorular & Köprü <span id="code-tab-q-badge" class="inline-count hidden">0</span></button>
-                  <button type="button" class="u-tab" data-ctab="decisions">Kararlar</button>
-                  <button type="button" class="u-tab" data-ctab="files">Kod Haritası</button>
+                  <button type="button" class="u-tab active" data-ctab="overview" data-i18n>Overview &amp; Tokens</button>
+                  <button type="button" class="u-tab" data-ctab="questions"><span data-i18n>Questions &amp; Bridge</span> <span id="code-tab-q-badge" class="inline-count hidden">0</span></button>
+                  <button type="button" class="u-tab" data-ctab="decisions" data-i18n>Decisions</button>
+                  <button type="button" class="u-tab" data-ctab="files" data-i18n>Code Map</button>
                   <button type="button" class="u-tab" data-ctab="setup">Claude Code & AGY</button>
                 </div>
 
@@ -364,52 +365,52 @@
                   <div id="code-panel-overview" class="code-panel active">
                     <div class="code-metrics-strip">
                       <div class="code-metric">
-                        <span class="code-metric-label">Kapsül Boyutu</span>
+                        <span class="code-metric-label" data-i18n>Capsule Size</span>
                         <span id="code-m-capsule" class="code-metric-val">~0 token</span>
                       </div>
                       <div class="code-metric">
-                        <span class="code-metric-label">Ham Depo</span>
+                        <span class="code-metric-label" data-i18n>Raw Repo</span>
                         <span id="code-m-raw" class="code-metric-val">~0 token</span>
                       </div>
                       <div class="code-metric">
-                        <span class="code-metric-label">Token Tasarrufu</span>
+                        <span class="code-metric-label" data-i18n>Token Savings</span>
                         <span id="code-m-saved" class="code-metric-val accent-green">%0</span>
                       </div>
                       <div class="code-metric">
-                        <span class="code-metric-label">Kod İndeksi</span>
-                        <span id="code-m-index" class="code-metric-val">0 dosya · 0 sembol</span>
+                        <span class="code-metric-label" data-i18n>Code Index</span>
+                        <span id="code-m-index" class="code-metric-val" data-i18n>0 files · 0 symbols</span>
                       </div>
                     </div>
 
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Aktif Odak & Token Bütçesi</h2>
-                          <p class="muted-xs">Bağlam daralması (compaction) veya yeni oturumda yapay zekaya enjekte edilecek üst sınır.</p>
+                          <h2 data-i18n>Active Focus &amp; Token Budget</h2>
+                          <p class="muted-xs" data-i18n>The upper limit injected into the AI after context compaction or at the start of a new session.</p>
                         </div>
                       </div>
                       <div class="code-focus-row">
-                        <input id="code-focus-input" type="text" placeholder="Şu anki hedef veya dal (örn. Ödeme webhook doğrulama ve testler)" />
+                        <input id="code-focus-input" type="text" placeholder="Current goal or branch (e.g. payment webhook validation and tests)" data-i18n-attr="placeholder" />
                         <div class="budget-pills" id="code-budget-pills">
-                          <button type="button" class="budget-pill" data-budget="400">Sıkı · 400t</button>
-                          <button type="button" class="budget-pill active" data-budget="700">Dengeli · 700t</button>
-                          <button type="button" class="budget-pill" data-budget="1300">Detaylı · 1300t</button>
+                          <button type="button" class="budget-pill" data-budget="400" data-i18n>Tight · 400t</button>
+                          <button type="button" class="budget-pill active" data-budget="700" data-i18n>Balanced · 700t</button>
+                          <button type="button" class="budget-pill" data-budget="1300" data-i18n>Detailed · 1300t</button>
                         </div>
-                        <button type="button" class="btn btn-sm" id="btn-code-save-meta">Kaydet</button>
+                        <button type="button" class="btn btn-sm" id="btn-code-save-meta" data-i18n>Save</button>
                       </div>
                     </div>
 
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Canlı Hafıza Kapsülü (Oturum Başı / Daralma Sonrası)</h2>
-                          <p class="muted-xs">Tam dosyalar yerine sadece kararlar, son checkpoint ve dosya:satır işaretçileri gönderilir.</p>
+                          <h2 data-i18n>Live Memory Capsule (Session Start / After Compaction)</h2>
+                          <p class="muted-xs" data-i18n>Instead of full files, only decisions, the latest checkpoint and file:line pointers are sent.</p>
                         </div>
                         <span id="code-brief-badge" class="muted-xs"></span>
                       </div>
                       <div class="inline-row">
-                        <input id="code-brief-query" type="text" placeholder="Kapsülü belirli bir konuya odakla (opsiyonel, örn. auth, graph, sql)..." style="flex:1;min-width:220px;" />
-                        <button type="button" class="btn btn-sm" id="btn-code-refresh-brief">Güncelle</button>
+                        <input id="code-brief-query" type="text" placeholder="Focus the capsule on a topic (optional, e.g. auth, graph, sql)..." style="flex:1;min-width:220px;" data-i18n-attr="placeholder" />
+                        <button type="button" class="btn btn-sm" id="btn-code-refresh-brief" data-i18n>Update</button>
                       </div>
                       <textarea id="code-brief-output" rows="9" readonly></textarea>
                     </div>
@@ -417,14 +418,14 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Daralma & İlerleme Kayıtları (Checkpoints)</h2>
-                          <p class="muted-xs">Claude Code PreCompact hook'u veya manuel kayıtla projenin kaldığı yer korunur.</p>
+                          <h2 data-i18n>Compaction &amp; Progress Checkpoints</h2>
+                          <p class="muted-xs" data-i18n>The Claude Code PreCompact hook or a manual entry keeps track of where the project left off.</p>
                         </div>
                       </div>
                       <form id="code-checkpoint-form" class="code-inline-form">
-                        <input id="code-chk-summary" type="text" placeholder="Kısa ilerleme özeti (örn. API rotaları tamamlandı)" required />
-                        <input id="code-chk-next" type="text" placeholder="Sonraki adımlar (virgülle, opsiyonel)" />
-                        <button type="submit" class="btn btn-sm">Checkpoint Ekle</button>
+                        <input id="code-chk-summary" type="text" placeholder="Short progress summary (e.g. API routes done)" required data-i18n-attr="placeholder" />
+                        <input id="code-chk-next" type="text" placeholder="Next steps (comma-separated, optional)" data-i18n-attr="placeholder" />
+                        <button type="submit" class="btn btn-sm" data-i18n>Add Checkpoint</button>
                       </form>
                       <div id="code-checkpoints-list" class="code-list"></div>
                     </div>
@@ -435,24 +436,24 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Soru & Bağlam Çözümleyici (Düşük Tokenli Yanıt)</h2>
-                          <p class="muted-xs">Claude Code veya Antigravity bir soru sorduğunda buraya yaz; geçmiş kararlar ve ilgili dosya:satır işaretçileriyle minimum tokenlik yanıt bağlamı üret.</p>
+                          <h2 data-i18n>Question &amp; Context Resolver (Low-Token Answer)</h2>
+                          <p class="muted-xs" data-i18n>When Claude Code or Antigravity asks a question, type it here to build a minimal-token answer context from past decisions and the relevant file:line pointers.</p>
                         </div>
                       </div>
                       <div class="code-ask-box">
-                        <textarea id="code-ask-input" rows="2" placeholder="Örn: Kimlik doğrulama akışında hangi tabloyu kullanıyorduk ve mevcut middleware nerede?"></textarea>
+                        <textarea id="code-ask-input" rows="2" placeholder="E.g. Which table did we use in the auth flow, and where is the current middleware?" data-i18n-attr="placeholder"></textarea>
                         <div class="inline-row">
-                          <button type="button" class="btn btn-primary btn-sm" id="btn-code-analyze-q">Hafızayla Çözümle</button>
-                          <button type="button" class="btn btn-sm" id="btn-code-create-q">Açık Soru Olarak Kaydet</button>
+                          <button type="button" class="btn btn-primary btn-sm" id="btn-code-analyze-q" data-i18n>Resolve with Memory</button>
+                          <button type="button" class="btn btn-sm" id="btn-code-create-q" data-i18n>Save as Open Question</button>
                           <span id="code-analyze-stats" class="muted-xs"></span>
                         </div>
                       </div>
                       <div id="code-analyze-result" class="code-analyze-result hidden">
                         <div class="code-block-head">
-                          <span class="muted-xs">Claude Code / Antigravity'e yapıştırılacak kompakt bağlam</span>
+                          <span class="muted-xs" data-i18n>Compact context to paste into Claude Code / Antigravity</span>
                           <button type="button" class="btn btn-sm" id="btn-code-copy-analysis">
                             <span data-icon="copy" data-size="13"></span>
-                            <span>Bağlamı Kopyala</span>
+                            <span data-i18n>Copy Context</span>
                           </button>
                         </div>
                         <textarea id="code-analyze-output" rows="8" readonly></textarea>
@@ -462,8 +463,8 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Gelen AI Soruları & Karar Akışı</h2>
-                          <p class="muted-xs">Claude Code (`code_ask_user` / `/omnibase:soru`) veya Antigravity'den gelen sorular burada anlık görünür; yanıtını kalıcı karara çevirebilirsin.</p>
+                          <h2 data-i18n>Incoming AI Questions &amp; Decision Flow</h2>
+                          <p class="muted-xs" data-i18n>Questions from Claude Code (`code_ask_user` / `/omnibase:soru`) or Antigravity show up here instantly; you can turn your answer into a permanent decision.</p>
                         </div>
                       </div>
                       <div id="code-questions-list" class="code-list"></div>
@@ -475,21 +476,21 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Mimari Kararlar & Değişmez Kısıtlar</h2>
-                          <p class="muted-xs">Kısıtlar ve kararlar her oturum kapsülüne öncelikli girer; bağlam daralsa bile yapay zeka aynı hatayı tekrarlamaz.</p>
+                          <h2 data-i18n>Architecture Decisions &amp; Hard Constraints</h2>
+                          <p class="muted-xs" data-i18n>Constraints and decisions go into every session capsule first, so the AI won't repeat the same mistake even after the context is compacted.</p>
                         </div>
                       </div>
                       <form id="code-decision-form" class="code-decision-form">
                         <select id="code-dec-kind" class="styled-select">
-                          <option value="karar">Karar</option>
-                          <option value="kisit">Kısıt (Bozma)</option>
-                          <option value="mimari">Mimari</option>
-                          <option value="hata-cozumu">Hata Çözümü</option>
+                          <option value="karar" data-i18n>Decision</option>
+                          <option value="kisit" data-i18n>Constraint (Do Not Break)</option>
+                          <option value="mimari" data-i18n>Architecture</option>
+                          <option value="hata-cozumu" data-i18n>Bug Fix</option>
                         </select>
-                        <input id="code-dec-title" type="text" placeholder="Kısa karar başlığı (örn. Sıfır npm bağımlılığı, node:sqlite kullan)" required />
-                        <input id="code-dec-rationale" type="text" placeholder="Gerekçe / dikkat edilecek nokta (opsiyonel)" />
-                        <input id="code-dec-files" type="text" placeholder="İlgili dosyalar (virgülle, opsiyonel)" />
-                        <button type="submit" class="btn btn-primary btn-sm">Kaydet</button>
+                        <input id="code-dec-title" type="text" placeholder="Short decision title (e.g. Zero npm dependencies, use node:sqlite)" required data-i18n-attr="placeholder" />
+                        <input id="code-dec-rationale" type="text" placeholder="Rationale / caveat (optional)" data-i18n-attr="placeholder" />
+                        <input id="code-dec-files" type="text" placeholder="Related files (comma-separated, optional)" data-i18n-attr="placeholder" />
+                        <button type="submit" class="btn btn-primary btn-sm" data-i18n>Save</button>
                       </form>
                       <div id="code-decisions-list" class="code-list"></div>
                     </div>
@@ -500,14 +501,14 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Sembol & Dosya Haritası (Katman 1 İndeksi)</h2>
-                          <p class="muted-xs">Tam dosyalar yerine fonksiyon, sınıf ve rota işaretçileri indekslenir. Bir sembole tıklayarak yalnızca o satır aralığını önizleyebilirsin.</p>
+                          <h2 data-i18n>Symbol &amp; File Map (Layer 1 Index)</h2>
+                          <p class="muted-xs" data-i18n>Function, class and route pointers are indexed instead of full files. Click a symbol to preview just that line range.</p>
                         </div>
                         <span id="code-files-count" class="muted-xs"></span>
                       </div>
                       <div class="search-field">
                         <span data-icon="search" data-size="13"></span>
-                        <input id="code-files-search" type="search" placeholder="Dosya, fonksiyon, sınıf veya API rotası ara..." />
+                        <input id="code-files-search" type="search" placeholder="Search files, functions, classes or API routes..." data-i18n-attr="placeholder" />
                       </div>
                       <div id="code-slice-preview" class="code-slice-preview hidden">
                         <div class="code-slice-head">
@@ -525,14 +526,14 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Tek Tıkla Bu Kod Projesine Kur</h2>
-                          <p class="muted-xs">Mevcut ayarları bozmadan proje klasörüne <code>.mcp.json</code>, <code>.claude/settings.local.json</code>, Antigravity <code>.agents/hooks.json</code> (SessionStart + PreInvocation + PostToolUse canlı indeks), <code>AGENTS.md</code>, <code>.agents/skills/omnibase-code-memory/SKILL.md</code> ve Antigravity global <code>~/.gemini/config/mcp_config.json</code> kaydını ekler.</p>
+                          <h2 data-i18n>Install into This Code Project in One Click</h2>
+                          <p class="muted-xs" data-i18n>Adds <code>.mcp.json</code>, <code>.claude/settings.local.json</code>, Antigravity <code>.agents/hooks.json</code> (SessionStart + PreInvocation + PostToolUse live index), <code>AGENTS.md</code>, <code>.agents/skills/omnibase-code-memory/SKILL.md</code> and the Antigravity global <code>~/.gemini/config/mcp_config.json</code> entry to the project folder without breaking your existing settings.</p>
                         </div>
                       </div>
                       <div class="inline-row">
                         <button type="button" class="btn btn-primary btn-sm" id="btn-code-install-proj">
                           <span data-icon="plug" data-size="13"></span>
-                          <span>Bu Projeye Kur (Claude Code + Antigravity)</span>
+                          <span data-i18n>Install into This Project (Claude Code + Antigravity)</span>
                         </button>
                         <span id="code-install-status" class="status-text"></span>
                       </div>
@@ -541,39 +542,39 @@
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Claude Code Marketplace (Tüm Projelerde Kalıcı Kurulum)</h2>
-                          <p class="muted-xs">Yerel Marketplace olarak bir kez eklendiğinde tüm Claude Code oturumlarında (`--scope user`) otomatik çalışır: <code>/omnibase:beyin</code>, <code>/omnibase:karar</code>, <code>/omnibase:checkpoint</code>, <code>/omnibase:soru</code> + <code>PreCompact</code> &amp; <code>SessionStart</code> hook'ları.</p>
+                          <h2 data-i18n>Claude Code Marketplace (Permanent Install for All Projects)</h2>
+                          <p class="muted-xs" data-i18n>Once added as a local marketplace, it runs automatically in every Claude Code session (`--scope user`): <code>/omnibase:beyin</code>, <code>/omnibase:karar</code>, <code>/omnibase:checkpoint</code>, <code>/omnibase:soru</code> + the <code>PreCompact</code> &amp; <code>SessionStart</code> hooks.</p>
                         </div>
                       </div>
                       <div class="code-row">
                         <code id="code-claude-mkt-add"></code>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mkt-add">1. Ekle</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mkt-add" data-i18n>1. Add</button>
                       </div>
                       <div class="code-row">
                         <code id="code-claude-mkt-install"></code>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mkt-install">2. Kur</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mkt-install" data-i18n>2. Install</button>
                       </div>
                       <div class="code-row">
                         <code id="code-claude-plugin-cmd"></code>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-plugin-cmd">Tek Seferlik</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-plugin-cmd" data-i18n>One-Time</button>
                       </div>
                       <div class="code-row">
                         <code id="code-claude-mcp-cmd"></code>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mcp-cmd">Sadece MCP</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-claude-mcp-cmd" data-i18n>MCP Only</button>
                       </div>
                     </div>
 
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
-                          <h2>Antigravity Eklentisi & MCP Yapılandırması</h2>
-                          <p class="muted-xs">Antigravity ile Claude Code aynı SQLite + Obsidian kod hafızasını anlık paylaşır.</p>
+                          <h2 data-i18n>Antigravity Plugin &amp; MCP Configuration</h2>
+                          <p class="muted-xs" data-i18n>Antigravity and Claude Code share the same SQLite + Obsidian code memory in real time.</p>
                         </div>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-mcp-json">JSON Kopyala</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-mcp-json" data-i18n>Copy JSON</button>
                       </div>
                       <div class="code-row">
                         <code id="code-agy-plugin-path"></code>
-                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-plugin-path">Yolu Kopyala</button>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-plugin-path" data-i18n>Copy Path</button>
                       </div>
                       <pre id="code-agy-mcp-json" class="code-block-pre"></pre>
                     </div>
@@ -590,20 +591,20 @@
             <div class="datasets-list-pane">
               <div class="pane-head-row">
                 <div>
-                  <h2>Veri Merkezi</h2>
-                  <p class="muted-xs">Ayrıştırılmış veri setleri &amp; kişisel depo</p>
+                  <h2 data-i18n>Data Hub</h2>
+                  <p class="muted-xs" data-i18n>Parsed datasets &amp; personal store</p>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-ds-new">+ Yeni</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-ds-new" data-i18n>+ New</button>
               </div>
 
               <div class="ds-bulk-exports">
                 <button type="button" class="btn btn-sm" id="btn-ds-export-all-xlsx">
                   <span data-icon="download" data-size="13"></span>
-                  <span>Tümünü Excel (.xlsx)</span>
+                  <span data-i18n>Export All to Excel (.xlsx)</span>
                 </button>
                 <button type="button" class="btn btn-sm" id="btn-ds-export-all-sql">
                   <span data-icon="database" data-size="13"></span>
-                  <span>Tümünü SQL (.sql)</span>
+                  <span data-i18n>Export All to SQL (.sql)</span>
                 </button>
               </div>
 
@@ -614,14 +615,14 @@
               <div class="ds-viewer-head">
                 <div>
                   <div class="ds-title-row">
-                    <h1 id="ds-title">Veri Seti</h1>
+                    <h1 id="ds-title" data-i18n>Dataset</h1>
                     <span id="ds-meta-badges" class="ds-meta-badges"></span>
                   </div>
                   <p id="ds-desc" class="muted"></p>
                 </div>
                 <div class="ds-head-actions">
-                  <button type="button" class="btn btn-sm" id="btn-ds-snapshot">Filtreyi Kaydet</button>
-                  <button type="button" class="btn btn-sm danger-btn hidden" id="btn-ds-delete">Sil</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-snapshot" data-i18n>Save Filter</button>
+                  <button type="button" class="btn btn-sm danger-btn hidden" id="btn-ds-delete" data-i18n>Delete</button>
                 </div>
               </div>
 
@@ -629,25 +630,25 @@
 
               <div class="ds-toolbar">
                 <div class="ds-filter-group">
-                  <input id="ds-search" type="search" placeholder="Satırlarda ara..." />
-                  <select id="ds-filter-source" class="styled-select" aria-label="Kaynak Filtresi">
-                    <option value="all">Tüm Kaynaklar</option>
+                  <input id="ds-search" type="search" placeholder="Search rows..." data-i18n-attr="placeholder" />
+                  <select id="ds-filter-source" class="styled-select" aria-label="Source filter" data-i18n-attr="aria-label">
+                    <option value="all" data-i18n>All Sources</option>
                     <option value="chatgpt">ChatGPT</option>
                     <option value="claude">Claude</option>
                     <option value="gemini">Gemini</option>
-                    <option value="manual">Manuel</option>
+                    <option value="manual" data-i18n>Manual</option>
                   </select>
-                  <select id="ds-filter-project" class="styled-select" aria-label="Proje Filtresi">
-                    <option value="all">Tüm Projeler</option>
+                  <select id="ds-filter-project" class="styled-select" aria-label="Project filter" data-i18n-attr="aria-label">
+                    <option value="all" data-i18n>All Projects</option>
                   </select>
                   <label class="inline-check">
                     <input id="ds-mask-secrets" type="checkbox" checked />
-                    <span>Gizli verileri maskele</span>
+                    <span data-i18n>Mask sensitive data</span>
                   </label>
                 </div>
 
                 <div class="ds-export-group">
-                  <select id="ds-sql-dialect" class="styled-select" aria-label="SQL Lehçesi">
+                  <select id="ds-sql-dialect" class="styled-select" aria-label="SQL dialect" data-i18n-attr="aria-label">
                     <option value="sqlite">SQLite SQL</option>
                     <option value="mysql">MySQL SQL</option>
                     <option value="postgres">PostgreSQL SQL</option>
@@ -668,15 +669,15 @@
               </div>
 
               <div class="ds-pagination">
-                <span id="ds-page-info" class="muted-xs">0 satır</span>
+                <span id="ds-page-info" class="muted-xs" data-i18n>0 rows</span>
                 <div class="ds-page-controls">
-                  <select id="ds-page-size" class="styled-select" aria-label="Sayfa Boyutu">
-                    <option value="25">25 satır</option>
-                    <option value="50" selected>50 satır</option>
-                    <option value="100">100 satır</option>
+                  <select id="ds-page-size" class="styled-select" aria-label="Page size" data-i18n-attr="aria-label">
+                    <option value="25" data-i18n>25 rows</option>
+                    <option value="50" selected data-i18n>50 rows</option>
+                    <option value="100" data-i18n>100 rows</option>
                   </select>
-                  <button type="button" class="btn btn-sm" id="btn-ds-prev">Önceki</button>
-                  <button type="button" class="btn btn-sm" id="btn-ds-next">Sonraki</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-prev" data-i18n>Previous</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-next" data-i18n>Next</button>
                 </div>
               </div>
             </div>
@@ -688,35 +689,35 @@
           <div class="settings-scroll">
             <div class="page-head">
               <div>
-                <h1>AI Bağlantısı & Uygulama</h1>
-                <p class="muted">ChatGPT (Free), Gemini (Pro) ve Claude (Pro) oturumlarını yerel belleğine bağla.</p>
+                <h1 data-i18n>AI Connection &amp; App</h1>
+                <p class="muted" data-i18n>Connect your ChatGPT (Free), Gemini (Pro) and Claude (Pro) sessions to your local memory.</p>
               </div>
             </div>
 
             <div class="settings-section">
               <div class="section-head-row">
                 <div>
-                  <h2>Bulut Yedekleme &amp; Google Hesabı (omnibase.com.tr)</h2>
-                  <p class="muted">Google hesabınla tek tıkla bağlan; yerel beynin kendi özel bulut kasana otomatik yedeklensin ve telefonundan eriş.</p>
+                  <h2 data-i18n>Cloud Backup &amp; Google Account (omnibase.com.tr)</h2>
+                  <p class="muted" data-i18n>Connect your Google account in one click: your local brain is backed up automatically to your private cloud vault, and you can reach it from your phone.</p>
                 </div>
-                <span id="cloud-sync-badge" class="muted-xs">Ayarlanmadı</span>
+                <span id="cloud-sync-badge" class="muted-xs" data-i18n>Not set up</span>
               </div>
               <div class="inline-row">
-                <button class="btn btn-primary btn-sm" id="btn-cloud-google-pair">Google ile Hesabını Bağla (omnibase.com.tr)</button>
+                <button class="btn btn-primary btn-sm" id="btn-cloud-google-pair" data-i18n>Connect Your Google Account (omnibase.com.tr)</button>
                 <span id="cloud-account-label" class="muted-xs"></span>
               </div>
               <div class="inline-row">
                 <input id="cloud-sync-url" type="url" placeholder="https://omnibase.com.tr/api.php" />
-                <input id="cloud-sync-token" type="password" placeholder="Sync Token (otomatik dolar veya manuel gir)" />
+                <input id="cloud-sync-token" type="password" placeholder="Sync Token (filled in automatically, or enter it manually)" data-i18n-attr="placeholder" />
               </div>
               <div class="inline-row">
                 <label class="inline-check">
                   <input id="cloud-sync-auto" type="checkbox" checked />
-                  <span>Değişiklikleri otomatik yedekle</span>
+                  <span data-i18n>Back up changes automatically</span>
                 </label>
-                <button class="btn btn-sm" id="btn-cloud-save">Kaydet</button>
-                <button class="btn btn-primary btn-sm" id="btn-cloud-sync">Şimdi Senkronize Et</button>
-                <button class="btn btn-sm" id="btn-cloud-pull">Buluttan Çek</button>
+                <button class="btn btn-sm" id="btn-cloud-save" data-i18n>Save</button>
+                <button class="btn btn-primary btn-sm" id="btn-cloud-sync" data-i18n>Sync Now</button>
+                <button class="btn btn-sm" id="btn-cloud-pull" data-i18n>Pull from Cloud</button>
               </div>
               <div id="cloud-sync-status" class="status-text"></div>
             </div>
@@ -724,13 +725,13 @@
             <div class="settings-section">
               <div class="section-head-row">
                 <div>
-                  <h2>Otomatik Sohbet Senkronu (ChatGPT · Claude · Gemini)</h2>
-                  <p class="muted">Tarayıcı eklentisi (v2.0) açık oturumlarındaki tüm geçmiş ve yeni sohbetleri düzenli aralıklarla yerel belleğine ve bağlı Google bulut kasana aktarır.</p>
+                  <h2 data-i18n>Automatic Chat Sync (ChatGPT · Claude · Gemini)</h2>
+                  <p class="muted" data-i18n>The browser extension (v2.0) regularly copies all past and new chats from your open sessions into your local memory and your linked Google cloud vault.</p>
                 </div>
-                <button class="btn btn-sm" id="btn-refresh-sync-sources">Durumu Yenile</button>
+                <button class="btn btn-sm" id="btn-refresh-sync-sources" data-i18n>Refresh Status</button>
               </div>
               <div id="sync-sources-list" class="kv-grid">
-                <span class="muted">Yükleniyor...</span>
+                <span class="muted" data-i18n>Loading...</span>
                 <span></span>
               </div>
             </div>
@@ -738,31 +739,31 @@
             <div class="settings-section">
               <div class="section-head-row">
                 <div>
-                  <h2>Bağlam Paketi</h2>
-                  <p class="muted">Yeni bir yapay zeka sohbetine geçerken yerel hafızanı ve proje özetini tek hamlede kopyala.</p>
+                  <h2 data-i18n>Context Pack</h2>
+                  <p class="muted" data-i18n>Copy your local memory and project summary in one go when you start a new AI chat.</p>
                 </div>
-                <span id="ctx-token-badge" class="muted-xs">0 karakter</span>
+                <span id="ctx-token-badge" class="muted-xs" data-i18n>0 characters</span>
               </div>
               <div class="inline-row">
                 <select id="ctx-project-select" class="styled-select"></select>
-                <input id="ctx-query-input" type="text" placeholder="Odak konu (opsiyonel)" />
-                <button class="btn btn-sm" id="btn-build-context">Yenile</button>
-                <button class="btn btn-primary btn-sm" id="btn-copy-context">Kopyala</button>
+                <input id="ctx-query-input" type="text" placeholder="Focus topic (optional)" data-i18n-attr="placeholder" />
+                <button class="btn btn-sm" id="btn-build-context" data-i18n>Refresh</button>
+                <button class="btn btn-primary btn-sm" id="btn-copy-context" data-i18n>Copy</button>
               </div>
               <textarea id="ctx-output" readonly rows="8"></textarea>
             </div>
 
             <div class="settings-section">
-              <h2>Sohbet Geçmişi İçe Aktar</h2>
-              <p class="muted">ChatGPT (<code>.zip</code> veya <code>conversations.json</code>), Claude (<code>conversations.json</code>) veya Gemini Takeout dosyalarını yükle.</p>
+              <h2 data-i18n>Import Chat History</h2>
+              <p class="muted" data-i18n>Upload ChatGPT (<code>.zip</code> or <code>conversations.json</code>), Claude (<code>conversations.json</code>) or Gemini Takeout files.</p>
               <div id="import-dropzone" class="dropzone">
                 <span data-icon="upload" data-size="16"></span>
-                <span>Dosya seçmek için tıkla veya buraya bırak (.zip, .json, .txt)</span>
+                <span data-i18n>Click to choose a file or drop it here (.zip, .json, .txt)</span>
                 <input type="file" id="import-file-input" accept=".json,.zip,.txt,.md" hidden />
               </div>
               <div class="inline-row">
                 <select id="import-source-hint" class="styled-select">
-                  <option value="">Kaynağı otomatik algıla</option>
+                  <option value="" data-i18n>Detect source automatically</option>
                   <option value="chatgpt">ChatGPT</option>
                   <option value="claude">Claude</option>
                   <option value="gemini">Gemini</option>
@@ -773,42 +774,42 @@
             </div>
 
             <div class="settings-section">
-              <h2>Tarayıcı Eklentisi (ChatGPT, Gemini, Claude Web)</h2>
-              <p class="muted">Chrome veya Edge üzerinde <code>chrome://extensions</code> aç, Geliştirici Modu'nu etkinleştir ve <b>Paketlenmemiş öğe yükle</b> ile bu klasörü seç:</p>
+              <h2 data-i18n>Browser Extension (ChatGPT, Gemini, Claude Web)</h2>
+              <p class="muted" data-i18n>In Chrome or Edge, open <code>chrome://extensions</code>, turn on Developer mode and pick this folder with <b>Load unpacked</b>:</p>
               <div class="code-row">
-                <code id="setup-ext-path">Yükleniyor...</code>
-                <button class="btn btn-sm copy-code-btn" data-target="setup-ext-path">Kopyala</button>
+                <code id="setup-ext-path" data-i18n>Loading...</code>
+                <button class="btn btn-sm copy-code-btn" data-target="setup-ext-path" data-i18n>Copy</button>
               </div>
             </div>
 
             <div class="settings-section">
-              <h2>MCP Sunucusu (Claude Pro Desktop & Gemini CLI)</h2>
-              <p class="muted"><code>claude_desktop_config.json</code> dosyasına ekleyin:</p>
+              <h2 data-i18n>MCP Server (Claude Pro Desktop &amp; Gemini CLI)</h2>
+              <p class="muted" data-i18n>Add this to <code>claude_desktop_config.json</code>:</p>
               <div class="code-row">
-                <pre id="setup-mcp-json">Yükleniyor...</pre>
-                <button class="btn btn-sm copy-code-btn" data-target="setup-mcp-json">Kopyala</button>
+                <pre id="setup-mcp-json" data-i18n>Loading...</pre>
+                <button class="btn btn-sm copy-code-btn" data-target="setup-mcp-json" data-i18n>Copy</button>
               </div>
             </div>
 
             <div class="settings-section">
-              <h2>Otomatik Öğrenme Sistem Talimatı</h2>
-              <p class="muted">ChatGPT Custom Instructions, Claude Projects veya Gemini Gems içine ekleyebilirsin:</p>
+              <h2 data-i18n>Auto-Learning System Instruction</h2>
+              <p class="muted" data-i18n>You can add this to ChatGPT Custom Instructions, Claude Projects or Gemini Gems:</p>
               <div class="code-row">
-                <pre id="setup-sys-prompt">Yükleniyor...</pre>
-                <button class="btn btn-sm copy-code-btn" data-target="setup-sys-prompt">Kopyala</button>
+                <pre id="setup-sys-prompt" data-i18n>Loading...</pre>
+                <button class="btn btn-sm copy-code-btn" data-target="setup-sys-prompt" data-i18n>Copy</button>
               </div>
             </div>
 
             <div class="settings-section">
-              <h2>Masaüstü Uygulaması & Yerel Depolama</h2>
+              <h2 data-i18n>Desktop App &amp; Local Storage</h2>
               <div class="kv-grid">
                 <span class="muted">Obsidian Vault</span>
                 <code id="setup-vault-path">-</code>
-                <span class="muted">Veritabanı</span>
+                <span class="muted" data-i18n>Database</span>
                 <code id="setup-db-path">-</code>
               </div>
               <div class="inline-row" style="margin-top:6px;">
-                <button class="btn btn-sm danger-btn" id="btn-shutdown-server">Arka Plan Sunucusunu Durdur</button>
+                <button class="btn btn-sm danger-btn" id="btn-shutdown-server" data-i18n>Stop Background Server</button>
               </div>
             </div>
           </div>
@@ -819,32 +820,32 @@
     <!-- Contextual Right Inspector Drawer (Closed by default) -->
     <aside id="sidebar-right">
       <div class="inspector-tabs underline-tabs">
-        <button class="u-tab active" data-tab="links">Bağlantılar</button>
-        <button class="u-tab" data-tab="outline">İçindekiler</button>
-        <button class="u-tab" data-tab="related">İlgili</button>
+        <button class="u-tab active" data-tab="links" data-i18n>Links</button>
+        <button class="u-tab" data-tab="outline" data-i18n>Outline</button>
+        <button class="u-tab" data-tab="related" data-i18n>Related</button>
       </div>
 
       <div id="inspector-panel-links" class="inspector-panel active">
         <div class="inspector-block">
-          <div class="group-header"><span>GERİ BAĞLANTILAR</span></div>
+          <div class="group-header"><span data-i18n>BACKLINKS</span></div>
           <div id="inspector-backlinks" class="inspector-list"></div>
         </div>
         <div class="inspector-block">
-          <div class="group-header"><span>BAĞLANMAMIŞ BAHSETMELER</span></div>
+          <div class="group-header"><span data-i18n>UNLINKED MENTIONS</span></div>
           <div id="inspector-unlinked" class="inspector-list"></div>
         </div>
       </div>
 
       <div id="inspector-panel-outline" class="inspector-panel">
         <div class="inspector-block">
-          <div class="group-header"><span>BAŞLIKLAR</span></div>
+          <div class="group-header"><span data-i18n>HEADINGS</span></div>
           <div id="inspector-outline" class="inspector-list"></div>
         </div>
       </div>
 
       <div id="inspector-panel-related" class="inspector-panel">
         <div class="inspector-block">
-          <div class="group-header"><span>PROJE SOHBETLERİ & HAFIZA</span></div>
+          <div class="group-header"><span data-i18n>PROJECT CHATS &amp; MEMORY</span></div>
           <div id="inspector-related" class="inspector-list"></div>
         </div>
       </div>
@@ -856,7 +857,7 @@
     <div class="modal-card palette-card">
       <div class="palette-input-row">
         <span data-icon="search" data-size="15"></span>
-        <input id="palette-input" type="text" placeholder="Not, sohbet veya hafıza ara... (↑ ↓ Enter · Esc)" />
+        <input id="palette-input" type="text" placeholder="Search notes, chats or memory... (↑ ↓ Enter · Esc)" data-i18n-attr="placeholder" />
       </div>
       <div id="palette-results" class="palette-results"></div>
     </div>
@@ -866,7 +867,7 @@
   <div id="dialog-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="dialog-title">İşlem</h3>
+        <h3 id="dialog-title" data-i18n>Action</h3>
         <button class="icon-btn" id="dialog-close" data-icon="close" data-size="14"></button>
       </div>
       <div id="dialog-body"></div>
@@ -875,26 +876,26 @@
 
   <!-- Mobile Sidebar Backdrop & Bottom Nav -->
   <div id="mobile-backdrop" class="mobile-backdrop hidden"></div>
-  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobil Gezinme">
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile navigation" data-i18n-attr="aria-label">
     <button class="mobile-nav-btn active" data-view="editor">
       <span data-icon="file-text" data-size="18"></span>
-      <span>Notlar</span>
+      <span data-i18n>Notes</span>
     </button>
     <button class="mobile-nav-btn" data-view="chats">
       <span data-icon="messages" data-size="18"></span>
-      <span>Sohbet</span>
+      <span data-i18n>Chat</span>
     </button>
     <button class="mobile-nav-btn" data-view="memory">
       <span data-icon="layers" data-size="18"></span>
-      <span>Hafıza</span>
+      <span data-i18n>Memory</span>
     </button>
     <button class="mobile-nav-btn" data-view="code">
       <span data-icon="code" data-size="18"></span>
-      <span>Kod</span>
+      <span data-i18n>Code</span>
     </button>
     <button class="mobile-nav-btn" data-view="connect">
       <span data-icon="plug" data-size="18"></span>
-      <span>Bağlantı</span>
+      <span data-i18n>Connect</span>
     </button>
   </nav>
 
@@ -905,15 +906,16 @@
         <img src="/icon.svg" alt="" width="24" height="24" />
         <span>OmniBase</span>
       </div>
-      <p class="auth-subtitle">Kişisel hafızana erişmek için şifreni gir.</p>
-      <input id="auth-password-input" type="password" autocomplete="current-password" placeholder="Erişim şifresi" required />
+      <p class="auth-subtitle" data-i18n>Enter your password to access your personal memory.</p>
+      <input id="auth-password-input" type="password" autocomplete="current-password" placeholder="Access password" required data-i18n-attr="placeholder" />
       <div id="auth-error" class="auth-error hidden"></div>
-      <button type="submit" class="btn primary auth-submit">Giriş Yap</button>
+      <button type="submit" class="btn primary auth-submit" data-i18n>Sign In</button>
     </form>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/i18n.js"></script>
   <script src="/icons.js"></script>
   <script src="/app.js"></script>
 </body>

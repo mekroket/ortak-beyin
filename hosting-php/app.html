@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -27,18 +27,18 @@
           <div class="auth-domain">omnibase.com.tr</div>
         </div>
       </div>
-      <p class="auth-desc">Kişisel bilgi tabanına erişmek için kasayı aç. Oturumlar sunucu tarafında doğrulanır ve CSRF/hız sınırlaması ile korunur.</p>
+      <p class="auth-desc" data-i18n="auth.desc">Unlock the vault to access your personal knowledge base. Sessions are verified on the server and protected by CSRF checks and rate limiting.</p>
       <div class="auth-field">
-        <label for="auth-password">Erişim Şifresi</label>
-        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Şifreni gir" required />
+        <label for="auth-password" data-i18n="auth.password">Access Password</label>
+        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Enter your password" data-i18n-attr="placeholder:auth.passwordPh" required />
       </div>
       <div id="auth-totp-wrap" class="auth-field hidden">
-        <label for="auth-totp">2FA Doğrulama Kodu (6 hane)</label>
+        <label for="auth-totp" data-i18n="auth.totp">2FA Verification Code (6 digits)</label>
         <input id="auth-totp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" />
       </div>
       <div id="auth-error" class="auth-error hidden"></div>
-      <button type="submit" id="auth-submit-btn" class="btn btn-primary auth-submit">Kasayı Aç</button>
-      <div class="auth-footer-note">HTTPS · HttpOnly SameSite=Strict · Brute-Force Korumalı</div>
+      <button type="submit" id="auth-submit-btn" class="btn btn-primary auth-submit" data-i18n="auth.submit">Unlock Vault</button>
+      <div class="auth-footer-note" data-i18n="auth.footer">HTTPS · HttpOnly SameSite=Strict · Brute-Force Protected</div>
     </form>
   </section>
 
@@ -51,35 +51,35 @@
           <span class="app-name">OmniBase</span>
         </div>
         <div class="header-icon-group">
-          <button class="icon-btn" id="btn-palette" title="Hızlı Ara (Ctrl+K)" data-icon="search" data-size="15"></button>
-          <button class="icon-btn" id="btn-new-note" title="Yeni Not (Ctrl+N)" data-icon="plus" data-size="15"></button>
+          <button class="icon-btn" id="btn-palette" title="Quick Search (Ctrl+K)" data-i18n-attr="title:side.search" data-icon="search" data-size="15"></button>
+          <button class="icon-btn" id="btn-new-note" title="New Note (Ctrl+N)" data-i18n-attr="title:side.newNote" data-icon="plus" data-size="15"></button>
         </div>
       </div>
 
-      <nav class="nav-list" aria-label="Ana Görünümler">
+      <nav class="nav-list" aria-label="Main views" data-i18n-attr="aria-label:side.navAria">
         <button class="nav-item active" data-view="editor">
           <span data-icon="file-text" data-size="15"></span>
-          <span class="nav-label">Notlar</span>
+          <span class="nav-label" data-i18n="nav.notes">Notes</span>
           <span class="nav-count" id="nav-badge-notes">0</span>
         </button>
         <button class="nav-item" data-view="chats">
           <span data-icon="messages" data-size="15"></span>
-          <span class="nav-label">Sohbetler</span>
+          <span class="nav-label" data-i18n="nav.chats">Chats</span>
           <span class="nav-count" id="nav-badge-chats">0</span>
         </button>
         <button class="nav-item" data-view="memory">
           <span data-icon="layers" data-size="15"></span>
-          <span class="nav-label">Hafıza</span>
+          <span class="nav-label" data-i18n="nav.memory">Memory</span>
           <span class="nav-count" id="nav-badge-facts">0</span>
         </button>
         <button class="nav-item" data-view="code">
           <span data-icon="code" data-size="15"></span>
-          <span class="nav-label">Kod Projeleri</span>
+          <span class="nav-label" data-i18n="nav.code">Code Projects</span>
           <span class="nav-count" id="nav-badge-code">0</span>
         </button>
         <button class="nav-item" data-view="security">
           <span data-icon="shield" data-size="15"></span>
-          <span class="nav-label">Güvenlik</span>
+          <span class="nav-label" data-i18n="nav.security">Security</span>
           <span class="nav-count" id="nav-badge-sessions">0</span>
         </button>
       </nav>
@@ -87,14 +87,14 @@
       <div class="sidebar-scroll">
         <div class="sidebar-group">
           <div class="group-header">
-            <span>PROJELER</span>
+            <span data-i18n="side.projects">PROJECTS</span>
           </div>
           <div id="projects-list" class="tree-list"></div>
         </div>
 
         <div class="sidebar-group">
           <div class="group-header">
-            <span>KASA DOSYALARI</span>
+            <span data-i18n="side.files">VAULT FILES</span>
           </div>
           <div id="file-tree" class="tree-list"></div>
         </div>
@@ -103,12 +103,13 @@
       <div class="sidebar-footer">
         <div class="status-pill" id="sync-status-pill">
           <span class="live-dot"></span>
-          <span id="sync-status-text">Bulut Yedek</span>
+          <span id="sync-status-text" data-i18n="side.cloudBackup">Cloud Backup</span>
         </div>
         <div class="footer-actions">
-          <button class="icon-btn" id="btn-refresh" title="Yenile" data-icon="refresh" data-size="14"></button>
-          <button class="icon-btn" id="btn-theme-toggle" title="Tema Değiştir" data-icon="sun" data-size="14"></button>
-          <button class="icon-btn" id="btn-logout" title="Oturumu Kapat" data-icon="lock" data-size="14"></button>
+          <button class="icon-btn lang-btn" id="btn-lang" type="button" title="Türkçe" aria-label="Türkçe">TR</button>
+          <button class="icon-btn" id="btn-refresh" title="Refresh" data-i18n-attr="title:side.refresh" data-icon="refresh" data-size="14"></button>
+          <button class="icon-btn" id="btn-theme-toggle" title="Toggle Theme" data-i18n-attr="title:side.theme" data-icon="sun" data-size="14"></button>
+          <button class="icon-btn" id="btn-logout" title="Sign Out" data-i18n-attr="title:side.logout" data-icon="lock" data-size="14"></button>
         </div>
       </div>
     </aside>
@@ -116,18 +117,18 @@
     <main id="workspace">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn" id="btn-toggle-left" title="Kenar Çubuğu" data-icon="panel-left" data-size="15"></button>
-          <span id="view-title" class="view-title">Notlar</span>
+          <button class="icon-btn" id="btn-toggle-left" title="Sidebar" data-i18n-attr="title:top.sidebar" data-icon="panel-left" data-size="15"></button>
+          <span id="view-title" class="view-title">Notes</span>
         </div>
 
         <div class="topbar-right">
           <div id="topbar-editor-actions" class="action-group">
-            <div class="segmented" role="group" aria-label="Editör Modu">
-              <button class="seg-btn active" data-editor-mode="preview">Oku</button>
-              <button class="seg-btn" data-editor-mode="split">Böl</button>
-              <button class="seg-btn" data-editor-mode="edit">Yaz</button>
+            <div class="segmented" role="group" aria-label="Editor mode" data-i18n-attr="aria-label:top.editorMode">
+              <button class="seg-btn active" data-editor-mode="preview" data-i18n="top.read">Read</button>
+              <button class="seg-btn" data-editor-mode="split" data-i18n="top.split">Split</button>
+              <button class="seg-btn" data-editor-mode="edit" data-i18n="top.write">Write</button>
             </div>
-            <button class="btn btn-primary btn-sm" id="btn-save-note">Kaydet</button>
+            <button class="btn btn-primary btn-sm" id="btn-save-note" data-i18n="top.save">Save</button>
           </div>
         </div>
       </header>
@@ -136,15 +137,15 @@
         <!-- View 1: Notes Editor & Live Markdown Preview -->
         <section id="view-editor" class="view active">
           <div class="note-meta-bar">
-            <input id="note-title-input" class="note-title-input" type="text" placeholder="Not başlığı..." />
+            <input id="note-title-input" class="note-title-input" type="text" placeholder="Note title..." data-i18n-attr="placeholder:editor.titlePh" />
             <div class="note-meta-sub">
               <span id="note-path-label" class="mono-xs"></span>
-              <span id="note-dirty-indicator" class="dirty-tag hidden">Kaydedilmedi</span>
+              <span id="note-dirty-indicator" class="dirty-tag hidden" data-i18n="editor.unsaved">Unsaved</span>
             </div>
           </div>
           <div id="editor-body" class="editor-body mode-preview">
             <div class="editor-pane-raw">
-              <textarea id="md-editor" spellcheck="false" placeholder="Markdown notunu buraya yaz..."></textarea>
+              <textarea id="md-editor" spellcheck="false" placeholder="Write your Markdown note here..." data-i18n-attr="placeholder:editor.bodyPh"></textarea>
             </div>
             <div class="editor-pane-preview">
               <article id="md-preview" class="markdown-body"></article>
@@ -157,9 +158,9 @@
           <div class="split-layout">
             <div class="list-pane">
               <div class="pane-toolbar">
-                <input id="chat-search-input" type="search" placeholder="Sohbetlerde ara..." />
+                <input id="chat-search-input" type="search" placeholder="Search chats..." data-i18n-attr="placeholder:chats.searchPh" />
                 <div class="filter-pills">
-                  <button class="pill active" data-chat-source="all">Tümü</button>
+                  <button class="pill active" data-chat-source="all" data-i18n="chats.all">All</button>
                   <button class="pill" data-chat-source="chatgpt">ChatGPT</button>
                   <button class="pill" data-chat-source="gemini">Gemini</button>
                   <button class="pill" data-chat-source="claude">Claude</button>
@@ -168,10 +169,10 @@
               <div id="chats-list" class="pane-scroll"></div>
             </div>
             <div class="detail-pane">
-              <div id="chat-detail-empty" class="empty-state">İncelemek için soldan bir sohbet seç.</div>
+              <div id="chat-detail-empty" class="empty-state" data-i18n="chats.empty">Select a chat on the left to view it.</div>
               <div id="chat-detail-view" class="chat-detail hidden">
                 <div class="chat-detail-head">
-                  <button id="btn-chat-back" class="btn btn-sm mobile-only">Geri</button>
+                  <button id="btn-chat-back" class="btn btn-sm mobile-only" data-i18n="chats.back">Back</button>
                   <div>
                     <h2 id="chat-detail-title"></h2>
                     <div id="chat-detail-meta" class="muted-xs"></div>
@@ -188,28 +189,28 @@
           <div class="page-scroll">
             <div class="page-head">
               <div>
-                <h1>Öğrenilen Hafıza</h1>
-                <p class="muted">Yapay zeka oturumlarından ve mobilden eklenen kalıcı bilgilerin.</p>
+                <h1 data-i18n="memory.title">Learned Memory</h1>
+                <p class="muted" data-i18n="memory.sub">Persistent facts added from your AI sessions and from mobile.</p>
               </div>
-              <button class="btn btn-primary btn-sm" id="btn-toggle-fact-form">Bilgi Ekle</button>
+              <button class="btn btn-primary btn-sm" id="btn-toggle-fact-form" data-i18n="memory.add">Add Fact</button>
             </div>
 
             <form id="fact-form" class="card inline-form hidden">
               <select id="fact-category" class="styled-select">
-                <option value="genel">Genel</option>
-                <option value="karar">Karar</option>
-                <option value="hedef">Hedef</option>
-                <option value="tercih">Tercih</option>
-                <option value="teknoloji">Teknoloji</option>
-                <option value="kisit">Kısıt</option>
-                <option value="kimlik">Kimlik</option>
+                <option value="genel" data-i18n="cat.genel">General</option>
+                <option value="karar" data-i18n="cat.karar">Decision</option>
+                <option value="hedef" data-i18n="cat.hedef">Goal</option>
+                <option value="tercih" data-i18n="cat.tercih">Preference</option>
+                <option value="teknoloji" data-i18n="cat.teknoloji">Technology</option>
+                <option value="kisit" data-i18n="cat.kisit">Constraint</option>
+                <option value="kimlik" data-i18n="cat.kimlik">Identity</option>
               </select>
-              <input id="fact-value-input" type="text" placeholder="Kalıcı bilgi veya kural yaz..." required />
-              <button type="submit" class="btn btn-primary btn-sm">Kaydet</button>
+              <input id="fact-value-input" type="text" placeholder="Write a persistent fact or rule..." data-i18n-attr="placeholder:memory.valuePh" required />
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="top.save">Save</button>
             </form>
 
             <div class="pane-toolbar-inline">
-              <input id="fact-search-input" type="search" placeholder="Hafızada ara..." />
+              <input id="fact-search-input" type="search" placeholder="Search memory..." data-i18n-attr="placeholder:memory.searchPh" />
             </div>
             <div id="facts-container" class="facts-grid"></div>
           </div>
@@ -220,17 +221,17 @@
           <div class="page-scroll">
             <div class="page-head">
               <div>
-                <h1>Kod Projeleri Hafızası</h1>
-                <p class="muted">Claude Code ve Antigravity oturumlarından senkronlanan mimari kararlar ve checkpointler.</p>
+                <h1 data-i18n="code.title">Code Project Memory</h1>
+                <p class="muted" data-i18n="code.sub">Architecture decisions and checkpoints synced from Claude Code and Antigravity sessions.</p>
               </div>
             </div>
             <div class="code-columns">
               <div class="code-col">
-                <div class="col-title">Mimari Kararlar &amp; Kısıtlar</div>
+                <div class="col-title" data-i18n="code.decisions">Architecture Decisions &amp; Constraints</div>
                 <div id="code-decisions-list" class="stack-list"></div>
               </div>
               <div class="code-col">
-                <div class="col-title">Son Checkpointler</div>
+                <div class="col-title" data-i18n="code.checkpoints">Recent Checkpoints</div>
                 <div id="code-checkpoints-list" class="stack-list"></div>
               </div>
             </div>
@@ -242,40 +243,40 @@
           <div class="page-scroll">
             <div class="page-head">
               <div>
-                <h1>Güvenlik &amp; Oturum Yönetimi</h1>
-                <p class="muted">Aktif cihaz oturumları, son giriş denemeleri ve siber güvenlik korumaları.</p>
+                <h1 data-i18n="sec.title">Security &amp; Session Management</h1>
+                <p class="muted" data-i18n="sec.sub">Active device sessions, recent sign-in attempts and security protections.</p>
               </div>
-              <button class="btn btn-danger btn-sm" id="btn-logout-all">Tüm Cihazlardan Çıkış Yap</button>
+              <button class="btn btn-danger btn-sm" id="btn-logout-all" data-i18n="sec.logoutAll">Sign Out of All Devices</button>
             </div>
 
             <div class="security-badges" id="security-badges"></div>
 
             <div class="settings-section">
-              <h2>Masaüstü Uygulaması Eşleştirme (Kişisel Sync Token)</h2>
+              <h2 data-i18n="sec.pairTitle">Desktop App Pairing (Personal Sync Token)</h2>
               <div class="card">
-                <p class="muted-xs">Bilgisayarındaki lokal OmniBase uygulamasında <strong>AI Bağlantısı &amp; Uygulama &rarr; Bulut Yedekleme</strong> alanına bu URL ve kişisel token'ı yapıştır.</p>
+                <p class="muted-xs" data-i18n="sec.pairDesc">In the local OmniBase app on your computer, paste this URL and your personal token into <strong>AI Connection &amp; App &rarr; Cloud Backup</strong>.</p>
                 <div class="mt-6">
                   <div class="muted-xs">API URL</div>
                   <div class="mono-xs" id="sec-sync-url">https://omnibase.com.tr/api.php</div>
                 </div>
                 <div class="mt-6">
-                  <div class="muted-xs">Kişisel Sync Token</div>
-                  <div class="mono-xs" id="sec-sync-token">Yükleniyor...</div>
+                  <div class="muted-xs" data-i18n="sec.token">Personal Sync Token</div>
+                  <div class="mono-xs" id="sec-sync-token" data-i18n="sec.loading">Loading...</div>
                 </div>
                 <div class="action-group mt-6">
-                  <button class="btn btn-primary btn-sm" id="btn-copy-sync-token" type="button">Token Kopyala</button>
-                  <button class="btn btn-sm" id="btn-rotate-sync-token" type="button">Tokeni Yenile</button>
+                  <button class="btn btn-primary btn-sm" id="btn-copy-sync-token" type="button" data-i18n="sec.copyToken">Copy Token</button>
+                  <button class="btn btn-sm" id="btn-rotate-sync-token" type="button" data-i18n="sec.rotateToken">Rotate Token</button>
                 </div>
               </div>
             </div>
 
             <div class="settings-section">
-              <h2>Aktif Oturumlar</h2>
+              <h2 data-i18n="sec.sessions">Active Sessions</h2>
               <div id="sessions-list" class="stack-list"></div>
             </div>
 
             <div class="settings-section">
-              <h2>Güvenlik Denetim Kaydı (Audit Log)</h2>
+              <h2 data-i18n="sec.audit">Security Audit Log</h2>
               <div id="audit-log-list" class="stack-list"></div>
             </div>
           </div>
@@ -289,7 +290,7 @@
     <div class="modal-card palette-card">
       <div class="palette-input-row">
         <span data-icon="search" data-size="15"></span>
-        <input id="palette-input" type="text" placeholder="Not, sohbet veya hafıza ara... (Esc)" />
+        <input id="palette-input" type="text" placeholder="Search notes, chats or memory... (Esc)" data-i18n-attr="placeholder:palette.ph" />
       </div>
       <div id="palette-results" class="palette-results"></div>
     </div>
@@ -297,31 +298,32 @@
 
   <!-- Mobile Drawer Backdrop & Bottom Navigation -->
   <div id="mobile-backdrop" class="mobile-backdrop hidden"></div>
-  <nav id="mobile-bottom-nav" class="mobile-bottom-nav hidden" aria-label="Mobil Gezinme">
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav hidden" aria-label="Mobile navigation" data-i18n-attr="aria-label:mnav.aria">
     <button class="mobile-nav-btn active" data-view="editor">
       <span data-icon="file-text" data-size="17"></span>
-      <span>Notlar</span>
+      <span data-i18n="nav.notes">Notes</span>
     </button>
     <button class="mobile-nav-btn" data-view="chats">
       <span data-icon="messages" data-size="17"></span>
-      <span>Sohbet</span>
+      <span data-i18n="mnav.chat">Chat</span>
     </button>
     <button class="mobile-nav-btn" data-view="memory">
       <span data-icon="layers" data-size="17"></span>
-      <span>Hafıza</span>
+      <span data-i18n="nav.memory">Memory</span>
     </button>
     <button class="mobile-nav-btn" data-view="code">
       <span data-icon="code" data-size="17"></span>
-      <span>Kod</span>
+      <span data-i18n="mnav.code">Code</span>
     </button>
     <button class="mobile-nav-btn" data-view="security">
       <span data-icon="shield" data-size="17"></span>
-      <span>Güvenlik</span>
+      <span data-i18n="nav.security">Security</span>
     </button>
   </nav>
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/i18n.js"></script>
   <script src="/icons.js"></script>
   <script src="/app.js"></script>
 </body>

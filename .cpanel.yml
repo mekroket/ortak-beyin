@@ -14,6 +14,7 @@ deployment:
     - /bin/cp -f hosting-php/hero-landscape.jpg "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/footer-dome.jpg "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/icons.js "$DEPLOYPATH/"
+    - /bin/cp -f hosting-php/i18n.js "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/app.js "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/styles.css "$DEPLOYPATH/"
     - /bin/cp -f hosting-php/manifest.json "$DEPLOYPATH/"

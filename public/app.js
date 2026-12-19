@@ -2,25 +2,27 @@
 
 (() => {
   const { icon } = window.CVIcons;
+  const i18n = window.OBI18n;
+  const T = i18n.t;
 
   const VIEW_TITLES = {
-    editor: 'Notlar',
-    chats: 'Sohbetler',
-    memory: 'Öğrenilen Hafıza',
-    graph: 'Bilgi Grafiği',
-    code: 'Kod Projeleri',
-    datasets: 'Veri Setleri (Dataset Hub)',
-    connect: 'AI Bağlantısı & Uygulama',
+    editor: T('Notes'),
+    chats: T('Chats'),
+    memory: T('Learned Memory'),
+    graph: T('Knowledge Graph'),
+    code: T('Code Projects'),
+    datasets: T('Datasets (Dataset Hub)'),
+    connect: T('AI Connection & App'),
   };
 
   const CATEGORY_TITLES = {
-    kimlik: 'Kimlik & Profil',
-    teknoloji: 'Teknoloji & Yapay Zeka',
-    tercih: 'Tercihler',
-    kisit: 'Kısıtlar & Kurallar',
-    hedef: 'Hedefler',
-    karar: 'Alınan Kararlar',
-    genel: 'Genel',
+    kimlik: T('Identity & Profile'),
+    teknoloji: T('Technology & AI'),
+    tercih: T('Preferences'),
+    kisit: T('Constraints & Rules'),
+    hedef: T('Goals'),
+    karar: T('Decisions Made'),
+    genel: T('General'),
   };
 
   const state = {
@@ -126,7 +128,7 @@
 
   function sourceTagHtml(source) {
     const src = ['chatgpt', 'gemini', 'claude'].includes(source) ? source : 'manual';
-    const label = src === 'chatgpt' ? 'ChatGPT' : src === 'gemini' ? 'Gemini' : src === 'claude' ? 'Claude' : 'Manuel';
+    const label = src === 'chatgpt' ? 'ChatGPT' : src === 'gemini' ? 'Gemini' : src === 'claude' ? 'Claude' : T('Manual');
     return `<span class="source-tag"><span class="source-dot src-${src}"></span><span>${label}</span></span>`;
   }
 
@@ -213,7 +215,7 @@
           inCode = true;
           codeBuf = [];
         } else {
-          out.push(`<div class="code-block-wrap"><button class="code-copy-inline" type="button">Kopyala</button><pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre></div>`);
+          out.push(`<div class="code-block-wrap"><button class="code-copy-inline" type="button">${T('Copy')}</button><pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre></div>`);
           inCode = false;
         }
         continue;
@@ -341,7 +343,7 @@
       const cnt = statsRes.codeProjectsCount || 0;
       codeBadge.textContent = openQ > 0 ? `${cnt} · ${openQ}?` : `${cnt}`;
       codeBadge.classList.toggle('has-alert', openQ > 0);
-      codeBadge.title = openQ > 0 ? `${openQ} açık AI sorusu yanıt bekliyor` : `${cnt} kod projesi`;
+      codeBadge.title = openQ > 0 ? T('{n} open AI questions awaiting an answer', { n: openQ }) : T('{n} code projects', { n: cnt });
     }
     document.getElementById('stats-mini').textContent = `${statsRes.notesCount}`;
 
@@ -356,7 +358,7 @@
 
     const allRow = document.createElement('button');
     allRow.className = `proj-row ${state.activeProject === 'all' ? 'active' : ''}`;
-    allRow.innerHTML = `<span class="proj-dot" style="background:var(--text-muted)"></span><span class="proj-row-name">Tüm Projeler</span>`;
+    allRow.innerHTML = `<span class="proj-dot" style="background:var(--text-muted)"></span><span class="proj-row-name">${T('All Projects')}</span>`;
     allRow.onclick = () => selectActiveProject('all');
     list.appendChild(allRow);
 
@@ -392,7 +394,7 @@
       if (!sel) continue;
       const prev = sel.value;
       const isImport = sel.id === 'import-project-select';
-      sel.innerHTML = `<option value="${isImport ? '' : 'all'}">${isImport ? 'Otomatik proje seç' : 'Tüm Projeler'}</option>`;
+      sel.innerHTML = `<option value="${isImport ? '' : 'all'}">${isImport ? T('Pick project automatically') : T('All Projects')}</option>`;
       for (const p of state.projects) {
         const opt = document.createElement('option');
         opt.value = p.slug;
@@ -408,12 +410,12 @@
     container.innerHTML = '';
 
     const folderLabels = {
-      '00-Merkez-Beyin': 'Merkez Beyin',
-      '01-Gunluk-Notlar': 'Günlük Notlar',
-      '02-Projeler': 'Projeler',
-      '03-Sohbet-Arsivi': 'Sohbet Arşivi',
-      '04-Bilgi-Bankasi': 'Bilgi Bankası',
-      '05-Sablonlar': 'Şablonlar',
+      '00-Merkez-Beyin': T('Central Brain'),
+      '01-Gunluk-Notlar': T('Daily Notes'),
+      '02-Projeler': T('Projects'),
+      '03-Sohbet-Arsivi': T('Chat Archive'),
+      '04-Bilgi-Bankasi': T('Knowledge Base'),
+      '05-Sablonlar': T('Templates'),
     };
 
     for (const [folder, items] of Object.entries(state.treeFolders)) {
@@ -463,7 +465,7 @@
     bar.innerHTML = state.openTabs.map((t) => `
       <div class="note-tab ${t.path === state.currentNotePath ? 'active' : ''}" data-path="${escapeHtml(t.path)}">
         <span class="note-tab-title">${escapeHtml(t.title)}</span>
-        ${state.openTabs.length > 1 ? `<button class="note-tab-close" data-close="${escapeHtml(t.path)}" title="Kapat">${icon('close', 11)}</button>` : ''}
+        ${state.openTabs.length > 1 ? `<button class="note-tab-close" data-close="${escapeHtml(t.path)}" title="${T('Close')}">${icon('close', 11)}</button>` : ''}
       </div>
     `).join('');
 
@@ -491,7 +493,7 @@
     state.editorMode = mode;
     document.getElementById('editor-panes').className = `mode-${mode}`;
     document.getElementById('md-format-bar').classList.toggle('hidden', mode === 'preview');
-    document.getElementById('btn-toggle-edit-label').textContent = mode === 'preview' ? 'Düzenle' : 'Okuma';
+    document.getElementById('btn-toggle-edit-label').textContent = mode === 'preview' ? T('Edit') : T('Read');
     document.getElementById('btn-toggle-edit').classList.toggle('active', mode === 'edit');
     document.getElementById('btn-split-mode').classList.toggle('active', mode === 'split');
     if (mode !== 'preview') {
@@ -537,26 +539,26 @@
     const parts = [];
     const projSlug = note?.projectSlug || props.project || 'genel';
     parts.push(`<span>${escapeHtml(state.currentNotePath)}</span>`);
-    parts.push(`<span>Proje: <b>${escapeHtml(projSlug)}</b></span>`);
+    parts.push(`<span>${T('Project')}: <b>${escapeHtml(projSlug)}</b></span>`);
     for (const t of (note?.tags || [])) {
       parts.push(`<span class="tag-inline">#${escapeHtml(t)}</span>`);
     }
     propsRow.innerHTML = parts.join('<span>·</span>');
 
     const words = (body.trim().match(/\S+/g) || []).length;
-    document.getElementById('status-words').textContent = `${words} kelime`;
+    document.getElementById('status-words').textContent = T('{n} words', { n: words });
   }
 
   async function loadInspector(relPath) {
     try {
       const meta = await api(`/api/notes/meta?path=${encodeURIComponent(relPath)}`);
       const linkTotal = (meta.backlinks?.length || 0) + (meta.unlinkedMentions?.length || 0);
-      document.getElementById('btn-right-label').textContent = linkTotal > 0 ? `Bağlantılar · ${linkTotal}` : 'Bağlantılar';
+      document.getElementById('btn-right-label').textContent = linkTotal > 0 ? T('Links · {n}', { n: linkTotal }) : T('Links');
 
       const blEl = document.getElementById('inspector-backlinks');
       blEl.innerHTML = meta.backlinks.length
         ? meta.backlinks.map((b) => `<div class="insp-item" data-path="${escapeHtml(b.path)}">${icon('link', 12)}<span>${escapeHtml(b.title)}</span></div>`).join('')
-        : '<div class="muted-xs">Geri bağlantı yok</div>';
+        : '<div class="muted-xs">' + escapeHtml(T('No backlinks')) + '</div>';
 
       const unEl = document.getElementById('inspector-unlinked');
       unEl.innerHTML = meta.unlinkedMentions.length
@@ -564,14 +566,14 @@
             <div class="insp-mention">
               <div><b>${escapeHtml(u.title)}</b></div>
               <div class="muted-xs">...${escapeHtml(u.snippet)}...</div>
-              <button class="btn btn-sm link-mention-btn" data-src="${escapeHtml(u.path)}" data-target="${escapeHtml(u.targetName)}">Bağla</button>
+              <button class="btn btn-sm link-mention-btn" data-src="${escapeHtml(u.path)}" data-target="${escapeHtml(u.targetName)}">${T('Link')}</button>
             </div>`).join('')
-        : '<div class="muted-xs">Bahsetme yok</div>';
+        : '<div class="muted-xs">' + escapeHtml(T('No mentions')) + '</div>';
 
       const outEl = document.getElementById('inspector-outline');
       outEl.innerHTML = meta.headings.length
         ? meta.headings.map((h, idx) => `<div class="insp-item outline-jump" data-hidx="${idx}" style="padding-left:${6 + (h.level - 1) * 10}px">${escapeHtml(h.text)}</div>`).join('')
-        : '<div class="muted-xs">Başlık yok</div>';
+        : '<div class="muted-xs">' + escapeHtml(T('No headings')) + '</div>';
 
       const relEl = document.getElementById('inspector-related');
       const relParts = [];
@@ -581,7 +583,7 @@
       for (const f of (meta.relatedFacts || []).slice(0, 5)) {
         relParts.push(`<div class="insp-mention"><b>${escapeHtml(f.fact_key)}</b><span class="muted-xs">${escapeHtml(f.fact_value)}</span></div>`);
       }
-      relEl.innerHTML = relParts.length ? relParts.join('') : '<div class="muted-xs">İlgili kayıt yok</div>';
+      relEl.innerHTML = relParts.length ? relParts.join('') : '<div class="muted-xs">' + escapeHtml(T('No related items')) + '</div>';
     } catch {
       // ignore
     }
@@ -597,13 +599,13 @@
     state.dirty = false;
     state.currentNoteRaw = saved.content;
     const saveBadge = document.getElementById('editor-save-state');
-    saveBadge.textContent = 'Kaydedildi';
+    saveBadge.textContent = T('Saved');
     saveBadge.classList.remove('dirty');
     setTimeout(() => { if (!state.dirty) saveBadge.textContent = ''; }, 1800);
     renderPreviewAndMeta(saved);
     await refreshAllSidebarData();
     await loadInspector(saved.path);
-    if (!silent) showToast('Not kaydedildi');
+    if (!silent) showToast(T('Note saved'));
   }
 
   async function navigateWikilink(targetName) {
@@ -623,7 +625,7 @@
     });
     await refreshAllSidebarData();
     await openNote(created.path);
-    showToast(`Not oluşturuldu: ${created.title}`);
+    showToast(T('Note created: {title}', { title: created.title }));
   }
 
   function insertFormatting(fmt) {
@@ -633,13 +635,13 @@
     const sel = ed.value.slice(start, end);
     let rep = sel;
 
-    if (fmt === 'bold') rep = `**${sel || 'kalın metin'}**`;
-    else if (fmt === 'italic') rep = `*${sel || 'italik metin'}*`;
-    else if (fmt === 'h2') rep = `\n## ${sel || 'Alt Başlık'}\n`;
-    else if (fmt === 'wikilink') rep = `[[${sel || 'Not Adı'}]]`;
-    else if (fmt === 'task') rep = `\n- [ ] ${sel || 'Görev'}`;
-    else if (fmt === 'code') rep = `\`${sel || 'kod'}\``;
-    else if (fmt === 'table') rep = `\n| Sütun 1 | Sütun 2 |\n| :--- | :--- |\n| Değer 1 | Değer 2 |\n`;
+    if (fmt === 'bold') rep = `**${sel || T('bold text')}**`;
+    else if (fmt === 'italic') rep = `*${sel || T('italic text')}*`;
+    else if (fmt === 'h2') rep = `\n## ${sel || T('Subheading')}\n`;
+    else if (fmt === 'wikilink') rep = `[[${sel || T('Note Name')}]]`;
+    else if (fmt === 'task') rep = `\n- [ ] ${sel || T('Task')}`;
+    else if (fmt === 'code') rep = `\`${sel || T('code')}\``;
+    else if (fmt === 'table') rep = `\n| ${T('Column')} 1 | ${T('Column')} 2 |\n| :--- | :--- |\n| ${T('Value')} 1 | ${T('Value')} 2 |\n`;
 
     ed.value = ed.value.slice(0, start) + rep + ed.value.slice(end);
     ed.focus();
@@ -665,11 +667,11 @@
     document.getElementById('chat-detail').innerHTML = `
       <div class="empty-state">
         ${icon('messages', 26)}
-        <div><b>Henüz sohbet kaydı yok</b></div>
-        <div class="muted" style="max-width:380px">ChatGPT, Gemini ve Claude sohbetlerini tarayıcı eklentisiyle otomatik aktarabilir, metin yapıştırabilir veya dışa aktarma dosyasını yükleyebilirsin.</div>
+        <div><b>${T('No chats yet')}</b></div>
+        <div class="muted" style="max-width:380px">${T('You can import ChatGPT, Gemini and Claude chats automatically with the browser extension, paste the text, or upload an export file.')}</div>
         <div class="inline-row" style="margin-top:8px;">
-          <button class="btn btn-primary btn-sm" id="empty-paste-chat">Sohbet Yapıştır</button>
-          <button class="btn btn-sm" id="empty-go-connect">Arşiv Yükle / Eklenti Kur</button>
+          <button class="btn btn-primary btn-sm" id="empty-paste-chat">${T('Paste Chat')}</button>
+          <button class="btn btn-sm" id="empty-go-connect">${T('Upload Archive / Install Extension')}</button>
         </div>
       </div>
     `;
@@ -682,7 +684,7 @@
   function renderChatList() {
     const el = document.getElementById('chat-list');
     if (state.conversations.length === 0) {
-      el.innerHTML = '<div class="empty-state"><span class="muted">Sohbet bulunamadı</span></div>';
+      el.innerHTML = '<div class="empty-state"><span class="muted">' + escapeHtml(T('No chats found')) + '</span></div>';
       return;
     }
     el.innerHTML = state.conversations.map((c) => `
@@ -714,12 +716,12 @@
     const msgsHtml = conv.messages.map((m) => {
       const hasBrainUpdate = /<brain_update>[\s\S]*?<\/brain_update>/i.test(m.content);
       const renderedBody = renderMarkdown(m.content, { readOnlyTasks: true });
-      const roleLabel = m.role === 'user' ? 'Sen' : (conv.source === 'chatgpt' ? 'ChatGPT' : conv.source === 'gemini' ? 'Gemini' : conv.source === 'claude' ? 'Claude' : 'Asistan');
+      const roleLabel = m.role === 'user' ? T('You') : (conv.source === 'chatgpt' ? 'ChatGPT' : conv.source === 'gemini' ? 'Gemini' : conv.source === 'claude' ? 'Claude' : T('Assistant'));
       return `
         <div class="chat-turn ${escapeHtml(m.role)}">
           <div class="chat-turn-role">${escapeHtml(roleLabel)}</div>
           <div class="markdown-body">${renderedBody}</div>
-          ${hasBrainUpdate ? `<div class="brain-update-note">${icon('check', 12)}<span>Hafızaya otomatik bilgi işlendi</span></div>` : ''}
+          ${hasBrainUpdate ? `<div class="brain-update-note">${icon('check', 12)}<span>${T('Facts were saved to memory automatically')}</span></div>` : ''}
         </div>
       `;
     }).join('');
@@ -730,13 +732,13 @@
           <div>
             ${sourceTagHtml(conv.source)}
             <h2>${escapeHtml(conv.title)}</h2>
-            <div class="muted-xs">${escapeHtml(conv.updated_at)} · ${conv.message_count} mesaj</div>
+            <div class="muted-xs">${escapeHtml(conv.updated_at)} · ${T('{n} messages', { n: conv.message_count })}</div>
           </div>
           <div class="inline-row">
             <select id="move-chat-proj" class="styled-select">${projOptions}</select>
-            <button class="btn btn-sm" id="btn-move-chat">Taşı</button>
-            <button class="btn btn-sm" id="btn-extract-chat">Bilgi Çıkar</button>
-            ${conv.note_path ? `<button class="btn btn-sm" id="btn-open-chat-md">Notu Aç</button>` : ''}
+            <button class="btn btn-sm" id="btn-move-chat">${T('Move')}</button>
+            <button class="btn btn-sm" id="btn-extract-chat">${T('Extract Facts')}</button>
+            ${conv.note_path ? `<button class="btn btn-sm" id="btn-open-chat-md">${T('Open Note')}</button>` : ''}
           </div>
         </div>
         ${msgsHtml}
@@ -752,12 +754,12 @@
       await refreshAllSidebarData();
       await loadChats();
       await openChatDetail(conv.id);
-      showToast('Sohbet projeye taşındı');
+      showToast(T('Chat moved to the project'));
     };
 
     document.getElementById('btn-extract-chat').onclick = async () => {
       const res = await api(`/api/conversations/${encodeURIComponent(conv.id)}/extract`, { method: 'POST' });
-      showToast(`${res.extractedCount} bilgi hafızaya işlendi`);
+      showToast(T('{n} facts saved to memory', { n: res.extractedCount }));
       await refreshAllSidebarData();
     };
 
@@ -783,7 +785,7 @@
       : state.facts;
 
     if (visible.length === 0) {
-      wrap.innerHTML = '<div class="empty-state"><span class="muted">Bu süzgeçte kayıtlı bilgi yok.</span></div>';
+      wrap.innerHTML = '<div class="empty-state"><span class="muted">' + escapeHtml(T('No saved facts for this filter.')) + '</span></div>';
       return;
     }
 
@@ -813,13 +815,13 @@
               <span>${escapeHtml(item.project_slug)}</span>
             </div>
           </div>
-          <button class="icon-btn danger-hover del-fact" title="Sil">${icon('trash', 13)}</button>
+          <button class="icon-btn danger-hover del-fact" title="${T('Delete')}">${icon('trash', 13)}</button>
         `;
         row.querySelector('.del-fact').onclick = async () => {
           await api(`/api/facts/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
           await refreshAllSidebarData();
           await loadFacts();
-          showToast('Bilgi silindi');
+          showToast(T('Fact deleted'));
         };
         sec.appendChild(row);
       }
@@ -837,15 +839,15 @@
 
   function graphKindLabel(kind) {
     const map = {
-      core: 'Merkez Beyin',
-      project: 'Proje',
-      daily: 'Günlük Not',
-      note: 'Not',
-      'chat-chatgpt': 'ChatGPT Sohbeti',
-      'chat-gemini': 'Gemini Sohbeti',
-      'chat-claude': 'Claude Sohbeti',
+      core: T('Central Brain'),
+      project: T('Project'),
+      daily: T('Daily Note'),
+      note: T('Note'),
+      'chat-chatgpt': T('ChatGPT Chat'),
+      'chat-gemini': T('Gemini Chat'),
+      'chat-claude': T('Claude Chat'),
     };
-    return map[kind] || 'Not';
+    return map[kind] || T('Note');
   }
 
   function graphDotClass(kind) {
@@ -1028,7 +1030,7 @@
 
     const statsEl = document.getElementById('graph-stats-pill');
     if (statsEl) {
-      statsEl.textContent = `${state.graphSimNodes.length} düğüm · ${state.graphEdges.length} bağ`;
+      statsEl.textContent = T('{nodes} nodes · {links} links', { nodes: state.graphSimNodes.length, links: state.graphEdges.length });
     }
 
     if (state.graphSelectedNode) {
@@ -1483,8 +1485,8 @@
       return;
     }
     document.getElementById('graph-node-title').textContent = node.label;
-    const metaParts = [graphKindLabel(node.kind), node.projectSlug, `${node.degree} bağ`];
-    if (node.wordCount) metaParts.push(`${node.wordCount} kelime`);
+    const metaParts = [graphKindLabel(node.kind), node.projectSlug, T('{n} links', { n: node.degree })];
+    if (node.wordCount) metaParts.push(T('{n} words', { n: node.wordCount }));
     document.getElementById('graph-node-meta').textContent = metaParts.join(' · ');
 
     const neighborsWrap = document.getElementById('graph-node-neighbors');
@@ -1493,7 +1495,7 @@
     if (linked.length > 0) {
       const lbl = document.createElement('div');
       lbl.className = 'node-neighbors-label';
-      lbl.textContent = `Bağlı Düğümler (${linked.length})`;
+      lbl.textContent = T('Linked Nodes ({n})', { n: linked.length });
       neighborsWrap.appendChild(lbl);
       for (const nb of linked.slice(0, 10)) {
         const chip = document.createElement('button');
@@ -1522,17 +1524,17 @@
   function toolLabel(tool) {
     if (tool === 'claude-code' || tool === 'claude') return 'Claude Code';
     if (tool === 'antigravity') return 'Antigravity';
-    return 'Manuel';
+    return T('Manual');
   }
 
   function decisionKindLabel(kind) {
     const map = {
-      kisit: 'Kısıt',
-      mimari: 'Mimari',
-      karar: 'Karar',
-      'hata-cozumu': 'Hata Çözümü',
+      kisit: T('Constraint'),
+      mimari: T('Architecture'),
+      karar: T('Decision'),
+      'hata-cozumu': T('Bug Fix'),
     };
-    return map[kind] || 'Karar';
+    return map[kind] || T('Decision');
   }
 
   async function ensureSetupInfo() {
@@ -1581,7 +1583,7 @@
 
     list.innerHTML = '';
     if (filtered.length === 0) {
-      list.innerHTML = '<div class="muted-xs" style="padding:12px;">Henüz kayıtlı kod projesi yok.</div>';
+      list.innerHTML = '<div class="muted-xs" style="padding:12px;">' + escapeHtml(T('No code projects yet.')) + '</div>';
       return;
     }
 
@@ -1589,9 +1591,9 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `code-proj-item ${state.selectedCodeSlug === p.slug ? 'active' : ''}`;
-      const stackText = (p.stack || []).slice(0, 2).join(' · ') || 'Kod';
+      const stackText = (p.stack || []).slice(0, 2).join(' · ') || T('Code');
       const qBadge = p.openQuestionsCount > 0
-        ? `<span class="code-q-dot">${p.openQuestionsCount} soru</span>`
+        ? `<span class="code-q-dot">${T('{n} questions', { n: p.openQuestionsCount })}</span>`
         : '';
       btn.innerHTML = `
         <div class="code-proj-item-top">
@@ -1600,8 +1602,8 @@
         </div>
         <div class="code-proj-item-meta">
           <span>${escapeHtml(stackText)}</span>
-          <span>${p.fileCount} dosya</span>
-          <span>%${p.savedPctEstimate || 0} tasarruf</span>
+          <span>${T('{n} files', { n: p.fileCount })}</span>
+          <span>${T('{pct}% saved', { pct: p.savedPctEstimate || 0 })}</span>
         </div>
       `;
       btn.onclick = () => openCodeProjectDetail(p.slug);
@@ -1681,9 +1683,9 @@
     const b = brief || { approxTokens: 0, rawRepoTokens: project.rawTokensEstimate || 0, savedPct: 0, text: '' };
     document.getElementById('code-m-capsule').textContent = `~${formatTokenCount(b.approxTokens)} token`;
     document.getElementById('code-m-raw').textContent = `~${formatTokenCount(b.rawRepoTokens)} token`;
-    document.getElementById('code-m-saved').textContent = `%${b.savedPct || 0}`;
-    document.getElementById('code-m-index').textContent = `${project.fileCount} dosya · ${project.symbolCount} sembol`;
-    document.getElementById('code-brief-badge').textContent = `~${b.approxTokens} token · ${(b.text || '').length} karakter`;
+    document.getElementById('code-m-saved').textContent = T('{pct}%', { pct: b.savedPct || 0 });
+    document.getElementById('code-m-index').textContent = T('{files} files · {symbols} symbols', { files: project.fileCount, symbols: project.symbolCount });
+    document.getElementById('code-brief-badge').textContent = T('~{tokens} tokens · {chars} characters', { tokens: b.approxTokens, chars: (b.text || '').length });
     document.getElementById('code-brief-output').value = b.text || '';
   }
 
@@ -1691,7 +1693,7 @@
     const wrap = document.getElementById('code-checkpoints-list');
     wrap.innerHTML = '';
     if (checkpoints.length === 0) {
-      wrap.innerHTML = '<div class="muted-xs">Henüz daralma (PreCompact) veya manuel checkpoint kaydı yok.</div>';
+      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No compaction (PreCompact) or manual checkpoints yet.')) + '</div>';
       return;
     }
     for (const c of checkpoints) {
@@ -1699,10 +1701,10 @@
       card.className = 'code-card-row';
       const dateStr = (c.createdAt || '').replace('T', ' ').slice(0, 16);
       const nextHtml = c.nextSteps && c.nextSteps.length
-        ? `<div class="code-card-body">Sonraki: ${escapeHtml(c.nextSteps.join(' · '))}</div>`
+        ? `<div class="code-card-body">${T('Next')}: ${escapeHtml(c.nextSteps.join(' · '))}</div>`
         : '';
       const filesHtml = c.changedFiles && c.changedFiles.length
-        ? `<div class="code-card-meta"><span>Dosyalar: ${escapeHtml(c.changedFiles.slice(0, 5).join(', '))}</span></div>`
+        ? `<div class="code-card-meta"><span>${T('Files')}: ${escapeHtml(c.changedFiles.slice(0, 5).join(', '))}</span></div>`
         : '';
       card.innerHTML = `
         <div class="code-card-top">
@@ -1724,7 +1726,7 @@
     const wrap = document.getElementById('code-questions-list');
     wrap.innerHTML = '';
     if (questions.length === 0) {
-      wrap.innerHTML = '<div class="muted-xs">Henüz kayıtlı AI sorusu yok. Claude Code veya Antigravity `code_ask_user` aracını kullandığında sorular burada belirir.</div>';
+      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No AI questions yet. Questions show up here when Claude Code or Antigravity uses the `code_ask_user` tool.')) + '</div>';
       return;
     }
 
@@ -1733,7 +1735,7 @@
       const card = document.createElement('div');
       card.className = `code-card-row ${isOpen ? 'open-question' : ''}`;
       const dateStr = (q.createdAt || '').replace('T', ' ').slice(0, 16);
-      const statusLabel = isOpen ? 'Yanıt Bekliyor' : (q.status === 'promoted' ? 'Karara Sabitlendi' : 'Yanıtlandı');
+      const statusLabel = isOpen ? T('Awaiting Answer') : (q.status === 'promoted' ? T('Pinned as Decision') : T('Answered'));
 
       card.innerHTML = `
         <div class="code-card-top">
@@ -1743,20 +1745,20 @@
         ${q.contextHint ? `<div class="code-card-body">${escapeHtml(q.contextHint)}</div>` : ''}
         ${q.retrievedContext ? `
           <details class="code-q-context-details">
-            <summary>Otomatik getirilen düşük tokenli proje bağlamı (~${q.tokenEstimate} token)</summary>
+            <summary>${T('Auto-retrieved low-token project context (~{n} tokens)', { n: q.tokenEstimate })}</summary>
             <pre>${escapeHtml(q.retrievedContext)}</pre>
           </details>
         ` : ''}
         ${isOpen ? `
           <form class="code-q-answer-form">
-            <input type="text" class="code-q-ans-inp" placeholder="Kısa ve net yanıtını yaz (Claude Code / Antigravity doğrudan okuyabilir)..." required />
-            <button type="submit" class="btn btn-primary btn-sm">Yanıtla</button>
+            <input type="text" class="code-q-ans-inp" placeholder="${escapeHtml(T('Write a short, clear answer (Claude Code / Antigravity can read it directly)...'))}" required />
+            <button type="submit" class="btn btn-primary btn-sm">${T('Answer')}</button>
           </form>
         ` : `
-          <div class="code-card-body"><strong>Yanıt:</strong> ${escapeHtml(q.answer)}</div>
+          <div class="code-card-body"><strong>${T('Reply')}:</strong> ${escapeHtml(q.answer)}</div>
           <div class="inline-row">
-            <button type="button" class="btn btn-sm btn-copy-q-ans">${icon('copy', 12)}<span>Yanıt + Bağlamı Kopyala</span></button>
-            ${q.status !== 'promoted' ? `<button type="button" class="btn btn-sm btn-promote-q">${icon('check', 12)}<span>Karar Olarak Sabitle</span></button>` : ''}
+            <button type="button" class="btn btn-sm btn-copy-q-ans">${icon('copy', 12)}<span>${T('Copy Answer + Context')}</span></button>
+            ${q.status !== 'promoted' ? `<button type="button" class="btn btn-sm btn-promote-q">${icon('check', 12)}<span>${T('Pin as Decision')}</span></button>` : ''}
           </div>
         `}
         <div class="code-card-meta">
@@ -1778,16 +1780,16 @@
           });
           await refreshAllSidebarData();
           await openCodeProjectDetail(state.selectedCodeSlug);
-          showToast('Soru yanıtlandı ve hafızaya işlendi');
+          showToast(T('Question answered and saved to memory'));
         });
       }
 
       const copyBtn = card.querySelector('.btn-copy-q-ans');
       if (copyBtn) {
         copyBtn.onclick = async () => {
-          const payload = `Soru: ${q.question}\nYanıtım: ${q.answer}\n\n${q.retrievedContext || ''}`.trim();
+          const payload = `${T('Question')}: ${q.question}\n${T('My answer')}: ${q.answer}\n\n${q.retrievedContext || ''}`.trim();
           await navigator.clipboard.writeText(payload);
-          showToast('Yanıt ve kompakt bağlam kopyalandı');
+          showToast(T('Answer and compact context copied'));
         };
       }
 
@@ -1799,7 +1801,7 @@
             body: { kind: 'karar' },
           });
           await openCodeProjectDetail(state.selectedCodeSlug);
-          showToast('Kalıcı mimari karar olarak sabitlendi');
+          showToast(T('Pinned as a permanent architecture decision'));
         };
       }
 
@@ -1811,21 +1813,21 @@
     const wrap = document.getElementById('code-decisions-list');
     wrap.innerHTML = '';
     if (decisions.length === 0) {
-      wrap.innerHTML = '<div class="muted-xs">Henüz mimari karar veya kısıt eklenmedi.</div>';
+      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No architecture decisions or constraints yet.')) + '</div>';
       return;
     }
 
     for (const d of decisions) {
       const card = document.createElement('div');
       card.className = 'code-card-row';
-      const filesStr = (d.files || []).length ? `Dosyalar: ${d.files.join(', ')}` : '';
+      const filesStr = (d.files || []).length ? `${T('Files')}: ${d.files.join(', ')}` : '';
       card.innerHTML = `
         <div class="code-card-top">
           <div class="inline-row">
             <span class="kind-pill kind-${escapeHtml(d.kind)}">${escapeHtml(decisionKindLabel(d.kind))}</span>
             <span class="code-card-title">${escapeHtml(d.title)}</span>
           </div>
-          <button type="button" class="icon-btn danger-hover btn-del-dec" title="Sil">${icon('trash', 13)}</button>
+          <button type="button" class="icon-btn danger-hover btn-del-dec" title="${T('Delete')}">${icon('trash', 13)}</button>
         </div>
         ${d.rationale ? `<div class="code-card-body">${escapeHtml(d.rationale)}</div>` : ''}
         <div class="code-card-meta">
@@ -1836,7 +1838,7 @@
       card.querySelector('.btn-del-dec').onclick = async () => {
         await api(`/api/code-projects/decisions/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
         await openCodeProjectDetail(state.selectedCodeSlug);
-        showToast('Karar silindi');
+        showToast(T('Decision deleted'));
       };
       wrap.appendChild(card);
     }
@@ -1844,10 +1846,10 @@
 
   function renderCodeFiles(files) {
     const wrap = document.getElementById('code-files-list');
-    document.getElementById('code-files-count').textContent = `${files.length} dosya gösteriliyor`;
+    document.getElementById('code-files-count').textContent = T('Showing {n} files', { n: files.length });
     wrap.innerHTML = '';
     if (files.length === 0) {
-      wrap.innerHTML = '<div class="muted-xs">Eşleşen indekslenmiş dosya bulunamadı.</div>';
+      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No matching indexed files found.')) + '</div>';
       return;
     }
 
@@ -1861,7 +1863,7 @@
       row.innerHTML = `
         <div class="code-file-top">
           <button type="button" class="code-file-path" data-slice-path="${escapeHtml(f.relPath)}" data-slice-line="1">${escapeHtml(f.relPath)}</button>
-          <span class="muted-xs code-file-stats">${f.lineCount} satır · ~${formatTokenCount(f.approxTokens)}t</span>
+          <span class="muted-xs code-file-stats">${T('{n} lines', { n: f.lineCount })} · ~${formatTokenCount(f.approxTokens)}t</span>
         </div>
         <div class="muted-xs">${escapeHtml(f.summary)}</div>
         ${symsHtml ? `<div class="code-file-symbols">${symsHtml}</div>` : ''}
@@ -1879,34 +1881,34 @@
         method: 'POST',
         body: { relPath, startLine: s, endLine: e },
       });
-      document.getElementById('code-slice-title').textContent = `${slice.relPath} · L${slice.startLine}–L${slice.endLine} / ${slice.totalLines} satır (~${slice.approxTokens} token)`;
+      document.getElementById('code-slice-title').textContent = `${slice.relPath} · L${slice.startLine}–L${slice.endLine} / ${T('{n} lines', { n: slice.totalLines })} (~${slice.approxTokens} token)`;
       document.getElementById('code-slice-body').textContent = slice.content;
       const box = document.getElementById('code-slice-preview');
       box.classList.remove('hidden');
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
-      showToast(`Dosya dilimi açılamadı: ${err.message}`);
+      showToast(T('Could not open the file slice: {error}', { error: err.message }));
     }
   }
 
   function openAddCodeProjectDialog(prefillPath = '', prefillName = '') {
-    openDialog('Kod Projesi Ekle', `
+    openDialog(T('Add Code Project'), `
       <div style="display:flex;flex-direction:column;gap:10px;">
-        <input id="cp-name" type="text" placeholder="Proje adı (örn. SaaS Backend)" value="${escapeHtml(prefillName)}" />
+        <input id="cp-name" type="text" placeholder="${escapeHtml(T('Project name (e.g. SaaS Backend)'))}" value="${escapeHtml(prefillName)}" />
         <div style="display:flex;gap:8px;align-items:center;">
           <button type="button" class="btn" id="cp-pick-folder" style="flex-shrink:0;display:inline-flex;align-items:center;gap:6px;">
             ${icon('folder-open', 14)}
-            <span>Dosya Seç</span>
+            <span>${T('Choose Folder')}</span>
           </button>
-          <input id="cp-path" type="text" placeholder="Seçilen proje klasörü burada görünür..." value="${escapeHtml(prefillPath)}" style="flex:1;min-width:0;" />
+          <input id="cp-path" type="text" placeholder="${escapeHtml(T('The selected project folder appears here...'))}" value="${escapeHtml(prefillPath)}" style="flex:1;min-width:0;" />
         </div>
-        <input id="cp-focus" type="text" placeholder="Aktif odak / kilometre taşı (opsiyonel)" />
+        <input id="cp-focus" type="text" placeholder="${escapeHtml(T('Active focus / milestone (optional)'))}" />
         <select id="cp-budget" class="styled-select">
-          <option value="400">Sıkı Token Bütçesi (~400 token)</option>
-          <option value="700" selected>Dengeli Token Bütçesi (~700 token)</option>
-          <option value="1300">Detaylı Token Bütçesi (~1300 token)</option>
+          <option value="400">${T('Tight Token Budget (~400 tokens)')}</option>
+          <option value="700" selected>${T('Balanced Token Budget (~700 tokens)')}</option>
+          <option value="1300">${T('Detailed Token Budget (~1300 tokens)')}</option>
         </select>
-        <button type="button" class="btn btn-primary" id="cp-submit">İndeksle ve Ekle</button>
+        <button type="button" class="btn btn-primary" id="cp-submit">${T('Index and Add')}</button>
       </div>
     `, (body) => {
       const pathInp = body.querySelector('#cp-path');
@@ -1925,7 +1927,7 @@
             }
           }
         } catch (err) {
-          showToast(`Klasör seçici açılamadı: ${err.message}`);
+          showToast(T('Could not open the folder picker: {error}', { error: err.message }));
         } finally {
           pickBtn.disabled = false;
         }
@@ -1934,7 +1936,7 @@
       body.querySelector('#cp-submit').onclick = async () => {
         const rootPath = pathInp.value.trim();
         if (!rootPath) {
-          showToast('Lütfen Dosya Seç butonuyla bir proje klasörü seçin');
+          showToast(T('Please pick a project folder with the Choose Folder button'));
           return;
         }
         const name = nameInp.value.trim();
@@ -1948,9 +1950,9 @@
           closeDialog();
           await refreshAllSidebarData();
           await loadCodeProjects(res.project.slug);
-          showToast(`${res.project.name} indekslendi (${res.indexStats.fileCount} dosya)`);
+          showToast(T('{name} indexed ({n} files)', { name: res.project.name, n: res.indexStats.fileCount }));
         } catch (err) {
-          showToast(`Hata: ${err.message}`);
+          showToast(T('Error: {error}', { error: err.message }));
         }
       };
     });
@@ -1978,7 +1980,7 @@
     const sel = document.getElementById('ds-filter-project');
     if (!sel) return;
     const prev = sel.value || 'all';
-    sel.innerHTML = '<option value="all">Tüm Projeler</option>' +
+    sel.innerHTML = '<option value="all">' + escapeHtml(T('All Projects')) + '</option>' +
       (state.projects || []).map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join('');
     sel.value = prev;
   }
@@ -1991,13 +1993,13 @@
     if (badge) badge.textContent = String(items.length);
 
     if (items.length === 0) {
-      listEl.innerHTML = '<div class="muted-xs" style="padding:12px;">Henüz veri seti yok.</div>';
+      listEl.innerHTML = '<div class="muted-xs" style="padding:12px;">' + escapeHtml(T('No datasets yet.')) + '</div>';
       return;
     }
 
     listEl.innerHTML = items.map((ds) => {
       const active = ds.id === state.selectedDatasetId ? ' active' : '';
-      const kindTag = ds.builtin ? 'Otomatik' : (ds.category === 'snapshot' ? 'Kayıtlı Filtre' : 'Özel Veri');
+      const kindTag = ds.builtin ? T('Automatic') : (ds.category === 'snapshot' ? T('Saved Filter') : T('Custom Data'));
       const colCnt = Array.isArray(ds.columns) ? ds.columns.length : 0;
       return `
         <button type="button" class="ds-card${active}" data-ds-id="${escapeHtml(ds.id)}">
@@ -2008,7 +2010,7 @@
           <div class="ds-card-meta">
             <span>${escapeHtml(kindTag)}</span>
             <span>·</span>
-            <span>${colCnt} sütun</span>
+            <span>${T('{n} columns', { n: colCnt })}</span>
           </div>
         </button>
       `;
@@ -2036,7 +2038,7 @@
         </div>
       `;
     }).join('')}</div>`;
-    openDialog('Satır Detayı', html);
+    openDialog(T('Row Details'), html);
   }
 
   function renderDatasetTable(result) {
@@ -2047,8 +2049,8 @@
     document.getElementById('ds-title').textContent = ds.name;
     document.getElementById('ds-desc').textContent = ds.description || '';
     document.getElementById('ds-meta-badges').innerHTML = `
-      <span class="ds-badge">${result.filteredCount} / ${ds.totalRows} satır</span>
-      <span class="ds-badge">${cols.length} sütun</span>
+      <span class="ds-badge">${T('{shown} / {total} rows', { shown: result.filteredCount, total: ds.totalRows })}</span>
+      <span class="ds-badge">${T('{n} columns', { n: cols.length })}</span>
       <span class="ds-badge">${escapeHtml(ds.tableName || ds.id)}</span>
     `;
     document.getElementById('btn-ds-delete').classList.toggle('hidden', Boolean(ds.builtin));
@@ -2065,7 +2067,7 @@
     thead.innerHTML = `<tr><th>#</th>${cols.map((c) => `<th>${escapeHtml(c.name)}</th>`).join('')}</tr>`;
 
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${cols.length + 1}" class="muted" style="text-align:center;padding:24px;">Seçili filtrelere uygun satır bulunamadı.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${cols.length + 1}" class="muted" style="text-align:center;padding:24px;">${T('No rows match the selected filters.')}</td></tr>`;
     } else {
       tbody.innerHTML = rows.map((row, idx) => {
         const rowNum = result.offset + idx + 1;
@@ -2089,7 +2091,7 @@
 
     const startNum = result.filteredCount === 0 ? 0 : result.offset + 1;
     const endNum = Math.min(result.filteredCount, result.offset + rows.length);
-    document.getElementById('ds-page-info').textContent = `${startNum}–${endNum} / ${result.filteredCount} kayıt`;
+    document.getElementById('ds-page-info').textContent = T('{start}–{end} of {total} records', { start: startNum, end: endNum, total: result.filteredCount });
     document.getElementById('btn-ds-prev').disabled = result.offset <= 0;
     document.getElementById('btn-ds-next').disabled = (result.offset + rows.length) >= result.filteredCount;
   }
@@ -2110,7 +2112,7 @@
       state.dsCurrentResult = res;
       renderDatasetTable(res);
     } catch (err) {
-      showToast(`Veri seti yüklenemedi: ${err.message}`);
+      showToast(T('Could not load the dataset: {error}', { error: err.message }));
     }
   }
 
@@ -2125,7 +2127,7 @@
       renderDatasetsCatalog();
       await loadSelectedDatasetRows();
     } catch (err) {
-      showToast(`Veri merkezi yüklenemedi: ${err.message}`);
+      showToast(T('Could not load the data hub: {error}', { error: err.message }));
     }
   }
 
@@ -2146,25 +2148,25 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast(`${format.toUpperCase()} indirme başlatıldı`);
+    showToast(T('{format} download started', { format: format.toUpperCase() }));
   }
 
   function openCreateDatasetDialog(prefillFromCurrent = false) {
     const curDs = (state.datasets || []).find((d) => d.id === state.selectedDatasetId);
-    const defaultName = prefillFromCurrent && curDs ? `${curDs.name} (Filtreli)` : '';
-    openDialog(prefillFromCurrent ? 'Filtreli Veri Seti Kaydet' : 'Yeni Veri Seti Oluştur / İçe Aktar', `
+    const defaultName = prefillFromCurrent && curDs ? `${curDs.name} (${T('Filtered')})` : '';
+    openDialog(prefillFromCurrent ? T('Save Filtered Dataset') : T('Create / Import a New Dataset'), `
       <div style="display:flex;flex-direction:column;gap:10px;">
-        <input id="ds-new-name" type="text" placeholder="Veri seti adı (örn. Claude Proje Soru-Cevapları)" value="${escapeHtml(defaultName)}" />
-        <input id="ds-new-desc" type="text" placeholder="Açıklama (opsiyonel)" />
+        <input id="ds-new-name" type="text" placeholder="${escapeHtml(T('Dataset name (e.g. Claude project Q&A)'))}" value="${escapeHtml(defaultName)}" />
+        <input id="ds-new-desc" type="text" placeholder="${escapeHtml(T('Description (optional)'))}" />
         <select id="ds-new-mode" class="styled-select">
-          <option value="snapshot"${prefillFromCurrent ? ' selected' : ''}>Aktif veri seti + filtrelerden anlık kopya (Snapshot) oluştur</option>
-          <option value="import"${prefillFromCurrent ? '' : ' selected'}>CSV / JSON / JSONL dosyası yükle veya yapıştır</option>
+          <option value="snapshot"${prefillFromCurrent ? ' selected' : ''}>${T('Create a snapshot from the active dataset + filters')}</option>
+          <option value="import"${prefillFromCurrent ? '' : ' selected'}>${T('Upload or paste a CSV / JSON / JSONL file')}</option>
         </select>
         <div id="ds-import-wrap" class="${prefillFromCurrent ? 'hidden' : ''}" style="display:flex;flex-direction:column;gap:8px;">
           <input id="ds-new-file" type="file" accept=".csv,.json,.jsonl,.ndjson,.txt" />
-          <textarea id="ds-new-raw" rows="6" placeholder="CSV, JSON dizi veya JSONL satırlarını buraya yapıştırın..."></textarea>
+          <textarea id="ds-new-raw" rows="6" placeholder="${escapeHtml(T('Paste CSV, a JSON array or JSONL lines here...'))}"></textarea>
         </div>
-        <button type="button" class="btn btn-primary" id="ds-new-submit">Veri Setini Depola</button>
+        <button type="button" class="btn btn-primary" id="ds-new-submit">${T('Store Dataset')}</button>
       </div>
     `, (body) => {
       const modeSel = body.querySelector('#ds-new-mode');
@@ -2191,7 +2193,7 @@
         const name = body.querySelector('#ds-new-name').value.trim();
         const description = body.querySelector('#ds-new-desc').value.trim();
         if (!name) {
-          showToast('Lütfen veri seti adı girin');
+          showToast(T('Please enter a dataset name'));
           return;
         }
         try {
@@ -2220,9 +2222,9 @@
           state.selectedDatasetId = res.dataset.id;
           state.dsOffset = 0;
           await loadDatasetsHub();
-          showToast(`Veri seti depolandı (${res.dataset.rowCount} satır)`);
+          showToast(T('Dataset stored ({n} rows)', { n: res.dataset.rowCount }));
         } catch (err) {
-          showToast(`Kaydedilemedi: ${err.message}`);
+          showToast(T('Could not save: {error}', { error: err.message }));
         }
       };
     });
@@ -2242,22 +2244,22 @@
       const statusEl = document.getElementById('cloud-sync-status');
 
       urlInp.value = s.url || 'https://omnibase.com.tr/api.php';
-      tokenInp.placeholder = s.hasToken ? 'Token kayıtlı (Google ile bağlı)' : 'Sync Token (otomatik dolar veya manuel gir)';
+      tokenInp.placeholder = s.hasToken ? T('Token saved (linked with Google)') : T('Sync Token (filled in automatically, or enter it manually)');
       autoInp.checked = Boolean(s.autoSync);
       if (acctEl) {
         acctEl.textContent = s.accountEmail
-          ? `Bağlı hesap: ${s.accountName ? `${s.accountName} (${s.accountEmail})` : s.accountEmail}`
+          ? `${T('Linked account')}: ${s.accountName ? `${s.accountName} (${s.accountEmail})` : s.accountEmail}`
           : '';
       }
 
       if (s.configured) {
         badge.textContent = s.lastPushAt
-          ? `Son yedek: ${new Date(s.lastPushAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}`
-          : 'Bağlı (henüz yedeklenmedi)';
+          ? `${T('Last backup')}: ${new Date(s.lastPushAt).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' })}`
+          : T('Connected (not backed up yet)');
       } else {
-        badge.textContent = 'Ayarlanmadı';
+        badge.textContent = T('Not set up');
       }
-      statusEl.textContent = s.lastError ? `Son uyarı: ${s.lastError}` : '';
+      statusEl.textContent = s.lastError ? `${T('Last warning')}: ${s.lastError}` : '';
     } catch {
       // ignore
     }
@@ -2270,22 +2272,22 @@
       const data = await api('/api/sync/sources');
       const sources = Array.isArray(data.sources) ? data.sources : [];
       if (sources.length === 0) {
-        container.innerHTML = '<span class="muted">Henüz senkron kaydı yok.</span><span></span>';
+        container.innerHTML = '<span class="muted">' + escapeHtml(T('No sync records yet.')) + '</span><span></span>';
         return;
       }
       container.innerHTML = sources.map((s) => {
         const acct = s.accountEmail ? ` · ${escapeHtml(s.accountEmail)}` : '';
         const when = s.lastSyncAt
-          ? new Date(s.lastSyncAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })
-          : 'Henüz çekilmedi';
-        const errPart = s.lastError ? ` · Uyarı: ${escapeHtml(s.lastError)}` : '';
+          ? new Date(s.lastSyncAt).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' })
+          : T('Not synced yet');
+        const errPart = s.lastError ? ` · ${T('Warning')}: ${escapeHtml(s.lastError)}` : '';
         return `
           <span class="muted">${escapeHtml(s.label || s.source)}</span>
-          <code>${Number(s.totalSynced || 0)} sohbet · Son: ${escapeHtml(when)}${acct}${errPart}</code>
+          <code>${T('{n} chats', { n: Number(s.totalSynced || 0) })} · ${T('Last')}: ${escapeHtml(when)}${acct}${errPart}</code>
         `;
       }).join('');
     } catch {
-      container.innerHTML = '<span class="muted">Senkron durumu alınamadı.</span><span></span>';
+      container.innerHTML = '<span class="muted">' + escapeHtml(T('Could not get the sync status.')) + '</span><span></span>';
     }
   }
 
@@ -2305,12 +2307,12 @@
     const res = await api(`/api/context-pack?project=${encodeURIComponent(proj)}&q=${encodeURIComponent(q)}`);
     document.getElementById('ctx-output').value = res.text;
     const approxTokens = Math.ceil((res.text || '').length / 3.8);
-    document.getElementById('ctx-token-badge').textContent = `~${approxTokens} token · ${(res.text || '').length} karakter`;
+    document.getElementById('ctx-token-badge').textContent = T('~{tokens} tokens · {chars} characters', { tokens: approxTokens, chars: (res.text || '').length });
   }
 
   async function handleExportFile(file) {
     const statusBox = document.getElementById('import-result');
-    statusBox.textContent = `"${file.name}" işleniyor...`;
+    statusBox.textContent = T('Processing "{name}"...', { name: file.name });
     const sourceHint = document.getElementById('import-source-hint').value;
     const project = document.getElementById('import-project-select').value;
 
@@ -2328,11 +2330,11 @@
         method: 'POST',
         body: { filename: file.name, contentBase64, sourceHint, project },
       });
-      statusBox.textContent = `${res.importedCount} sohbet içe aktarıldı.`;
+      statusBox.textContent = T('{n} chats imported.', { n: res.importedCount });
       await refreshAllSidebarData();
-      showToast(`${res.importedCount} sohbet aktarıldı`);
+      showToast(T('{n} chats imported', { n: res.importedCount }));
     } catch (err) {
-      statusBox.textContent = `Hata: ${err.message}`;
+      statusBox.textContent = T('Error: {error}', { error: err.message });
     }
   }
 
@@ -2353,12 +2355,12 @@
 
   function openNewNoteDialog() {
     const opts = state.projects.map((p) => `<option value="${escapeHtml(p.slug)}" ${p.slug === state.activeProject ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
-    openDialog('Yeni Not', `
+    openDialog(T('New Note'), `
       <div style="display:flex;flex-direction:column;gap:10px;">
-        <input id="nn-title" type="text" placeholder="Not başlığı" />
+        <input id="nn-title" type="text" placeholder="${escapeHtml(T('Note title'))}" />
         <select id="nn-proj" class="styled-select">${opts}</select>
-        <input id="nn-tags" type="text" placeholder="Etiketler (virgülle)" />
-        <button class="btn btn-primary" id="nn-submit">Oluştur</button>
+        <input id="nn-tags" type="text" placeholder="${escapeHtml(T('Tags (comma-separated)'))}" />
+        <button class="btn btn-primary" id="nn-submit">${T('Create')}</button>
       </div>
     `, (body) => {
       const inp = body.querySelector('#nn-title');
@@ -2381,7 +2383,7 @@
 
   function openPasteChatDialog() {
     const opts = state.projects.map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join('');
-    openDialog('Sohbet Ekle', `
+    openDialog(T('Add Chat'), `
       <div style="display:flex;flex-direction:column;gap:10px;">
         <div class="inline-row">
           <select id="pc-src" class="styled-select">
@@ -2389,10 +2391,10 @@
             <option value="gemini">Gemini</option>
             <option value="claude">Claude</option>
           </select>
-          <select id="pc-proj" class="styled-select"><option value="">Otomatik proje seç</option>${opts}</select>
+          <select id="pc-proj" class="styled-select"><option value="">${T('Pick project automatically')}</option>${opts}</select>
         </div>
         <textarea id="pc-text" rows="8" placeholder="User: ...&#10;Claude: ..."></textarea>
-        <button class="btn btn-primary" id="pc-submit">Kaydet</button>
+        <button class="btn btn-primary" id="pc-submit">${T('Save')}</button>
       </div>
     `, (body) => {
       body.querySelector('#pc-submit').onclick = async () => {
@@ -2404,7 +2406,7 @@
         closeDialog();
         await refreshAllSidebarData();
         if (state.view === 'chats') await loadChats();
-        showToast(`${res.importedCount} sohbet kaydedildi`);
+        showToast(T('{n} chats saved', { n: res.importedCount }));
       };
     });
   }
@@ -2440,7 +2442,7 @@
         ...res.conversations.map((c) => `<div class="palette-item" data-type="chat" data-id="${escapeHtml(c.id)}"><div class="palette-item-left">${sourceTagHtml(c.source)}<span>${escapeHtml(c.title)}</span></div><span class="muted-xs">${escapeHtml(c.projectSlug)}</span></div>`),
         ...res.facts.map((f) => `<div class="palette-item" data-type="fact"><div class="palette-item-left">${icon('layers', 14)}<span>${escapeHtml(f.fact_value)}</span></div><span class="muted-xs">${escapeHtml(f.source_ai)}</span></div>`),
       ];
-      out.innerHTML = items.length ? items.join('') : '<div class="muted" style="padding:10px">Sonuç bulunamadı</div>';
+      out.innerHTML = items.length ? items.join('') : '<div class="muted" style="padding:10px">' + escapeHtml(T('No results found')) + '</div>';
     }
 
     out.querySelectorAll('.palette-item').forEach((el) => {
@@ -2505,6 +2507,18 @@
       }
     };
     document.getElementById('btn-toggle-right').onclick = () => shell.classList.toggle('right-collapsed');
+    const langBtn = document.getElementById('btn-lang');
+    if (langBtn) {
+      langBtn.textContent = T('TR');
+      langBtn.title = T('Türkçe');
+      langBtn.setAttribute('aria-label', T('Türkçe'));
+      langBtn.onclick = async () => {
+        if (state.dirty && state.currentNotePath) {
+          try { await saveCurrentNote(true); } catch { /* keep going */ }
+        }
+        i18n.toggle();
+      };
+    }
     document.getElementById('btn-theme-toggle').onclick = (e) => {
       applyTheme(state.theme === 'dark' ? 'light' : 'dark');
       e.currentTarget.blur();
@@ -2538,7 +2552,7 @@
     const copyActiveContext = async () => {
       const res = await api(`/api/context-pack?project=${encodeURIComponent(state.activeProject || 'all')}`);
       await navigator.clipboard.writeText(res.text);
-      showToast('Bağlam paketi kopyalandı');
+      showToast(T('Context pack copied'));
     };
     document.getElementById('btn-quick-copy-ctx').onclick = copyActiveContext;
     document.getElementById('btn-other-copy-ctx').onclick = copyActiveContext;
@@ -2617,7 +2631,7 @@
     editor.addEventListener('input', () => {
       state.dirty = true;
       const saveBadge = document.getElementById('editor-save-state');
-      saveBadge.textContent = 'Kaydedilmedi';
+      saveBadge.textContent = T('Unsaved');
       saveBadge.classList.add('dirty');
       renderPreviewAndMeta({ tags: [], projectSlug: state.activeProject });
       clearTimeout(autosaveTimer);
@@ -2653,7 +2667,7 @@
       if (copyBtn) {
         const code = copyBtn.parentElement.querySelector('code')?.textContent || '';
         await navigator.clipboard.writeText(code);
-        showToast('Kod kopyalandı');
+        showToast(T('Code copied'));
         return;
       }
       const wl = e.target.closest('.wikilink');
@@ -2704,7 +2718,7 @@
           body: { sourcePath: linkBtn.dataset.src, targetTitle: linkBtn.dataset.target },
         });
         await loadInspector(state.currentNotePath);
-        showToast('Bağlantı eklendi');
+        showToast(T('Link added'));
         return;
       }
       const inspItem = e.target.closest('.insp-item');
@@ -2719,21 +2733,21 @@
     document.getElementById('btn-save-note').onclick = () => saveCurrentNote(false);
     document.getElementById('btn-delete-note').onclick = async () => {
       if (!state.currentNotePath) return;
-      if (!confirm(`"${state.currentNotePath}" silinsin mi?`)) return;
+      if (!confirm(T('Delete "{path}"?', { path: state.currentNotePath }))) return;
       await api(`/api/notes?path=${encodeURIComponent(state.currentNotePath)}`, { method: 'DELETE' });
       state.openTabs = state.openTabs.filter((t) => t.path !== state.currentNotePath);
       await refreshAllSidebarData();
       if (state.notes[0]) await openNote(state.notes[0].path);
-      showToast('Not silindi');
+      showToast(T('Note deleted'));
     };
 
     document.getElementById('btn-new-project').onclick = () => {
-      openDialog('Yeni Proje', `
+      openDialog(T('New Project'), `
         <div style="display:flex;flex-direction:column;gap:10px;">
-          <input id="np-name" type="text" placeholder="Proje adı" />
-          <input id="np-desc" type="text" placeholder="Kısa açıklama" />
-          <input id="np-kw" type="text" placeholder="Anahtar kelimeler (virgülle)" />
-          <button class="btn btn-primary" id="np-submit">Oluştur</button>
+          <input id="np-name" type="text" placeholder="${escapeHtml(T('Project name'))}" />
+          <input id="np-desc" type="text" placeholder="${escapeHtml(T('Short description'))}" />
+          <input id="np-kw" type="text" placeholder="${escapeHtml(T('Keywords (comma-separated)'))}" />
+          <button class="btn btn-primary" id="np-submit">${T('Create')}</button>
         </div>
       `, (body) => {
         body.querySelector('#np-name').focus();
@@ -2745,7 +2759,7 @@
           await api('/api/projects', { method: 'POST', body: { name, description, keywords } });
           closeDialog();
           await refreshAllSidebarData();
-          showToast(`"${name}" oluşturuldu`);
+          showToast(T('"{name}" created', { name }));
         };
       });
     };
@@ -2769,7 +2783,7 @@
       inp.value = '';
       await refreshAllSidebarData();
       await loadFacts();
-      showToast('Hafızaya kaydedildi');
+      showToast(T('Saved to memory'));
     });
 
     // Graph interactions
@@ -2978,15 +2992,15 @@
           body: {
             name: 'OmniBase',
             rootPath: info.rootDir,
-            activeFocus: 'Claude Code & Antigravity paylaşımlı kod hafızası',
+            activeFocus: T('Claude Code & Antigravity shared code memory'),
             tokenBudget: 700,
           },
         });
         await refreshAllSidebarData();
         await loadCodeProjects(res.project.slug);
-        showToast(`OmniBase indekslendi (${res.indexStats.fileCount} dosya)`);
+        showToast(T('{name} indexed ({n} files)', { name: 'OmniBase', n: res.indexStats.fileCount }));
       } catch (err) {
-        showToast(`Hata: ${err.message}`);
+        showToast(T('Error: {error}', { error: err.message }));
       }
     };
     document.getElementById('code-proj-search').oninput = renderCodeProjectsList;
@@ -3010,30 +3024,30 @@
         body: { activeFocus, tokenBudget: state.codeSelectedBudget },
       });
       await loadCodeProjects(state.selectedCodeSlug);
-      showToast('Proje odağı ve token bütçesi kaydedildi');
+      showToast(T('Project focus and token budget saved'));
     };
 
     document.getElementById('btn-code-reindex').onclick = async () => {
       if (!state.selectedCodeSlug) return;
       const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/index`, { method: 'POST' });
       await loadCodeProjects(state.selectedCodeSlug);
-      showToast(`İndeks güncellendi (${res.stats.updatedCount} değişen, ${res.stats.fileCount} toplam dosya)`);
+      showToast(T('Index updated ({changed} changed, {total} files in total)', { changed: res.stats.updatedCount, total: res.stats.fileCount }));
     };
 
     document.getElementById('btn-code-copy-brief').onclick = async () => {
       const txt = document.getElementById('code-brief-output').value;
       await navigator.clipboard.writeText(txt);
-      showToast('Düşük tokenli proje kapsülü kopyalandı');
+      showToast(T('Low-token project capsule copied'));
     };
 
     document.getElementById('btn-code-delete').onclick = async () => {
       if (!state.selectedCodeSlug) return;
-      if (!confirm('Bu kod projesi indeksten kaldırılsın mı? (Yerel kaynak dosyalarınıza dokunulmaz)')) return;
+      if (!confirm(T('Remove this code project from the index? (Your local source files are not touched)'))) return;
       await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}`, { method: 'DELETE' });
       state.selectedCodeSlug = null;
       await refreshAllSidebarData();
       await loadCodeProjects();
-      showToast('Kod projesi indeksten kaldırıldı');
+      showToast(T('Code project removed from the index'));
     };
 
     document.getElementById('btn-code-refresh-brief').onclick = async () => {
@@ -3058,7 +3072,7 @@
       sumInp.value = '';
       nextInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showToast('Checkpoint kaydedildi');
+      showToast(T('Checkpoint saved'));
     });
 
     document.getElementById('btn-code-analyze-q').onclick = async () => {
@@ -3066,14 +3080,14 @@
       const inp = document.getElementById('code-ask-input');
       const question = inp.value.trim();
       if (!question) {
-        showToast('Lütfen önce bir soru yazın');
+        showToast(T('Please type a question first'));
         inp.focus();
         return;
       }
       const btn = document.getElementById('btn-code-analyze-q');
       const prevLabel = btn.textContent;
       btn.disabled = true;
-      btn.textContent = 'Çözümleniyor...';
+      btn.textContent = T('Resolving...');
       try {
         const [res, created] = await Promise.all([
           api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/analyze-question`, {
@@ -3086,15 +3100,15 @@
           }),
         ]);
         document.getElementById('code-analyze-output').value = res.compactContext || (created.question && created.question.retrievedContext) || '';
-        document.getElementById('code-analyze-stats').textContent = `~${res.approxTokens} token (Ham depoya göre %${res.savedPct} tasarruf)`;
+        document.getElementById('code-analyze-stats').textContent = T('~{tokens} tokens ({pct}% saved vs. the raw repo)', { tokens: res.approxTokens, pct: res.savedPct });
         document.getElementById('code-analyze-result').classList.remove('hidden');
         inp.value = '';
         await refreshAllSidebarData();
         await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
         document.getElementById('code-analyze-result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        showToast('Soru hafızayla çözümlendi ve akışa kaydedildi');
+        showToast(T('Question resolved with memory and added to the flow'));
       } catch (err) {
-        showToast(`Çözümleme hatası: ${err.message}`);
+        showToast(T('Resolve error: {error}', { error: err.message }));
       } finally {
         btn.disabled = false;
         btn.textContent = prevLabel;
@@ -3106,7 +3120,7 @@
       const inp = document.getElementById('code-ask-input');
       const question = inp.value.trim();
       if (!question) {
-        showToast('Lütfen önce bir soru yazın');
+        showToast(T('Please type a question first'));
         inp.focus();
         return;
       }
@@ -3125,9 +3139,9 @@
         inp.value = '';
         await refreshAllSidebarData();
         await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
-        showToast('Soru kuyruğa eklendi');
+        showToast(T('Question added to the queue'));
       } catch (err) {
-        showToast(`Soru kaydedilemedi: ${err.message}`);
+        showToast(T('Could not save the question: {error}', { error: err.message }));
       } finally {
         btn.disabled = false;
       }
@@ -3143,7 +3157,7 @@
     document.getElementById('btn-code-copy-analysis').onclick = async () => {
       const txt = document.getElementById('code-analyze-output').value;
       await navigator.clipboard.writeText(txt);
-      showToast('Kompakt soru bağlamı kopyalandı');
+      showToast(T('Compact question context copied'));
     };
 
     document.getElementById('code-decision-form').addEventListener('submit', async (e) => {
@@ -3164,7 +3178,7 @@
       ratInp.value = '';
       filesInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showToast('Mimari karar kaydedildi');
+      showToast(T('Architecture decision saved'));
     });
 
     let codeFileSearchTimer = null;
@@ -3189,7 +3203,7 @@
     document.getElementById('btn-code-install-proj').onclick = async () => {
       if (!state.selectedCodeSlug || !state.codeDetail) return;
       const root = state.codeDetail.project.rootPath;
-      if (!confirm(`"${root}" klasörüne .mcp.json, .claude/settings.local.json, Antigravity .agents/hooks.json (otomatik kod bağlamı + canlı yeniden indeks), AGENTS.md, SKILL.md ve global ~/.gemini/config/mcp_config.json kaydı kurulsun mu? (Mevcut ayarlar korunarak birleştirilir)`)) return;
+      if (!confirm(T('Install .mcp.json, .claude/settings.local.json, Antigravity .agents/hooks.json (automatic code context + live reindex), AGENTS.md, SKILL.md and the global ~/.gemini/config/mcp_config.json entry into "{root}"? (Existing settings are kept and merged)', { root }))) return;
       try {
         const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/install-integration`, {
           method: 'POST',
@@ -3203,35 +3217,35 @@
           },
         });
         const mcpNote = res.globalMcpPath ? ' (+ Antigravity Global MCP)' : '';
-        document.getElementById('code-install-status').textContent = `${res.written.length} dosya kuruldu${mcpNote}`;
-        showToast('Claude Code & Antigravity kurulumu tamamlandı (Antigravity penceresini bir kez yenileyin)');
+        document.getElementById('code-install-status').textContent = `${T('{n} files installed', { n: res.written.length })}${mcpNote}`;
+        showToast(T('Claude Code & Antigravity setup complete (reload the Antigravity window once)'));
       } catch (err) {
-        showToast(`Hata: ${err.message}`);
+        showToast(T('Error: {error}', { error: err.message }));
       }
     };
 
     document.getElementById('btn-build-context').onclick = generateContextPack;
     document.getElementById('btn-copy-context').onclick = async () => {
       await navigator.clipboard.writeText(document.getElementById('ctx-output').value);
-      showToast('Bağlam paketi kopyalandı');
+      showToast(T('Context pack copied'));
     };
 
     document.querySelectorAll('.copy-code-btn').forEach((btn) => {
       btn.onclick = async () => {
         const txt = document.getElementById(btn.dataset.target).textContent;
         await navigator.clipboard.writeText(txt);
-        showToast('Panoya kopyalandı');
+        showToast(T('Copied to clipboard'));
       };
     });
 
     document.getElementById('btn-shutdown-server').onclick = async () => {
-      if (!confirm('Yerel OmniBase arka plan sunucusu durdurulsun mu?')) return;
+      if (!confirm(T('Stop the local OmniBase background server?'))) return;
       try {
         await api('/api/app/shutdown', { method: 'POST' });
-        showToast('Sunucu durduruldu');
+        showToast(T('Server stopped'));
         setTimeout(() => window.close(), 400);
       } catch {
-        showToast('Sunucu kapatıldı');
+        showToast(T('Server shut down'));
       }
     };
 
@@ -3245,7 +3259,7 @@
         const res = await api('/api/cloud-sync/pair-start', { method: 'POST', body: { cloudUrl } });
         window.location.href = res.pairUrl;
       } catch (err) {
-        showToast(`Eşleştirme başlatılamadı: ${err.message}`);
+        showToast(T('Could not start pairing: {error}', { error: err.message }));
       }
     };
 
@@ -3257,41 +3271,41 @@
         await api('/api/cloud-sync/config', { method: 'POST', body: { url, token, autoSync } });
         document.getElementById('cloud-sync-token').value = '';
         await loadCloudSyncStatus();
-        showToast('Bulut yedekleme ayarları kaydedildi');
+        showToast(T('Cloud backup settings saved'));
       } catch (err) {
-        showToast(`Hata: ${err.message}`);
+        showToast(T('Error: {error}', { error: err.message }));
       }
     };
 
     document.getElementById('btn-cloud-sync').onclick = async () => {
       const statusEl = document.getElementById('cloud-sync-status');
-      statusEl.textContent = 'Bulut ile çift yönlü senkronize ediliyor...';
+      statusEl.textContent = T('Syncing both ways with the cloud...');
       try {
         const res = await api('/api/cloud-sync/sync', { method: 'POST' });
         const p = res.pushed || {};
-        statusEl.textContent = `Senkron tamamlandı: ${p.notes || 0} not, ${p.facts || 0} hafıza, ${p.conversations || 0} sohbet yedeklendi.`;
+        statusEl.textContent = T('Sync complete: {notes} notes, {facts} memories, {chats} chats backed up.', { notes: p.notes || 0, facts: p.facts || 0, chats: p.conversations || 0 });
         await loadCloudSyncStatus();
         await refreshAllSidebarData();
-        showToast('omnibase.com.tr ile senkronize edildi');
+        showToast(T('Synced with omnibase.com.tr'));
       } catch (err) {
-        statusEl.textContent = `Hata: ${err.message}`;
-        showToast(`Senkron hatası: ${err.message}`);
+        statusEl.textContent = T('Error: {error}', { error: err.message });
+        showToast(T('Sync error: {error}', { error: err.message }));
       }
     };
 
     document.getElementById('btn-cloud-pull').onclick = async () => {
       const statusEl = document.getElementById('cloud-sync-status');
-      statusEl.textContent = 'Buluttan veriler çekiliyor...';
+      statusEl.textContent = T('Pulling data from the cloud...');
       try {
         const res = await api('/api/cloud-sync/pull', { method: 'POST' });
         const a = res.applied || {};
-        statusEl.textContent = `Çekildi: ${a.notes || 0} yeni/güncel not, ${a.facts || 0} hafıza, ${a.conversations || 0} sohbet.`;
+        statusEl.textContent = T('Pulled: {notes} new/updated notes, {facts} memories, {chats} chats.', { notes: a.notes || 0, facts: a.facts || 0, chats: a.conversations || 0 });
         await loadCloudSyncStatus();
         await refreshAllSidebarData();
-        showToast('Bulut yedeği lokale çekildi');
+        showToast(T('Cloud backup pulled to this computer'));
       } catch (err) {
-        statusEl.textContent = `Hata: ${err.message}`;
-        showToast(`Çekme hatası: ${err.message}`);
+        statusEl.textContent = T('Error: {error}', { error: err.message });
+        showToast(T('Pull error: {error}', { error: err.message }));
       }
     };
     dz.onclick = () => fileInp.click();
@@ -3334,14 +3348,14 @@
           await loadInspector(state.currentNotePath);
         }
         if (data.type === 'code-question') {
-          showToast(`${toolLabel(data.source)} yeni bir soru sordu (Kod Projeleri)`);
+          showToast(T('{tool} asked a new question (Code Projects)', { tool: toolLabel(data.source) }));
         } else if (data.type === 'code-checkpoint') {
-          showToast(`${toolLabel(data.source)} checkpoint kaydetti`);
+          showToast(T('{tool} saved a checkpoint', { tool: toolLabel(data.source) }));
         } else if (data.type === 'code-index' && data.auto) {
           const ch = Number(data.updatedCount || 0) + Number(data.removedCount || 0);
-          if (ch > 0) showToast(`Kod değişikliği otomatik indekslendi (${ch} dosya)`);
+          if (ch > 0) showToast(T('Code change indexed automatically ({n} files)', { n: ch }));
         } else if (data.type === 'auto-update' || data.type === 'conversation') {
-          showToast(`${data.source || 'AI'} üzerinden beyin güncellendi`);
+          showToast(T('Brain updated from {source}', { source: data.source || 'AI' }));
         }
       } catch {
         // ignore
@@ -3375,7 +3389,7 @@
           overlay.classList.add('hidden');
           resolve(true);
         } catch (err) {
-          errEl.textContent = err.message || 'Giriş başarısız';
+          errEl.textContent = err.message || T('Sign-in failed');
           errEl.classList.remove('hidden');
           input.select();
         }
@@ -3454,9 +3468,9 @@
         state.selectedDatasetId = 'conversations';
         state.dsOffset = 0;
         await loadDatasetsHub();
-        showToast('Özel veri seti silindi');
+        showToast(T('Custom dataset deleted'));
       } catch (err) {
-        showToast(`Silinemedi: ${err.message}`);
+        showToast(T('Could not delete: {error}', { error: err.message }));
       }
     };
 
@@ -3465,18 +3479,18 @@
       const email = params.get('email') || '';
       const pulled = Number(params.get('pulled') || 0);
       switchView('connect');
-      const pulledText = pulled > 0 ? ` · ${pulled} bulut kaydı indirildi` : '';
-      showToast(email ? `Google hesabın bağlandı (${email}${pulledText})` : `Google hesabın bağlandı${pulledText}`);
+      const pulledText = pulled > 0 ? ` · ${T('{n} cloud records downloaded', { n: pulled })}` : '';
+      showToast(email ? T('Your Google account is connected ({email}{extra})', { email, extra: pulledText }) : T('Your Google account is connected{extra}', { extra: pulledText }));
       history.replaceState({}, '', '/');
     } else if (params.get('pair_error') === '1') {
       switchView('connect');
-      showToast('Google eşleştirme doğrulaması geçersiz veya süresi doldu, tekrar dene');
+      showToast(T('Google pairing check was invalid or expired, please try again'));
       history.replaceState({}, '', '/');
     }
   }
 
   boot().catch((err) => {
     console.error(err);
-    showToast(`Hata: ${err.message}`);
+    showToast(T('Error: {error}', { error: err.message }));
   });
 })();
