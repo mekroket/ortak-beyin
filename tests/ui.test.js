@@ -297,6 +297,14 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-Setup.exe')).subarray(0, 2).toString('latin1'), 'MZ');
       assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-macOS.zip')).subarray(0, 4).toString('hex'), '504b0304');
       assert.equal(fs.existsSync(path.join(tmpOut, 'OmniBase-Windows.zip')), false);
+      // Terminal installer pins the zip it installs, uses LF and keeps everything inside main()
+      const installSh = fs.readFileSync(path.join(tmpOut, 'install-mac.sh'), 'utf8');
+      assert.ok(installSh.startsWith('#!/bin/bash\n'));
+      assert.equal(installSh.includes('\r'), false);
+      assert.ok(installSh.includes(`ZIP_SHA256="${manifest.platforms.mac.sha256}"`));
+      assert.equal(/__[A-Z0-9_]+__/.test(installSh), false);
+      assert.ok(installSh.trimEnd().endsWith('main "$@"'));
+      assert.equal(manifest.platforms.mac.installCommand, 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash');
     }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });

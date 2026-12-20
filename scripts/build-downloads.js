@@ -6,6 +6,8 @@
  *  - hosting-php/downloads/OmniBase-Setup.exe  (Windows installer; built with the
  *    IExpress tool that ships with Windows, so this step runs on Windows only)
  *  - hosting-php/downloads/OmniBase-macOS.zip  (contains OmniBase.app)
+ *  - hosting-php/downloads/install-mac.sh      (Terminal installer for the zip,
+ *    served as https://omnibase.com.tr/install-mac.sh; pins the zip's SHA-256)
  *  - hosting-php/downloads/manifest.json
  *
  * Neither package carries Node.js: on install (Windows) or first launch (macOS)
@@ -381,7 +383,16 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
 
   const macBuf = createZipBuffer(buildMacEntries(rootDir, appFiles, pin, appVersion));
   fs.writeFileSync(path.join(outputDir, 'OmniBase-macOS.zip'), macBuf);
-  manifest.platforms.mac = describe(macBuf, 'OmniBase-macOS.zip', '/indir/mac', { kind: 'app' });
+  manifest.platforms.mac = describe(macBuf, 'OmniBase-macOS.zip', '/indir/mac', {
+    kind: 'app',
+    installCommand: 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash',
+  });
+  // Files curl downloads carry no quarantine flag, so this path opens without the Gatekeeper prompt
+  const installer = readTemplate(rootDir, 'packaging/macos/install-mac.sh', {
+    APP_VERSION: appVersion,
+    ZIP_SHA256: manifest.platforms.mac.sha256,
+  });
+  fs.writeFileSync(path.join(outputDir, 'install-mac.sh'), installer);
 
   const exePath = path.join(outputDir, 'OmniBase-Setup.exe');
   const exeBuf = buildWindowsSetup(rootDir, appFiles, pin, appVersion, exePath);

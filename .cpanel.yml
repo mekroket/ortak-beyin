@@ -33,3 +33,4 @@ deployment:
     - /bin/cp -f hosting-php/downloads/*.exe "$DEPLOYPATH/downloads/"
     - /bin/rm -f "$DEPLOYPATH/downloads/OmniBase-Windows.zip"
     - /bin/cp -f hosting-php/downloads/manifest.json "$DEPLOYPATH/downloads/"
+    - /bin/cp -f hosting-php/downloads/install-mac.sh "$DEPLOYPATH/downloads/"

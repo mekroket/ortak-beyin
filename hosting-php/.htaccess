@@ -17,6 +17,11 @@ ServerSignature Off
   Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
 </IfModule>
 
+# Shell installer is served as plain text (readable in the browser before running)
+<FilesMatch "\.sh$">
+  ForceType "text/plain; charset=utf-8"
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
@@ -36,4 +41,7 @@ ServerSignature Off
   # OS-specific desktop installer downloads
   RewriteRule ^indir/windows/?$ api.php?route=download&platform=windows [L,NC,QSA]
   RewriteRule ^indir/mac(os)?/?$ api.php?route=download&platform=mac [L,NC,QSA]
+
+  # macOS Terminal installer: curl -fsSL https://omnibase.com.tr/install-mac.sh | bash
+  RewriteRule ^install-mac\.sh$ downloads/install-mac.sh [L,NC]
 </IfModule>

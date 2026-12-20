@@ -148,8 +148,8 @@
           buttonLabel: 'Download for macOS',
           altLabel: 'Download for Windows',
           detectedBadge: 'macOS detected',
-          step1Title: 'Download & Open',
-          step1Html: 'Open <code>OmniBase-macOS.zip</code> and drag <strong>OmniBase</strong> into <strong>Applications</strong>. If macOS blocks the first open, go to <strong>System Settings &rarr; Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>. The first launch downloads Node.js (about 50 MB) automatically.',
+          step1Title: 'Install with One Command',
+          step1Html: 'Open <strong>Terminal</strong> and run: <span class="cmd-box"><code>curl -fsSL https://omnibase.com.tr/install-mac.sh | bash</code><button type="button" class="cmd-copy" data-copy="curl -fsSL https://omnibase.com.tr/install-mac.sh | bash">Copy</button></span> It installs OmniBase into <strong>Applications</strong> and opens it, with no security prompt. The first launch downloads Node.js (about 50 MB). Prefer the zip? Use the macOS link below; if macOS blocks it, go to <strong>System Settings &rarr; Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.',
           step2Title: 'Sign In to Your Account',
           step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
           step3Title: 'Pair with One Click via Google',
@@ -186,8 +186,8 @@
           buttonLabel: 'macOS için İndir',
           altLabel: 'Windows için İndir',
           detectedBadge: 'macOS algılandı',
-          step1Title: 'İndir & Aç',
-          step1Html: '<code>OmniBase-macOS.zip</code> dosyasını aç ve <strong>OmniBase</strong>’i <strong>Uygulamalar</strong> klasörüne sürükle. macOS ilk açılışı engellerse <strong>Sistem Ayarları &rarr; Gizlilik ve Güvenlik</strong> bölümünden <strong>Yine de Aç</strong>’a tıkla. İlk açılışta Node.js (yaklaşık 50 MB) otomatik indirilir.',
+          step1Title: 'Tek Komutla Kur',
+          step1Html: '<strong>Terminal</strong>’i aç ve şunu çalıştır: <span class="cmd-box"><code>curl -fsSL https://omnibase.com.tr/install-mac.sh | bash</code><button type="button" class="cmd-copy" data-copy="curl -fsSL https://omnibase.com.tr/install-mac.sh | bash">Kopyala</button></span> OmniBase’i <strong>Uygulamalar</strong> klasörüne kurar ve güvenlik uyarısı çıkmadan açar. İlk açılışta Node.js (yaklaşık 50 MB) indirilir. Zip dosyasını tercih edersen aşağıdaki macOS bağlantısını kullan; macOS engellerse <strong>Sistem Ayarları &rarr; Gizlilik ve Güvenlik</strong> bölümünden <strong>Yine de Aç</strong>’a tıkla.',
           step2Title: 'Hesabına Giriş Yap',
           step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
           step3Title: 'Google ile Tek Tıkla Eşleştir',
@@ -409,6 +409,30 @@
     const macTab = el('os-tab-mac');
     if (winTab) winTab.onclick = () => renderDownloadPlatform('windows');
     if (macTab) macTab.onclick = () => renderDownloadPlatform('mac');
+
+    // Mac: the browser-downloaded zip is stopped by Gatekeeper, so the hero
+    // button leads to the Terminal install step instead of downloading.
+    const heroMac = el('btn-hero-dl-mac');
+    if (heroMac) {
+      heroMac.setAttribute('href', '#indir');
+      heroMac.removeAttribute('download');
+      heroMac.addEventListener('click', () => renderDownloadPlatform('mac'));
+    }
+
+    // Copy buttons inside the install steps
+    document.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.cmd-copy') : null;
+      if (!btn) return;
+      const text = btn.getAttribute('data-copy') || '';
+      const done = () => {
+        const prev = btn.textContent;
+        btn.textContent = lang === 'tr' ? 'Kopyalandı' : 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => {});
+      }
+    });
   }
 
   // ---------------------------------------------------------------------------
