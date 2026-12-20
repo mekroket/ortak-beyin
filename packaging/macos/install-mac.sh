@@ -13,6 +13,11 @@ main() {
 
   local APP_VERSION="__APP_VERSION__"
   local ZIP_SHA256="__ZIP_SHA256__"
+  local NODE_VERSION="__NODE_VERSION__"
+  local SHA_ARM64="__SHA_DARWIN_ARM64__"
+  local SHA_X64="__SHA_DARWIN_X64__"
+  local NODE_BASE="${OMNIBASE_NODE_BASE_URL:-https://nodejs.org/dist}"
+  local PORT="${OMNIBASE_PORT:-3847}"
   local ZIP_URL="${OMNIBASE_ZIP_URL:-https://omnibase.com.tr/downloads/OmniBase-macOS.zip}"
 
   say() { printf '  %s\n' "$1"; }
@@ -67,19 +72,82 @@ main() {
   chmod 755 "$app/Contents/MacOS/OmniBase"
 
   # An update must not leave the old server running
-  curl -s -o /dev/null --max-time 3 -X POST "http://127.0.0.1:${OMNIBASE_PORT:-3847}/api/app/shutdown" 2>/dev/null && sleep 1 || true
+  curl -s -o /dev/null --max-time 3 -X POST "http://127.0.0.1:$PORT/api/app/shutdown" 2>/dev/null && sleep 1 || true
 
   rm -rf "$dest/OmniBase.app"
   mv "$app" "$dest/OmniBase.app"
   say "Installed: $dest/OmniBase.app / Kuruldu."
   say "Your notes are kept in ~/OmniBase / Notların ~/OmniBase klasöründe."
 
-  if [ -z "${OMNIBASE_NO_OPEN:-}" ] && command -v open >/dev/null 2>&1; then
-    say "Opening OmniBase (the first start downloads Node.js, about 50 MB)..."
-    say "OmniBase açılıyor (ilk açılışta Node.js indirilir, yaklaşık 50 MB)..."
-    open "$dest/OmniBase.app"
+  # The app needs the official Node.js runtime. Fetch it here, where the
+  # progress is visible, instead of silently on the app's first start.
+  local support="$HOME/Library/Application Support/OmniBase/runtime"
+  local node_bin="$support/bin/node"
+  if [ -z "${OMNIBASE_SKIP_RUNTIME:-}" ] && { [ ! -x "$node_bin" ] || [ "$("$node_bin" --version 2>/dev/null)" != "$NODE_VERSION" ]; }; then
+    local arch expected
+    case "$(uname -m)" in
+      arm64) arch="arm64"; expected="$SHA_ARM64" ;;
+      *) arch="x64"; expected="$SHA_X64" ;;
+    esac
+    say "Downloading Node.js $NODE_VERSION (about 50 MB)... / Node.js indiriliyor..."
+    if curl -fSL --retry 3 --progress-bar -o "$tmp/node.tar.gz" "$NODE_BASE/$NODE_VERSION/node-$NODE_VERSION-darwin-$arch.tar.gz"; then
+      local node_sha
+      if command -v shasum >/dev/null 2>&1; then
+        node_sha="$(shasum -a 256 "$tmp/node.tar.gz" | awk '{print $1}')"
+      else
+        node_sha="$(sha256sum "$tmp/node.tar.gz" | awk '{print $1}')"
+      fi
+      if [ "$node_sha" = "$expected" ]; then
+        tar -xzf "$tmp/node.tar.gz" -C "$tmp" "node-$NODE_VERSION-darwin-$arch/bin/node"
+        mkdir -p "$support/bin"
+        mv -f "$tmp/node-$NODE_VERSION-darwin-$arch/bin/node" "$node_bin"
+        chmod 755 "$node_bin"
+        say "Node.js ready. / Node.js hazır."
+      else
+        say "Node.js failed its security check; the app will try again when it opens."
+        say "Node.js güvenlik kontrolünden geçemedi; uygulama açılırken tekrar deneyecek."
+      fi
+    else
+      say "Node.js could not be downloaded now; the app will try again when it opens."
+      say "Node.js şu an indirilemedi; uygulama açılırken tekrar deneyecek."
+    fi
   fi
+
+  if [ -n "${OMNIBASE_NO_OPEN:-}" ] || ! command -v open >/dev/null 2>&1; then
+    printf '\n'
+    return 0
+  fi
+
+  say "Opening OmniBase... / OmniBase açılıyor..."
+  open "$dest/OmniBase.app" || fail "macOS could not open OmniBase." "macOS OmniBase'i açamadı."
+
+  # Wait for the local server so the user learns here whether it worked
+  local i wait_s="${OMNIBASE_WAIT_SECONDS:-90}"
+  for i in $(seq 1 "$wait_s"); do
+    if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/api/health" 2>/dev/null; then
+      printf '\n'
+      say "OmniBase is running. Its window opens in Chrome (or your default browser)."
+      say "OmniBase çalışıyor. Penceresi Chrome'da (ya da varsayılan tarayıcında) açılır."
+      say "Later, open it from Launchpad, Spotlight or Applications (Mac apps add no desktop icon)."
+      say "Sonra Launchpad, Spotlight ya da Uygulamalar klasöründen aç (Mac uygulamaları masaüstüne simge koymaz)."
+      printf '\n'
+      return 0
+    fi
+    sleep 1
+  done
+
   printf '\n'
+  say "OmniBase did not start within $wait_s seconds. / OmniBase $wait_s saniyede başlamadı."
+  say "Logs / Günlükler: ~/Library/Logs/OmniBase"
+  local f
+  for f in "$HOME/Library/Logs/OmniBase/launcher.log" "$HOME/Library/Logs/OmniBase/server.log"; do
+    if [ -f "$f" ]; then
+      printf '\n  == %s ==\n' "$f"
+      tail -n 15 "$f" | sed 's/^/  /'
+    fi
+  done
+  printf '\n'
+  exit 1
 }
 
 main "$@"

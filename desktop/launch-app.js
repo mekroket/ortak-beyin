@@ -13,6 +13,56 @@ const PORT = Number(process.env.PORT || 3847);
 const APP_URL = `http://127.0.0.1:${PORT}`;
 const DATA_ROOT = process.env.OMNIBASE_DATA_HOME ? path.resolve(process.env.OMNIBASE_DATA_HOME) : ROOT;
 const PROFILE_DIR = path.join(DATA_ROOT, 'data', 'desktop-profile');
+// The installed apps run without a console, so server output and start-up
+// failures go to a log file the user (or support) can open.
+const LOG_DIR = process.env.OMNIBASE_LOG_DIR
+  ? path.resolve(process.env.OMNIBASE_LOG_DIR)
+  : path.join(DATA_ROOT, 'data', 'logs');
+const SERVER_LOG = path.join(LOG_DIR, 'server.log');
+// First start on a new machine can be slow (macOS scans a new binary, the
+// database and search index are created), so wait well past a few seconds.
+const START_TIMEOUT_MS = Number(process.env.OMNIBASE_START_TIMEOUT_MS || 45000);
+
+function openServerLog() {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    let flags = 'a';
+    try {
+      if (fs.statSync(SERVER_LOG).size > 2 * 1024 * 1024) flags = 'w';
+    } catch {
+      // no log yet
+    }
+    const fd = fs.openSync(SERVER_LOG, flags);
+    fs.writeSync(fd, `\n--- ${new Date().toISOString()} starting OmniBase server (node ${process.version})\n`);
+    return fd;
+  } catch {
+    return 'ignore';
+  }
+}
+
+function tailFile(file, lines = 15) {
+  try {
+    return fs.readFileSync(file, 'utf8').trimEnd().split('\n').slice(-lines).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+/** Shows a native error dialog, since the installed app has no console. */
+function showStartupError(message) {
+  if (process.env.OMNIBASE_NO_DIALOG) return; // tests
+  try {
+    if (process.platform === 'darwin') {
+      const text = message.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      spawn('/usr/bin/osascript', ['-e', `display dialog "${text}" with title "OmniBase" buttons {"OK"} default button "OK" with icon caution`], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      const text = message.replace(/'/g, "''");
+      spawn('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('${text}', 'OmniBase')`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    }
+  } catch {
+    // best effort
+  }
+}
 
 function checkHealth(appUrl = APP_URL) {
   return new Promise((resolve) => {
@@ -32,10 +82,11 @@ async function ensureServerRunning() {
   if (await checkHealth()) return true;
 
   const serverScript = path.join(ROOT, 'server', 'index.js');
+  const logFd = openServerLog();
   const spawnOpts = {
     cwd: ROOT,
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', logFd, logFd],
     env: { ...process.env, PORT: String(PORT) },
   };
   if (process.platform === 'win32') {
@@ -43,13 +94,20 @@ async function ensureServerRunning() {
   }
 
   const child = spawn(process.execPath, getServerNodeArgs(serverScript), spawnOpts);
+  let exited = false;
+  child.on('exit', () => { exited = true; });
   child.unref();
-
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 150));
-    if (await checkHealth()) return true;
+  if (typeof logFd === 'number') {
+    try { fs.closeSync(logFd); } catch { /* the child keeps its own copy */ }
   }
-  return false;
+
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (await checkHealth()) return true;
+    if (exited) break; // the server crashed: no point waiting
+  }
+  return checkHealth();
 }
 
 /**
@@ -148,7 +206,13 @@ async function main() {
 
   const ok = await ensureServerRunning();
   if (!ok) {
-    process.stderr.write('Yerel OmniBase sunucusu baslatilamadi.\n');
+    const tail = tailFile(SERVER_LOG);
+    process.stderr.write(`OmniBase server could not start. Log: ${SERVER_LOG}\n${tail}\n`);
+    showStartupError(
+      `OmniBase could not start. Details are in:\n${SERVER_LOG}\n\n`
+      + `OmniBase başlatılamadı. Ayrıntılar bu dosyada.`
+      + (tail ? `\n\n${tail.split('\n').slice(-4).join('\n').slice(0, 600)}` : ''),
+    );
     process.exit(1);
   }
 
@@ -179,6 +243,7 @@ async function main() {
 }
 
 module.exports = {
+  SERVER_LOG,
   getBrowserCandidates,
   findDesktopRuntime,
   getFallbackOpenCommand,
@@ -188,7 +253,8 @@ module.exports = {
 
 if (require.main === module) {
   main().catch((err) => {
-    process.stderr.write(String(err) + '\n');
+    process.stderr.write(String((err && err.stack) || err) + '\n');
+    showStartupError(`OmniBase could not start / OmniBase başlatılamadı:\n${String((err && err.message) || err).slice(0, 400)}`);
     process.exit(1);
   });
 }

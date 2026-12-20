@@ -391,6 +391,9 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   const installer = readTemplate(rootDir, 'packaging/macos/install-mac.sh', {
     APP_VERSION: appVersion,
     ZIP_SHA256: manifest.platforms.mac.sha256,
+    NODE_VERSION: pin.version,
+    SHA_DARWIN_ARM64: pin.sha256['darwin-arm64.tar.gz'],
+    SHA_DARWIN_X64: pin.sha256['darwin-x64.tar.gz'],
   });
   fs.writeFileSync(path.join(outputDir, 'install-mac.sh'), installer);
 

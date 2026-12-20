@@ -304,6 +304,11 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       assert.ok(installSh.includes(`ZIP_SHA256="${manifest.platforms.mac.sha256}"`));
       assert.equal(/__[A-Z0-9_]+__/.test(installSh), false);
       assert.ok(installSh.trimEnd().endsWith('main "$@"'));
+      // It fetches the same pinned Node.js runtime the app uses, so the app's first start is not a silent 50 MB download
+      const runtimePin = JSON.parse(fs.readFileSync(path.join(ROOT, 'packaging', 'node-runtime.json'), 'utf8'));
+      assert.ok(installSh.includes(`NODE_VERSION="${runtimePin.version}"`));
+      assert.ok(installSh.includes(runtimePin.sha256['darwin-arm64.tar.gz']));
+      assert.ok(installSh.includes('/api/health'));
       assert.equal(manifest.platforms.mac.installCommand, 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash');
     }
   } finally {
