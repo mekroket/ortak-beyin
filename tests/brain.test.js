@@ -1464,3 +1464,98 @@ test('14. Document import: PDF (simple + ToUnicode fonts), DOCX to Markdown, leg
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 15. Meaning-based search (Ollama embeddings, mocked)
+// ---------------------------------------------------------------------------
+function createMockOllama() {
+  // Each concept is one dimension; words that mean the same thing share it.
+  const concepts = [
+    ['veritabanı', 'database', 'sqlite', 'postgres'],
+    ['kedi', 'cat', 'pamuk'],
+    ['hava', 'weather', 'yağmur'],
+  ];
+  const embedOne = (text) => {
+    const words = String(text).toLocaleLowerCase('tr').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const vec = concepts.map((group) => words.filter((w) => group.some((c) => w.startsWith(c))).length);
+    vec.push(0.1);
+    return vec;
+  };
+  const mock = {
+    calls: 0,
+    embeddedTexts: 0,
+    down: false,
+    async fetchImpl(url, init) {
+      if (mock.down) throw new TypeError('fetch failed');
+      mock.calls += 1;
+      const body = JSON.parse(init.body);
+      assert.ok(url.endsWith('/api/embed'));
+      mock.embeddedTexts += body.input.length;
+      return { ok: true, status: 200, json: async () => ({ embeddings: body.input.map(embedOne) }) };
+    },
+  };
+  return mock;
+}
+
+test('15. Meaning-based search: indexes notes and facts, finds by meaning, re-embeds only changes, falls back without Ollama', async () => {
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir, seedDefaults: false });
+  brain.init();
+  const mock = createMockOllama();
+  brain.semantic.fetchImpl = mock.fetchImpl;
+  try {
+    brain.saveNote({ title: 'Teknik Karar', content: '# Teknik Karar\n\nProjede SQLite seçildi, kurulum gerektirmiyor.' });
+    brain.saveNote({ title: 'Evcil Hayvan', content: '# Evcil Hayvan\n\nPamuk bütün gün uyuyor.' });
+    brain.upsertFact({ category: 'teknik', key: 'sunucu-tercihi', value: 'Postgres kullanılmayacak' });
+
+    // Off by default: plain keyword search, no Ollama calls
+    const off = await brain.semantic.searchHybrid({ query: 'veritabanı kararı' });
+    assert.equal(off.semantic, false);
+    assert.equal(mock.calls, 0);
+
+    brain.semantic.configure({ enabled: true });
+    let status = await brain.semantic.indexPending();
+    assert.equal(status.ready, true);
+    assert.equal(status.indexedItems, status.totalItems);
+    assert.ok(status.indexedItems >= 3);
+
+    const res = await brain.semantic.searchHybrid({ query: 'veritabanı kararı' });
+    assert.equal(res.semantic, true);
+    assert.equal(res.notes[0].title, 'Teknik Karar');
+    assert.equal(res.notes[0].matchedBy, 'meaning');
+    assert.ok(!res.notes.some((n) => n.title === 'Evcil Hayvan'));
+    assert.ok(res.facts.some((f) => f.fact_key === 'sunucu-tercihi' && f.matchedBy === 'meaning'));
+
+    // Only the changed note is embedded again
+    const before = mock.embeddedTexts;
+    brain.saveNote({ notePath: '04-Bilgi-Bankasi/evcil-hayvan.md', title: 'Evcil Hayvan', content: '# Evcil Hayvan\n\nKedi yağmurda dışarı çıkmadı.' });
+    status = await brain.semantic.indexPending();
+    assert.equal(mock.embeddedTexts - before, 1);
+    const weather = await brain.semantic.searchHybrid({ query: 'hava durumu' });
+    assert.equal(weather.notes[0].title, 'Evcil Hayvan');
+
+    // MCP brain_search goes through meaning-based search when it is ready
+    const rpc = await handleMcpJsonRpc(brain, {
+      jsonrpc: '2.0', id: 9, method: 'tools/call',
+      params: { name: 'brain_search', arguments: { query: 'database' } },
+    });
+    const mcpHits = JSON.parse(rpc.result.content[0].text);
+    assert.equal(mcpHits.semantic, true);
+    assert.equal(mcpHits.notes[0].title, 'Teknik Karar');
+
+    // Ollama stops: search still answers with keyword results and says why
+    mock.down = true;
+    const fallback = await brain.semantic.searchHybrid({ query: 'SQLite' });
+    assert.equal(fallback.semantic, false);
+    assert.match(fallback.semanticError, /not reachable/);
+    assert.equal(fallback.notes[0].title, 'Teknik Karar');
+
+    // Changing the model drops old vectors
+    mock.down = false;
+    status = brain.semantic.configure({ model: 'nomic-embed-text' });
+    assert.equal(status.indexedChunks, 0);
+  } finally {
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

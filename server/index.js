@@ -836,7 +836,35 @@ function createBrainServer(brain, options = {}) {
         const project = url.searchParams.get('project') || 'all';
         const source = url.searchParams.get('source') || 'all';
         const limit = Number(url.searchParams.get('limit') || 20);
-        return sendJson(res, 200, brain.hybridSearch({ query: q, project, source, limit }), origin);
+        return sendJson(res, 200, await brain.semantic.searchHybrid({ query: q, project, source, limit }), origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/semantic/status') {
+        return sendJson(res, 200, brain.semantic.getStatus(), origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/semantic/config') {
+        const body = await readJsonBody(req);
+        try {
+          return sendJson(res, 200, brain.semantic.configure(body), origin);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message }, origin);
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/semantic/reindex') {
+        if (!brain.semantic.config.enabled) {
+          return sendJson(res, 400, { error: 'Meaning-based search is turned off', code: 'disabled' }, origin);
+        }
+        // Check Ollama first so the answer says what is wrong; the rest runs in the background.
+        try {
+          await brain.semantic.embed(['test'], { timeoutMs: 15000 });
+        } catch (err) {
+          brain.semantic.lastError = err.message;
+          return sendJson(res, 502, { error: err.message, code: err.code || 'ollama-error' }, origin);
+        }
+        brain.semantic.indexPending().catch(() => { /* kept in lastError */ });
+        return sendJson(res, 200, brain.semantic.getStatus(), origin);
       }
 
       if (req.method === 'GET' && pathname === '/api/graph') {
@@ -1129,7 +1157,7 @@ function createBrainServer(brain, options = {}) {
       // -----------------------------------------------------------------------
       if (req.method === 'POST' && pathname === '/mcp') {
         const rpcReq = await readJsonBody(req);
-        const rpcRes = handleMcpJsonRpc(brain, rpcReq);
+        const rpcRes = await handleMcpJsonRpc(brain, rpcReq);
         if (rpcRes === null) {
           setCorsHeaders(res, origin);
           res.writeHead(204);
@@ -1185,6 +1213,7 @@ function startServer() {
   const brain = new BrainEngine({ rootDir });
   brain.init();
   brain.startWatcher();
+  brain.semantic.start();
 
   const mysqlStore = new MySqlSyncStore(brain, process.env);
   const cloudSync = new CloudSyncClient(brain, { env: process.env });

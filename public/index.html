@@ -770,6 +770,30 @@
             </div>
 
             <div class="settings-section">
+              <div class="section-head-row">
+                <div>
+                  <h2 data-i18n>Meaning-Based Search</h2>
+                  <p class="muted" data-i18n>Finds notes by what they mean, not only by the words in them: searching "which database did we pick" also finds a note that says "SQLite seçildi". It runs on your computer with Ollama; nothing is sent anywhere.</p>
+                </div>
+                <span id="semantic-badge" class="muted-xs" data-i18n>Off</span>
+              </div>
+              <p class="muted-xs" data-i18n>Setup: install Ollama from <code>ollama.com</code>, run <code>ollama pull bge-m3</code> in a terminal, then turn this on and press Index Now.</p>
+              <div class="inline-row">
+                <input id="semantic-url" type="url" placeholder="http://127.0.0.1:11434" aria-label="Ollama URL" />
+                <input id="semantic-model" type="text" placeholder="bge-m3" aria-label="Embedding model" data-i18n-attr="aria-label" />
+              </div>
+              <div class="inline-row">
+                <label class="inline-check">
+                  <input id="semantic-enabled" type="checkbox" />
+                  <span data-i18n>Use meaning-based search</span>
+                </label>
+                <button class="btn btn-sm" id="btn-semantic-save" data-i18n>Save</button>
+                <button class="btn btn-primary btn-sm" id="btn-semantic-reindex" data-i18n>Index Now</button>
+              </div>
+              <div id="semantic-status" class="status-text"></div>
+            </div>
+
+            <div class="settings-section">
               <h2 data-i18n>Import Chat History</h2>
               <p class="muted" data-i18n>Upload ChatGPT (<code>.zip</code> or <code>conversations.json</code>), Claude (<code>conversations.json</code>) or Gemini Takeout files.</p>
               <div id="import-dropzone" class="dropzone">

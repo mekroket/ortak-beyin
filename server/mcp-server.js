@@ -391,12 +391,21 @@ function handleMcpJsonRpc(brain, req) {
       }
 
       if (toolName === 'brain_search') {
-        const hits = brain.hybridSearch({
+        const params = {
           query: args.query || '',
           project: args.project || 'all',
           source: args.source || 'all',
           limit: args.limit || 15,
-        });
+        };
+        // With meaning-based search ready the answer needs Ollama, so it comes back as a Promise.
+        if (brain.semantic && brain.semantic.isReady()) {
+          return brain.semantic.searchHybrid(params).then((hits) => ({
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: JSON.stringify(hits, null, 2) }] },
+          }));
+        }
+        const hits = brain.hybridSearch(params);
         return {
           jsonrpc: '2.0',
           id,
@@ -697,10 +706,17 @@ function startStdioMcpServer() {
       return;
     }
 
-    const resp = handleMcpJsonRpc(brain, req);
-    if (resp !== null) {
-      process.stdout.write(JSON.stringify(resp) + '\n');
-    }
+    Promise.resolve(handleMcpJsonRpc(brain, req)).then((resp) => {
+      if (resp !== null) {
+        process.stdout.write(JSON.stringify(resp) + '\n');
+      }
+    }).catch((err) => {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: req && req.id !== undefined ? req.id : null,
+        error: { code: -32603, message: err && err.message ? err.message : String(err) },
+      }) + '\n');
+    });
   });
 
   const cleanup = () => {

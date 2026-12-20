@@ -2242,6 +2242,33 @@
   // ---------------------------------------------------------------------------
   // Connect / Settings View
   // ---------------------------------------------------------------------------
+  let semanticPollTimer = null;
+  async function loadSemanticStatus() {
+    let s;
+    try {
+      s = await api('/api/semantic/status');
+    } catch {
+      return;
+    }
+    const badge = document.getElementById('semantic-badge');
+    const statusEl = document.getElementById('semantic-status');
+    const urlInp = document.getElementById('semantic-url');
+    const modelInp = document.getElementById('semantic-model');
+    if (document.activeElement !== urlInp) urlInp.value = s.url || '';
+    if (document.activeElement !== modelInp) modelInp.value = s.model || '';
+    document.getElementById('semantic-enabled').checked = Boolean(s.enabled);
+    document.getElementById('btn-semantic-reindex').disabled = !s.enabled || s.indexing;
+
+    if (!s.enabled) badge.textContent = T('Off');
+    else if (s.indexing) badge.textContent = T('Indexing {done}/{total}', { done: s.progress.done, total: s.progress.total });
+    else if (s.ready) badge.textContent = T('On · {n}/{total} items indexed', { n: s.indexedItems, total: s.totalItems });
+    else badge.textContent = T('On · not indexed yet');
+    statusEl.textContent = s.lastError ? `${T('Last warning')}: ${s.lastError}` : '';
+
+    clearTimeout(semanticPollTimer);
+    if (s.indexing && state.view === 'connect') semanticPollTimer = setTimeout(loadSemanticStatus, 1500);
+  }
+
   async function loadCloudSyncStatus() {
     try {
       const s = await api('/api/cloud-sync/status');
@@ -2307,7 +2334,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await Promise.all([loadCloudSyncStatus(), loadSyncSourcesStatus(), generateContextPack()]);
+    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), generateContextPack()]);
   }
 
   async function generateContextPack() {
@@ -2505,7 +2532,7 @@
     } else {
       const res = await api(`/api/search?q=${encodeURIComponent(q)}&limit=10`);
       const items = [
-        ...res.notes.map((n) => `<div class="palette-item" data-type="note" data-path="${escapeHtml(n.path)}"><div class="palette-item-left">${icon('file-text', 14)}<span>${escapeHtml(n.title)}</span></div><span class="muted-xs">${escapeHtml(n.projectSlug)}</span></div>`),
+        ...res.notes.map((n) => `<div class="palette-item" data-type="note" data-path="${escapeHtml(n.path)}"><div class="palette-item-left">${icon('file-text', 14)}<span>${escapeHtml(n.title)}</span>${n.matchedBy === 'meaning' ? `<span class="match-meaning">${escapeHtml(T('by meaning'))}</span>` : ''}</div><span class="muted-xs">${escapeHtml(n.projectSlug)}</span></div>`),
         ...res.conversations.map((c) => `<div class="palette-item" data-type="chat" data-id="${escapeHtml(c.id)}"><div class="palette-item-left">${sourceTagHtml(c.source)}<span>${escapeHtml(c.title)}</span></div><span class="muted-xs">${escapeHtml(c.projectSlug)}</span></div>`),
         ...res.facts.map((f) => `<div class="palette-item" data-type="fact"><div class="palette-item-left">${icon('layers', 14)}<span>${escapeHtml(f.fact_value)}</span></div><span class="muted-xs">${escapeHtml(f.source_ai)}</span></div>`),
       ];
@@ -3314,6 +3341,35 @@
       } catch {
         showToast(T('Server shut down'));
       }
+    };
+
+    document.getElementById('btn-semantic-save').onclick = async () => {
+      try {
+        await api('/api/semantic/config', {
+          method: 'POST',
+          body: {
+            enabled: document.getElementById('semantic-enabled').checked,
+            url: document.getElementById('semantic-url').value.trim(),
+            model: document.getElementById('semantic-model').value.trim(),
+          },
+        });
+        showToast(T('Search settings saved'));
+      } catch (err) {
+        showToast(T('Error: {error}', { error: err.message }));
+      }
+      await loadSemanticStatus();
+    };
+
+    document.getElementById('btn-semantic-reindex').onclick = async () => {
+      const statusEl = document.getElementById('semantic-status');
+      statusEl.textContent = T('Checking Ollama...');
+      try {
+        await api('/api/semantic/reindex', { method: 'POST' });
+      } catch (err) {
+        statusEl.textContent = `${T('Last warning')}: ${err.message}`;
+        return;
+      }
+      await loadSemanticStatus();
     };
 
     const docDz = document.getElementById('doc-dropzone');

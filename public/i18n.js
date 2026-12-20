@@ -25,6 +25,19 @@
   }
 
   const TR = {
+    "Meaning-Based Search": "Anlam Tabanlı Arama",
+    "Finds notes by what they mean, not only by the words in them: searching \"which database did we pick\" also finds a note that says \"SQLite seçildi\". It runs on your computer with Ollama; nothing is sent anywhere.": "Notları yalnızca içindeki kelimelerle değil, anlamıyla bulur: \"hangi veritabanını seçtik\" araması \"SQLite seçildi\" yazan notu da bulur. Ollama ile bilgisayarında çalışır; hiçbir şey dışarı gönderilmez.",
+    "Off": "Kapalı",
+    "Setup: install Ollama from <code>ollama.com</code>, run <code>ollama pull bge-m3</code> in a terminal, then turn this on and press Index Now.": "Kurulum: Ollama'yı <code>ollama.com</code> adresinden kur, terminalde <code>ollama pull bge-m3</code> komutunu çalıştır, sonra bu özelliği aç ve Şimdi İndeksle'ye bas.",
+    "Embedding model": "Embedding modeli",
+    "Use meaning-based search": "Anlam tabanlı aramayı kullan",
+    "Index Now": "Şimdi İndeksle",
+    "Indexing {done}/{total}": "İndeksleniyor {done}/{total}",
+    "On · {n}/{total} items indexed": "Açık · {n}/{total} öğe indekslendi",
+    "On · not indexed yet": "Açık · henüz indekslenmedi",
+    "Search settings saved": "Arama ayarları kaydedildi",
+    "Checking Ollama...": "Ollama kontrol ediliyor...",
+    "by meaning": "anlamca",
     "Upload Documents": "Belge Yükle",
     "Add PDF, Word (<code>.docx</code>), text or Markdown files to your memory. The full text is saved as a note, so every AI connected to OmniBase can search and read it.": "PDF, Word (<code>.docx</code>), metin veya Markdown dosyalarını hafızana ekle. Tam metin not olarak kaydedilir; OmniBase'e bağlı her yapay zeka onu arayıp okuyabilir.",
     "Click to choose files or drop them here (.pdf, .docx, .txt, .md)": "Dosya seçmek için tıkla veya buraya bırak (.pdf, .docx, .txt, .md)",

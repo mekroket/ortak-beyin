@@ -2985,3 +2985,13 @@ textarea {
   word-break: break-word;
   color: var(--text);
 }
+
+.match-meaning {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  margin-left: 6px;
+  flex-shrink: 0;
+}

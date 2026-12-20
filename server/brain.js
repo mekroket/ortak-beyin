@@ -31,6 +31,7 @@ const {
 } = require('./intelligence');
 
 const { extractDocumentText, DocumentError } = require('./documents');
+const { SemanticIndex } = require('./semantic');
 
 const {
   scanCodeRepository,
@@ -165,6 +166,7 @@ class BrainEngine {
     }
 
     this.syncVaultFromDisk();
+    this.semantic = new SemanticIndex(this);
     this.initialized = true;
   }
 
@@ -953,6 +955,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   stop() {
+    if (this.semantic) this.semantic.stop();
     this.watcherRunning = false;
     if (this.watchTimer) {
       clearTimeout(this.watchTimer);
