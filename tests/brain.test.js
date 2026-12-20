@@ -1783,3 +1783,82 @@ test('18. Documents attached in a chat become notes linked from the chat note, a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('19. Connected account shows the Google name and picture, cached locally; a revoked token is flagged', async () => {
+  const { CloudSyncClient } = require('../server/cloud-sync');
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const png = fs.readFileSync(path.join(__dirname, '..', 'public', 'icon-32.png'));
+  const calls = [];
+  let tokenValid = true;
+  let avatarUrl = 'https://lh3.googleusercontent.com/a/abc=s96-c';
+  const fetchImpl = async (url, opts = {}) => {
+    calls.push(String(url));
+    if (String(url).includes('route=auth/status')) {
+      assert.equal(opts.headers.Authorization, 'Bearer ob_sync_profile_123');
+      const body = tokenValid
+        ? { ok: true, authenticated: true, user: { email: 'ayse@gmail.com', name: 'Ayşe Yılmaz', avatar_url: avatarUrl, provider: 'google' } }
+        : { ok: true, authenticated: false, user: null };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }
+    if (String(url).startsWith('https://lh3.googleusercontent.com/')) return new Response(png, { status: 200 });
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const cloudSync = new CloudSyncClient(brain, { env: {}, fetchImpl });
+  const server = createBrainServer(brain, { cloudSync });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Not linked: no profile request, no picture
+    assert.equal((await cloudSync.refreshProfile()).configured, false);
+    assert.equal(calls.length, 0);
+    assert.equal((await fetch(`${base}/api/cloud-sync/avatar`)).status, 404);
+
+    cloudSync.configure({ url: 'https://omnibase.com.tr', token: 'ob_sync_profile_123', autoSync: false });
+    const res = await fetch(`${base}/api/cloud-sync/profile`, { method: 'POST' });
+    const { status } = await res.json();
+    assert.equal(status.accountName, 'Ayşe Yılmaz');
+    assert.equal(status.accountEmail, 'ayse@gmail.com');
+    assert.equal(status.accountProvider, 'google');
+    assert.equal(status.accountAvatar, true);
+    assert.equal(status.accountValid, true);
+    assert.ok(status.accountCheckedAt);
+
+    const img = await fetch(`${base}/api/cloud-sync/avatar`);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get('content-type'), 'image/png');
+    assert.ok(Buffer.from(await img.arrayBuffer()).equals(png));
+
+    // Same picture: not downloaded again; survives a restart (config + cached file)
+    const avatarFetches = () => calls.filter((u) => u.includes('googleusercontent')).length;
+    await cloudSync.refreshProfile();
+    assert.equal(avatarFetches(), 1);
+    const reloaded = new CloudSyncClient(brain, { env: {}, fetchImpl });
+    assert.equal(reloaded.getStatus().accountName, 'Ayşe Yılmaz');
+    assert.equal(reloaded.getStatus().accountAvatar, true);
+
+    // Pictures from anywhere but Google's image host are refused
+    avatarUrl = 'http://169.254.169.254/latest/meta-data';
+    await cloudSync.refreshProfile();
+    assert.equal(cloudSync.getStatus().accountAvatar, false);
+    assert.ok(!calls.some((u) => u.includes('169.254')));
+
+    // Token revoked on the site: still configured, but flagged so the app asks to connect again
+    tokenValid = false;
+    await cloudSync.refreshProfile();
+    assert.equal(cloudSync.getStatus().accountValid, false);
+    assert.equal(cloudSync.getStatus().configured, true);
+
+    // A different token is another account: the old name is forgotten
+    cloudSync.configure({ token: 'ob_sync_other_456' });
+    assert.equal(cloudSync.getStatus().accountName, null);
+    assert.equal(cloudSync.getStatus().accountValid, null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    cloudSync.stop();
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

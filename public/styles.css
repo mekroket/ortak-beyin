@@ -338,6 +338,74 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* Signed-in cloud account (sidebar chip + Connect page card) */
+.account-avatar {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-active) center / cover no-repeat;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+}
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.account-avatar-lg { width: 48px; height: 48px; font-size: 19px; }
+.account-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.is-connected .account-dot { background: var(--green); }
+.is-invalid .account-dot { background: var(--amber); }
+
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% - 12px);
+  margin: 0 6px 4px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-account:hover { background: var(--bg-hover); }
+.sidebar-account-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.sidebar-account-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-account-sub { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.account-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+.account-card-text { flex: 1; min-width: 0; }
+.account-card-name { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-card-email { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-card-status { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+.account-card.is-connected .account-card-status { color: var(--green); }
+.account-card.is-invalid .account-card-status { color: var(--amber); }
+@media (max-width: 640px) {
+  .account-card { flex-wrap: wrap; }
+  .account-card .btn { width: 100%; }
+}
+
 .sidebar-footer {
   border-top: 1px solid var(--border);
   padding: 6px 8px;

@@ -2269,6 +2269,77 @@
     if (s.indexing && state.view === 'connect') semanticPollTimer = setTimeout(loadSemanticStatus, 1500);
   }
 
+  /** Fills an avatar: the cached Google picture, else the name's first letter. */
+  function fillAvatar(el, s) {
+    if (!el) return;
+    el.textContent = '';
+    if (s.accountAvatar) {
+      const img = document.createElement('img');
+      img.alt = '';
+      // checked time busts the cache when the picture changes
+      img.src = `/api/cloud-sync/avatar?v=${encodeURIComponent(s.accountCheckedAt || '')}`;
+      img.onerror = () => { el.textContent = initialOf(s); };
+      el.appendChild(img);
+    } else {
+      el.textContent = initialOf(s);
+    }
+  }
+
+  function initialOf(s) {
+    const src = (s.accountName || s.accountEmail || '').trim();
+    return src ? src.charAt(0).toLocaleUpperCase(i18n.locale) : '';
+  }
+
+  /** Shows who is signed in: sidebar chip and the Connect page card. */
+  function renderAccount(s) {
+    const linked = Boolean(s && s.configured);
+    const invalid = linked && s.accountValid === false;
+    let statusText = T('Connect your Google account');
+    if (invalid) statusText = T('Connection expired, connect again');
+    else if (linked && s.accountProvider === 'google') statusText = T('Connected with Google');
+    else if (linked && s.accountProvider === 'email') statusText = T('Connected with email');
+    else if (linked) statusText = T('Connected');
+    const name = linked ? (s.accountName || s.accountEmail || T('Connected')) : T('Not connected');
+
+    const chip = document.getElementById('sidebar-account');
+    if (chip) {
+      chip.classList.toggle('is-connected', linked && !invalid);
+      chip.classList.toggle('is-invalid', invalid);
+      document.getElementById('sidebar-account-name').textContent = name;
+      document.getElementById('sidebar-account-sub').textContent = linked && s.accountEmail && !invalid ? s.accountEmail : statusText;
+      fillAvatar(document.getElementById('sidebar-account-avatar'), linked ? s : {});
+    }
+
+    const card = document.getElementById('cloud-account-card');
+    if (card) {
+      card.classList.toggle('is-connected', linked && !invalid);
+      card.classList.toggle('is-invalid', invalid);
+      document.getElementById('cloud-account-name').textContent = name;
+      document.getElementById('cloud-account-email').textContent = linked && s.accountName ? (s.accountEmail || '') : '';
+      const st = document.getElementById('cloud-account-status');
+      st.innerHTML = '<span class="account-dot"></span><span></span>';
+      st.lastElementChild.textContent = statusText;
+      fillAvatar(document.getElementById('cloud-account-avatar'), linked ? s : {});
+      const pairBtn = document.getElementById('btn-cloud-google-pair');
+      if (pairBtn) pairBtn.textContent = linked && !invalid ? T('Change Account') : T('Connect Your Google Account (omnibase.com.tr)');
+    }
+  }
+
+  async function loadAccountChip() {
+    try {
+      let s = await api('/api/cloud-sync/status');
+      renderAccount(s);
+      // Linked before this version: ask the cloud once for the name and picture
+      if (s.configured && !s.accountCheckedAt) {
+        const r = await api('/api/cloud-sync/profile', { method: 'POST' });
+        s = r.status || s;
+        renderAccount(s);
+      }
+    } catch {
+      // local server not ready: the chip keeps its default text
+    }
+  }
+
   async function loadCloudSyncStatus() {
     try {
       const s = await api('/api/cloud-sync/status');
@@ -2276,17 +2347,12 @@
       const tokenInp = document.getElementById('cloud-sync-token');
       const autoInp = document.getElementById('cloud-sync-auto');
       const badge = document.getElementById('cloud-sync-badge');
-      const acctEl = document.getElementById('cloud-account-label');
       const statusEl = document.getElementById('cloud-sync-status');
 
       urlInp.value = s.url || 'https://omnibase.com.tr/api.php';
       tokenInp.placeholder = s.hasToken ? T('Token saved (linked with Google)') : T('Sync Token (filled in automatically, or enter it manually)');
       autoInp.checked = Boolean(s.autoSync);
-      if (acctEl) {
-        acctEl.textContent = s.accountEmail
-          ? `${T('Linked account')}: ${s.accountName ? `${s.accountName} (${s.accountEmail})` : s.accountEmail}`
-          : '';
-      }
+      renderAccount(s);
 
       if (s.configured) {
         badge.textContent = s.lastPushAt
@@ -3609,6 +3675,9 @@
     wireEvents();
     await ensureAuthenticated();
     await refreshAllSidebarData();
+    loadAccountChip();
+    const accountChip = document.getElementById('sidebar-account');
+    if (accountChip) accountChip.onclick = () => switchView('connect');
     await openNote(state.currentNotePath);
     connectLiveEvents();
 

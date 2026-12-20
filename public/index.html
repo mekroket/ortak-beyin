@@ -81,6 +81,14 @@
         </div>
       </div>
 
+      <button type="button" class="sidebar-account" id="sidebar-account" title="Open connection settings" data-i18n-attr="title">
+        <span class="account-avatar" id="sidebar-account-avatar" aria-hidden="true"></span>
+        <span class="sidebar-account-text">
+          <span class="sidebar-account-name" id="sidebar-account-name" data-i18n>Not connected</span>
+          <span class="sidebar-account-sub" id="sidebar-account-sub" data-i18n>Connect your Google account</span>
+        </span>
+        <span class="account-dot" id="sidebar-account-dot" aria-hidden="true"></span>
+      </button>
       <div class="sidebar-footer">
         <button class="footer-btn" id="btn-daily" title="Today's Daily Note" data-i18n-attr="title">
           <span data-icon="calendar" data-size="14"></span>
@@ -702,9 +710,14 @@
                 </div>
                 <span id="cloud-sync-badge" class="muted-xs" data-i18n>Not set up</span>
               </div>
-              <div class="inline-row">
+              <div class="account-card" id="cloud-account-card">
+                <span class="account-avatar account-avatar-lg" id="cloud-account-avatar" aria-hidden="true"></span>
+                <div class="account-card-text">
+                  <div class="account-card-name" id="cloud-account-name" data-i18n>Not connected</div>
+                  <div class="account-card-email" id="cloud-account-email"></div>
+                  <div class="account-card-status" id="cloud-account-status"><span class="account-dot"></span><span data-i18n>Connect your Google account</span></div>
+                </div>
                 <button class="btn btn-primary btn-sm" id="btn-cloud-google-pair" data-i18n>Connect Your Google Account (omnibase.com.tr)</button>
-                <span id="cloud-account-label" class="muted-xs"></span>
               </div>
               <div class="inline-row">
                 <input id="cloud-sync-url" type="url" placeholder="https://omnibase.com.tr/api.php" />

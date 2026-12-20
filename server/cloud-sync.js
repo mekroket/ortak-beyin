@@ -23,6 +23,25 @@ function stripCloudUserPrefix(id) {
  * Local BrainEngine remains the fast, offline-first primary brain;
  * this client backs up to and pulls mobile edits from the user's PHP+MySQL hosting (e.g. omnibase.com.tr).
  */
+/** Profile pictures are only fetched from Google's image host, over HTTPS. */
+function isAllowedAvatarUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    return u.protocol === 'https:' && (u.hostname === 'googleusercontent.com' || u.hostname.endsWith('.googleusercontent.com'));
+  } catch {
+    return false;
+  }
+}
+
+function sniffImageType(buf) {
+  if (!buf || buf.length < 12) return 'application/octet-stream';
+  if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
+  if (buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.slice(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  if (buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return 'application/octet-stream';
+}
+
 class CloudSyncClient {
   /**
    * @param {import('./brain').BrainEngine} brain
@@ -38,6 +57,11 @@ class CloudSyncClient {
     this.token = '';
     this.accountEmail = '';
     this.accountName = '';
+    this.accountProvider = ''; // 'google' | 'email' | '' (unknown)
+    this.accountAvatarUrl = '';
+    this.accountCheckedAt = null;
+    this.accountValid = null; // false when the cloud no longer accepts the token
+    this.avatarPath = path.join(path.dirname(this.configPath), 'account-avatar.img');
     this.autoSync = true;
     this.lastPushAt = null;
     this.lastPullAt = null;
@@ -73,6 +97,10 @@ class CloudSyncClient {
     this.token = String(saved.token || this.env.CLOUD_SYNC_TOKEN || '').trim();
     this.accountEmail = String(saved.accountEmail || '').trim();
     this.accountName = String(saved.accountName || '').trim();
+    this.accountProvider = String(saved.accountProvider || '');
+    this.accountAvatarUrl = String(saved.accountAvatarUrl || '');
+    this.accountCheckedAt = saved.accountCheckedAt || null;
+    this.accountValid = typeof saved.accountValid === 'boolean' ? saved.accountValid : null;
     this.autoSync = saved.autoSync !== undefined
       ? Boolean(saved.autoSync)
       : String(this.env.CLOUD_SYNC_AUTO || 'true').toLowerCase() !== 'false';
@@ -92,6 +120,10 @@ class CloudSyncClient {
           token: this.token,
           accountEmail: this.accountEmail,
           accountName: this.accountName,
+          accountProvider: this.accountProvider || undefined,
+          accountAvatarUrl: this.accountAvatarUrl || undefined,
+          accountCheckedAt: this.accountCheckedAt || undefined,
+          accountValid: typeof this.accountValid === 'boolean' ? this.accountValid : undefined,
           autoSync: this.autoSync,
           lastPushAt: this.lastPushAt,
           lastPullAt: this.lastPullAt,
@@ -117,6 +149,10 @@ class CloudSyncClient {
       hasToken: Boolean(this.token),
       accountEmail: this.accountEmail || null,
       accountName: this.accountName || null,
+      accountProvider: this.accountProvider || null,
+      accountAvatar: this.hasAvatar(),
+      accountCheckedAt: this.accountCheckedAt,
+      accountValid: this.accountValid,
       autoSync: this.autoSync,
       syncing: this.syncing,
       lastPushAt: this.lastPushAt,
@@ -129,8 +165,10 @@ class CloudSyncClient {
 
   configure({ url, token, autoSync, accountEmail, accountName }) {
     if (url !== undefined) this.url = this._normalizeApiUrl(url);
-    if (token !== undefined && String(token).trim() !== '') {
+    if (token !== undefined && String(token).trim() !== '' && String(token).trim() !== this.token) {
       this.token = String(token).trim();
+      // A different token may belong to a different account: forget the old profile
+      this._clearProfile();
     }
     if (accountEmail !== undefined) this.accountEmail = String(accountEmail || '').trim();
     if (accountName !== undefined) this.accountName = String(accountName || '').trim();
@@ -139,8 +177,90 @@ class CloudSyncClient {
     return this.getStatus();
   }
 
+  hasAvatar() {
+    try {
+      return fs.statSync(this.avatarPath).size > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** @returns {{ data: Buffer, type: string } | null} */
+  readAvatar() {
+    try {
+      const data = fs.readFileSync(this.avatarPath);
+      return { data, type: sniffImageType(data) };
+    } catch {
+      return null;
+    }
+  }
+
+  _clearProfile() {
+    this.accountEmail = '';
+    this.accountName = '';
+    this.accountProvider = '';
+    this.accountAvatarUrl = '';
+    this.accountCheckedAt = null;
+    this.accountValid = null;
+    try { fs.unlinkSync(this.avatarPath); } catch { /* none */ }
+  }
+
+  /**
+   * Asks the cloud who this token belongs to (name, email, Google link and
+   * picture) and keeps a local copy of the picture, so the app can show the
+   * signed-in account offline and without loading images from Google.
+   */
+  async refreshProfile() {
+    if (!this.isConfigured()) return this.getStatus();
+    let data;
+    try {
+      const res = await this.fetchImpl(`${this.url}?route=auth/status`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      data = await res.json();
+    } catch {
+      return this.getStatus(); // offline: keep what we know
+    }
+    if (!data || data.ok === false) return this.getStatus();
+    if (!data.authenticated || !data.user) {
+      this.accountValid = false;
+      this.accountCheckedAt = new Date().toISOString();
+      this._saveConfig();
+      return this.getStatus();
+    }
+    const u = data.user;
+    this.accountValid = true;
+    this.accountCheckedAt = new Date().toISOString();
+    if (u.email) this.accountEmail = String(u.email).trim();
+    if (u.name) this.accountName = String(u.name).trim();
+    if (u.provider === 'google' || u.provider === 'email') this.accountProvider = u.provider;
+    const avatarUrl = isAllowedAvatarUrl(u.avatar_url) ? String(u.avatar_url) : '';
+    if (!avatarUrl) {
+      this.accountAvatarUrl = '';
+      try { fs.unlinkSync(this.avatarPath); } catch { /* none */ }
+    } else if (avatarUrl !== this.accountAvatarUrl || !this.hasAvatar()) {
+      try {
+        const img = await this.fetchImpl(avatarUrl);
+        const buf = Buffer.from(await img.arrayBuffer());
+        if (img.ok && buf.length > 0 && buf.length <= 1024 * 1024 && sniffImageType(buf) !== 'application/octet-stream') {
+          fs.mkdirSync(path.dirname(this.avatarPath), { recursive: true });
+          fs.writeFileSync(this.avatarPath, buf);
+          this.accountAvatarUrl = avatarUrl;
+        }
+      } catch {
+        // picture is optional; try again next time
+      }
+    }
+    this._saveConfig();
+    return this.getStatus();
+  }
+
   start() {
     if (this.onBrainChange) return;
+    // Who is signed in (name, picture) - refreshed in the background
+    if (this.isConfigured()) {
+      this.refreshProfile().catch(() => {});
+    }
     this.onBrainChange = () => {
       if (this.autoSync && this.isConfigured()) {
         this.schedulePush();
@@ -161,6 +281,11 @@ class CloudSyncClient {
       this.periodicTimer = setInterval(() => {
         if (this.autoSync && this.isConfigured() && !this.syncing) {
           this.syncNow().catch(() => {});
+        }
+        // Pick up a changed Google name or picture a few times a day
+        const checked = this.accountCheckedAt ? Date.parse(this.accountCheckedAt) : 0;
+        if (this.isConfigured() && Date.now() - checked > 6 * 60 * 60 * 1000) {
+          this.refreshProfile().catch(() => {});
         }
       }, 10 * 60 * 1000);
       if (typeof this.periodicTimer.unref === 'function') {

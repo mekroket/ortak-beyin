@@ -436,7 +436,7 @@ function getAuthContext(PDO $pdo, string $cookieName): array
     // 1. Per-user Bearer sync token (Local OmniBase desktop sync)
     $bearer = getBearerToken();
     if ($bearer !== '' && strlen($bearer) >= 16) {
-        $stmt = $pdo->prepare('SELECT id, email, name, avatar_url, sync_token, role FROM ob_users WHERE sync_token = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT id, email, name, avatar_url, sync_token, role, google_sub FROM ob_users WHERE sync_token = ? LIMIT 1');
         $stmt->execute([$bearer]);
         $user = $stmt->fetch();
         if ($user) {
@@ -449,7 +449,7 @@ function getAuthContext(PDO $pdo, string $cookieName): array
     if ($cookie !== '' && strlen($cookie) >= 32) {
         $tokenHash = hash('sha256', $cookie);
         $stmt = $pdo->prepare(
-            'SELECT s.token_hash, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.avatar_url, u.sync_token, u.role
+            'SELECT s.token_hash, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.avatar_url, u.sync_token, u.role, u.google_sub
              FROM ob_sessions s
              INNER JOIN ob_users u ON u.id = s.user_id
              WHERE s.token_hash = ? LIMIT 1'
@@ -468,6 +468,7 @@ function getAuthContext(PDO $pdo, string $cookieName): array
                     'avatar_url' => $row['avatar_url'],
                     'sync_token' => $row['sync_token'],
                     'role' => $row['role'],
+                    'google_sub' => $row['google_sub'],
                 ],
                 'csrfToken' => (string) $row['csrf_token'],
                 'sessionHash' => $tokenHash,
@@ -579,6 +580,8 @@ try {
             'name' => $auth['user']['name'],
             'avatar_url' => $auth['user']['avatar_url'],
             'role' => $auth['user']['role'],
+            // Lets the desktop app show whether the account is linked to Google
+            'provider' => !empty($auth['user']['google_sub']) ? 'google' : 'email',
         ] : null;
         sendJson(200, [
             'ok' => true,

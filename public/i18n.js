@@ -489,6 +489,14 @@
     "{tool} saved a checkpoint": "{tool} checkpoint kaydetti",
     "~{tokens} tokens ({pct}% saved vs. the raw repo)": "~{tokens} token (Ham depoya göre %{pct} tasarruf)",
     "~{tokens} tokens · {chars} characters": "~{tokens} token · {chars} karakter",
+    "Not connected": "Bağlı değil",
+    "Connect your Google account": "Google hesabını bağla",
+    "Open connection settings": "Bağlantı ayarlarını aç",
+    "Connected with Google": "Google ile bağlı",
+    "Connected with email": "E-posta ile bağlı",
+    "Connected": "Bağlı",
+    "Connection expired, connect again": "Bağlantı geçersiz, yeniden bağlan",
+    "Change Account": "Hesabı Değiştir",
   };
 
   function t(en, vars) {

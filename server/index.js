@@ -319,13 +319,38 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, cloudSync.getStatus(), origin, null, reqHost);
       }
 
+      if (req.method === 'GET' && pathname === '/api/cloud-sync/avatar') {
+        const avatar = cloudSync.readAvatar();
+        if (!avatar) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('No avatar');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': avatar.type,
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(avatar.data);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/profile') {
+        const status = await cloudSync.refreshProfile();
+        return sendJson(res, 200, { ok: true, status }, origin, null, reqHost);
+      }
+
       if (req.method === 'POST' && pathname === '/api/cloud-sync/config') {
         const body = await readJsonBody(req);
-        const status = cloudSync.configure({
+        cloudSync.configure({
           url: body.url,
           token: body.token,
           autoSync: body.autoSync,
         });
+        const status = await Promise.race([
+          cloudSync.refreshProfile(),
+          new Promise((resolve) => setTimeout(() => resolve(cloudSync.getStatus()), 4000)),
+        ]);
         return sendJson(res, 200, { ok: true, status }, origin, null, reqHost);
       }
 
@@ -395,6 +420,15 @@ function createBrainServer(brain, options = {}) {
           accountName: name,
           autoSync: true,
         });
+        // Name, Google link and picture of the account just connected (bounded wait)
+        try {
+          await Promise.race([
+            cloudSync.refreshProfile(),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]);
+        } catch {
+          // shown on the next refresh
+        }
         // Pull the signed-in Google account's cloud data immediately (bounded wait), then push local diffs in background
         let pulledSummary = '';
         try {
