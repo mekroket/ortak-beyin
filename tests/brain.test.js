@@ -1662,3 +1662,69 @@ test('16. End-to-end encryption: same code on web and desktop, nothing readable 
     dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
   }
 });
+
+test('17. Captured chats drop button/icon text (content_copy, Düzenle, ...) and old chats are repaired once', () => {
+  const { stripUiNoise, UI_ICON_TOKENS, UI_BUTTON_LABELS } = require('../server/chat-noise');
+
+  // Gemini user and model turns as innerText reads them
+  assert.equal(stripUiNoise('selamın aleyküm\n\ncontent_copy\nedit'), 'selamın aleyküm');
+  assert.equal(
+    stripUiNoise('Aleyküm selam! Nasılsın?\n\nthumb_up\nthumb_down\nrefresh\ncontent_copy\nmore_horiz'),
+    'Aleyküm selam! Nasılsın?'
+  );
+  // Copy button inside a code block goes; code and prose mentioning "edit" stay
+  assert.equal(stripUiNoise('Kod:\nPython\ncontent_copy\nprint("edit")\nedit komutunu kullan.'), 'Kod:\nPython\nprint("edit")\nedit komutunu kullan.');
+  // A lone ordinary word at the end is kept; two labels in a row are not
+  assert.equal(stripUiNoise('Dosyayı nasıl açarım?\nedit'), 'Dosyayı nasıl açarım?\nedit');
+  assert.equal(stripUiNoise('Merhaba\nKopyala\nDüzenle'), 'Merhaba');
+  // Texts read from the page's own buttons go anywhere
+  assert.equal(stripUiNoise('a\nCopy code\nb', { extraNoise: ['Copy code'] }), 'a\nb');
+
+  // The extension carries the same lists
+  const contentJs = fs.readFileSync(path.join(__dirname, '..', 'extension', 'content.js'), 'utf8');
+  const readList = (name) => {
+    const m = contentJs.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]);`));
+    assert.ok(m, `${name} missing in extension/content.js`);
+    return new Function(`return ${m[1]};`)();
+  };
+  assert.deepEqual(readList('UI_ICON_TOKENS'), UI_ICON_TOKENS);
+  assert.deepEqual(readList('UI_BUTTON_LABELS'), UI_BUTTON_LABELS);
+
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir, seedDefaults: false });
+  brain.init();
+  try {
+    // New captures are stored clean
+    const res = brain.ingestConversation({
+      source: 'gemini',
+      externalId: 'gemini:noise-1',
+      title: 'Selamlaşma',
+      messages: [
+        { role: 'user', content: 'selamın aleyküm\ncontent_copy\nedit' },
+        { role: 'assistant', content: 'Aleyküm selam!\nthumb_up\nthumb_down\nrefresh\ncontent_copy\nmore_horiz' },
+        { role: 'assistant', content: 'content_copy\nmore_horiz' }, // nothing left: dropped
+      ],
+    });
+    const conv = brain.getConversation(res.conversation ? res.conversation.id : 'conv_gemini_gemini-noise-1');
+    assert.deepEqual(conv.messages.map((m) => m.content), ['selamın aleyküm', 'Aleyküm selam!']);
+    const note = fs.readFileSync(path.join(brain.vaultDir, conv.note_path), 'utf8');
+    assert.equal(/content_copy|thumb_up|more_horiz/.test(note), false);
+
+    // Chats stored before the filter existed are repaired once at startup
+    brain.db.prepare("UPDATE messages SET content = content || char(10) || 'content_copy' || char(10) || 'edit' WHERE conversation_id = ?").run(conv.id);
+    const notePath = path.join(brain.vaultDir, conv.note_path);
+    fs.writeFileSync(notePath, fs.readFileSync(notePath, 'utf8').replace('Aleyküm selam!', 'Aleyküm selam!\ncontent_copy\nedit'), 'utf8');
+    const marker = path.join(brain.dataDir, 'ui-noise-clean-v1.done');
+    assert.ok(fs.existsSync(marker), 'first start writes the marker');
+    fs.rmSync(marker);
+    assert.equal(brain._cleanStoredUiNoiseOnce(), 1);
+    const repaired = brain.getConversation(conv.id);
+    assert.deepEqual(repaired.messages.map((m) => m.content), ['selamın aleyküm', 'Aleyküm selam!']);
+    assert.equal(repaired.note_path, conv.note_path, 'same note file');
+    assert.equal(/content_copy/.test(fs.readFileSync(notePath, 'utf8')), false);
+    assert.equal(brain._cleanStoredUiNoiseOnce(), 0, 'runs only once');
+  } finally {
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

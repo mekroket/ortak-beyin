@@ -113,6 +113,109 @@
     return `${SOURCE}:${p}:${document.title || 'chat'}`;
   }
 
+  // ---------------------------------------------------------------------------
+  // UI text filter: chat sites render buttons as icon-font words ("content_copy",
+  // "thumb_up") or labels ("Kopyala"), which innerText picks up with the message.
+  // Same lists and rules as server/chat-noise.js (a test keeps them in step).
+  // ---------------------------------------------------------------------------
+  const UI_ICON_TOKENS = [
+    'content_copy', 'copy_all', 'thumb_up', 'thumb_down', 'thumb_up_off_alt', 'thumb_down_off_alt',
+    'more_horiz', 'more_vert', 'volume_up', 'volume_off', 'expand_more', 'expand_less',
+    'keyboard_arrow_down', 'keyboard_arrow_up', 'keyboard_arrow_right', 'keyboard_arrow_left',
+    'chevron_right', 'chevron_left', 'arrow_drop_down', 'arrow_drop_up', 'arrow_upward', 'arrow_downward',
+    'open_in_new', 'edit_note', 'edit_square', 'mode_edit', 'play_arrow', 'stop_circle', 'pause_circle',
+    'add_photo_alternate', 'attach_file', 'drive_file_rename_outline', 'content_paste', 'file_download',
+    'file_copy', 'library_add', 'fact_check', 'travel_explore', 'auto_awesome', 'spark_icon',
+    'google_plus_reshare', 'ios_share', 'share_reviews', 'outlined_flag', 'flag_2', 'report_problem',
+  ];
+
+  const UI_BUTTON_LABELS = [
+    'edit', 'refresh', 'share', 'delete', 'check', 'done', 'close', 'flag', 'download', 'upload',
+    'mic', 'stop', 'pause', 'replay', 'redo', 'undo', 'autorenew', 'sync', 'report', 'tune', 'speaker',
+    'copy', 'copy code', 'copied!', 'copied', 'retry', 'regenerate', 'show code', 'show thinking', 'show drafts',
+    'good response', 'bad response', 'read aloud', 'more options', 'edit message', 'edit prompt',
+    'kopyala', 'kodu kopyala', 'kopyalandı', 'düzenle', 'sil', 'paylaş', 'yeniden dene', 'yeniden oluştur',
+    'kodu göster', 'düşünme sürecini göster', 'taslakları göster', 'iyi yanıt', 'kötü yanıt', 'sesli oku',
+    'diğer seçenekler', 'istemi düzenle',
+  ];
+
+  const ICON_SET = new Set(UI_ICON_TOKENS);
+  const LABEL_SET = new Set(UI_BUTTON_LABELS);
+
+  function normLine(line) {
+    return String(line || '').trim().toLocaleLowerCase('tr');
+  }
+
+  /**
+   * @param {string} text
+   * @param {{ extraNoise?: Iterable<string> }} [options]
+   *   extraNoise: exact texts of buttons/icons read from the page; removed anywhere.
+   * @returns {string}
+   */
+  function stripUiNoise(text, { extraNoise = [] } = {}) {
+    const extra = new Set();
+    for (const t of extraNoise) {
+      const n = normLine(t);
+      if (n) extra.add(n);
+    }
+    const isHardNoise = (n) => ICON_SET.has(n) || extra.has(n);
+    const isSoftNoise = (n) => isHardNoise(n) || LABEL_SET.has(n);
+
+    let lines = String(text || '').split(/\r?\n/);
+
+    // A run of UI lines at either edge goes when it holds an icon name or at
+    // least two labels ("content_copy" + "edit", "Kopyala" + "Düzenle");
+    // a lone ordinary word such as "edit" at the end of a message stays.
+    const trimEdge = (arr) => {
+      let end = arr.length;
+      let count = 0;
+      let hasHard = false;
+      while (end > 0) {
+        const n = normLine(arr[end - 1]);
+        if (n === '') { end -= 1; continue; }
+        if (!isSoftNoise(n)) break;
+        count += 1;
+        if (isHardNoise(n)) hasHard = true;
+        end -= 1;
+      }
+      return (hasHard || count >= 2) ? arr.slice(0, end) : arr;
+    };
+    lines = trimEdge(lines);
+    lines = trimEdge(lines.slice().reverse()).reverse();
+
+    // Icon names left in the middle (e.g. a code block's copy button)
+    lines = lines.filter((line) => !isHardNoise(normLine(line)));
+
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const UI_NOISE_SELECTOR = [
+    'button', '[role="button"]', 'mat-icon', '.material-icons', '.material-symbols-outlined',
+    '.material-symbols-rounded', '.google-symbols', '[data-mat-icon-name]',
+  ].join(', ');
+
+  // Exact texts of the buttons and icons inside a message element
+  function collectUiNoise(el) {
+    const out = new Set();
+    try {
+      el.querySelectorAll(UI_NOISE_SELECTOR).forEach((node) => {
+        const raw = String(node.innerText || node.textContent || '');
+        if (raw.length > 80) return; // a container, not a control
+        raw.split(/\n+/).forEach((part) => {
+          const t = part.trim();
+          if (t && t.length <= 40) out.add(t);
+        });
+      });
+    } catch {
+      // ignore
+    }
+    return out;
+  }
+
+  function readMessageText(el) {
+    return stripUiNoise(String(el.innerText || ''), { extraNoise: collectUiNoise(el) });
+  }
+
   function dedupeOutermost(nodeList) {
     const arr = Array.from(nodeList);
     return arr.filter((el) => !arr.some((other) => other !== el && other.contains(el)));
@@ -128,13 +231,13 @@
           const roleRaw = el.getAttribute('data-message-author-role');
           const role = roleRaw === 'user' ? 'user' : (roleRaw === 'assistant' ? 'assistant' : null);
           if (!role) return;
-          const text = (el.innerText || '').trim();
+          const text = readMessageText(el);
           if (text) messages.push({ role, content: text });
         });
       } else {
         const turns = document.querySelectorAll('article[data-testid^="conversation-turn-"]');
         turns.forEach((el, idx) => {
-          const text = (el.innerText || '').trim();
+          const text = readMessageText(el);
           if (text) messages.push({ role: idx % 2 === 0 ? 'user' : 'assistant', content: text });
         });
       }
@@ -144,7 +247,7 @@
       ));
       combined.forEach((el) => {
         const isUser = el.matches('[data-testid="user-message"], .font-user-message');
-        const text = (el.innerText || '').trim();
+        const text = readMessageText(el);
         if (text) messages.push({ role: isUser ? 'user' : 'assistant', content: text });
       });
     } else if (SOURCE === 'gemini') {
@@ -154,7 +257,7 @@
       combined.forEach((el) => {
         const tag = el.tagName.toLowerCase();
         const isUser = tag === 'user-query' || el.matches('[data-test-id="user-query"]');
-        let text = (el.innerText || '').trim();
+        let text = readMessageText(el);
         text = text
           .replace(/^(?:Kodu göster\s*\n+)+/i, '')
           .replace(/^(?:Gemini şunu dedi:\s*\n*)+/i, '')
@@ -168,7 +271,7 @@
     if (messages.length === 0) {
       const articles = dedupeOutermost(document.querySelectorAll('main article, main [role="article"]'));
       articles.forEach((el, idx) => {
-        const text = (el.innerText || '').trim();
+        const text = readMessageText(el);
         if (text && text.length > 1) {
           messages.push({ role: idx % 2 === 0 ? 'user' : 'assistant', content: text });
         }

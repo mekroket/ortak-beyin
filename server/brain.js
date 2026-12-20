@@ -32,6 +32,7 @@ const {
 
 const { extractDocumentText, DocumentError } = require('./documents');
 const { SemanticIndex } = require('./semantic');
+const { stripUiNoise } = require('./chat-noise');
 
 const {
   scanCodeRepository,
@@ -170,6 +171,7 @@ class BrainEngine {
     }
 
     this.syncVaultFromDisk();
+    this._cleanStoredUiNoiseOnce();
     this.semantic = new SemanticIndex(this);
     this.initialized = true;
   }
@@ -1365,9 +1367,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       .filter((m) => m && typeof m.content === 'string' && m.content.trim())
       .map((m) => ({
         role: (m.role === 'user' || m.role === 'human') ? 'user' : 'assistant',
-        content: m.content.trim(),
+        // Captured pages carry button/icon text ("content_copy", "Düzenle"); keep only the message
+        content: cleanSource === 'manual' ? m.content.trim() : stripUiNoise(m.content),
         timestamp: m.timestamp || null,
-      }));
+      }))
+      .filter((m) => m.content);
 
     if (cleanMessages.length === 0) {
       throw new Error('En az bir geçerli mesaj gereklidir');
@@ -1932,6 +1936,54 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     sql += ' ORDER BY updated_at DESC LIMIT ?';
     params.push(Math.max(1, Math.min(500, Number(limit) || 100)));
     return this.db.prepare(sql).all(...params);
+  }
+
+  /**
+   * One-time repair for chats captured before UI text was filtered out:
+   * rewrites stored ChatGPT/Gemini/Claude conversations whose messages still
+   * contain button/icon text. Runs once per vault (marker file in data/).
+   * @returns {number} conversations rewritten
+   */
+  _cleanStoredUiNoiseOnce() {
+    const marker = path.join(this.dataDir, 'ui-noise-clean-v1.done');
+    if (fs.existsSync(marker)) return 0;
+    let changed = 0;
+    try {
+      const rows = this.db.prepare(`
+        SELECT id, source, external_id, title, project_slug, tags_json, account_email, created_at, updated_at
+        FROM conversations WHERE source IN ('chatgpt', 'gemini', 'claude') AND external_id IS NOT NULL
+      `).all();
+      for (const row of rows) {
+        const msgs = this.db.prepare('SELECT role, content, timestamp FROM messages WHERE conversation_id = ? ORDER BY seq ASC').all(row.id);
+        const cleaned = msgs.map((m) => ({ role: m.role, content: stripUiNoise(m.content), timestamp: m.timestamp }));
+        if (!cleaned.some((m, i) => m.content !== String(msgs[i].content || '').trim())) continue;
+        if (!cleaned.some((m) => m.content)) continue;
+        const proj = row.project_slug && row.project_slug !== 'genel'
+          ? this.db.prepare('SELECT name FROM projects WHERE slug = ?').get(row.project_slug)
+          : null;
+        this.ingestConversation({
+          source: row.source,
+          externalId: row.external_id,
+          title: row.title,
+          project: proj ? proj.name : '',
+          messages: cleaned,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          tags: JSON.parse(row.tags_json || '[]'),
+          accountEmail: row.account_email || '',
+          deferRefresh: true,
+        });
+        changed += 1;
+      }
+      if (changed > 0) {
+        this.refreshCoreBrainFiles();
+        this._resolveAllLinkTargets();
+      }
+      fs.writeFileSync(marker, `${new Date().toISOString()} cleaned=${changed}\n`, 'utf8');
+    } catch (err) {
+      process.stderr.write(`UI text cleanup skipped: ${err.message}\n`);
+    }
+    return changed;
   }
 
   getConversation(convId) {
