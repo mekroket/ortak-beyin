@@ -20,6 +20,7 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'server', 'auth.js'),
     path.join(ROOT, 'server', 'mysql-store.js'),
     path.join(ROOT, 'server', 'cloud-sync.js'),
+    path.join(ROOT, 'server', 'assistant-chat.js'),
     path.join(ROOT, 'server', 'datasets.js'),
     path.join(ROOT, 'hosting-php', 'app.js'),
     path.join(ROOT, 'hosting-php', 'landing.js'),
@@ -316,5 +317,121 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
     }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
+});
+
+test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label hiding, quota, and Chat home layout', async () => {
+  // 1. Verify default home view is assistant chat and Notes remains in sidebar; zero provider branding in UI
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'public', 'i18n.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+
+  assert.ok(html.includes('id="app-shell" data-view="assistant"'), 'default shell view must be assistant');
+  assert.ok(html.includes('id="view-assistant" class="view active"'), 'assistant view must be active on startup');
+  assert.ok(html.includes('data-view="editor"') && html.includes('id="vault-tree"'), 'Notes view & vault tree must remain in sidebar');
+  assert.equal(/deep\s*seek/i.test(html), false, 'index.html must not expose provider name');
+  assert.equal(/deep\s*seek/i.test(appJs), false, 'app.js must not expose provider name');
+  assert.equal(/deep\s*seek/i.test(i18nJs), false, 'i18n.js must not expose provider name');
+  assert.equal(/deep\s*seek/i.test(css), false, 'styles.css must not expose provider name');
+
+  // 2. Live HTTP & isolation test with mocked completion fetch
+  const { AssistantChatService } = require('../server/assistant-chat');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-asst-test-'));
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+
+  // Seed one user conversation + one secret note + one user fact
+  brain.ingestConversation({
+    source: 'gemini',
+    externalId: 'conv-iso-1',
+    title: 'İngilizce Reflexive Pronouns Çalışması',
+    messages: [
+      { role: 'user', content: 'Reflexive pronouns nedir?' },
+      { role: 'assistant', content: 'Myself, yourself, himself gibi dönüşlü zamirlerdir.' },
+    ],
+  });
+  brain.saveNote('04-Bilgi-Bankasi/Gizli-Not.md', '# Gizli Not\n\nSECRET_NOTE_TOKEN_998877');
+  brain.upsertFact({ category: 'kisit', key: 'secret-fact', value: 'SECRET_FACT_TOKEN_554433' });
+
+  let lastPayload = null;
+  const mockFetch = async (_url, opts) => {
+    lastPayload = JSON.parse(opts.body);
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{ message: { content: 'DeepSeek yerine kendi sohbetine göre: Reflexive pronouns dönüşlü zamirlerdir.' } }],
+          usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+        };
+      },
+    };
+  };
+
+  const assistantChat = new AssistantChatService(brain, {
+    env: {
+      ASSISTANT_API_KEY: 'sk-test-secret-do-not-leak',
+      ASSISTANT_BASE_URL: 'https://example.invalid/v1',
+      ASSISTANT_MODEL: 'private-model',
+      ASSISTANT_DAILY_REQUEST_LIMIT: '1',
+      ASSISTANT_DAILY_TOKEN_LIMIT: '50000',
+    },
+    fetchImpl: mockFetch,
+  });
+
+  const server = createBrainServer(brain, { assistantChat });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Status must NOT leak API key, model, or URL
+    const statusRes = await fetch(`${base}/api/assistant/status`);
+    assert.equal(statusRes.status, 200);
+    const statusText = await statusRes.text();
+    assert.equal(statusText.includes('sk-test-secret'), false);
+    assert.equal(statusText.includes('example.invalid'), false);
+    assert.equal(/deep\s*seek/i.test(statusText), false);
+    const statusJson = JSON.parse(statusText);
+    assert.equal(statusJson.scope, 'own-conversations-only');
+    assert.equal(statusJson.externalAccess, false);
+
+    // External web origin (e.g. chatgpt.com) must be rejected on /api/assistant/*
+    const crossRes = await fetch(`${base}/api/assistant/status`, {
+      headers: { Origin: 'https://chatgpt.com' },
+    });
+    assert.equal(crossRes.status, 403);
+
+    // Send a chat message — must include user's conversation, exclude notes & facts, scrub brand name, and pass zero tools
+    const chatRes = await fetch(`${base}/api/assistant/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Reflexive pronouns hakkında ne konuşmuştuk?' }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatJson = await chatRes.json();
+
+    assert.ok(lastPayload, 'upstream completion must be called');
+    assert.equal(lastPayload.tools, undefined, 'must not pass external tools');
+    const sysPrompt = lastPayload.messages[0].content;
+    assert.ok(sysPrompt.includes('Reflexive Pronouns'), 'must include matching user conversation');
+    assert.equal(sysPrompt.includes('SECRET_NOTE_TOKEN_998877'), false, 'must NOT leak Vault notes');
+    assert.equal(sysPrompt.includes('SECRET_FACT_TOKEN_554433'), false, 'must NOT leak user_facts');
+    assert.equal(/deep\s*seek/i.test(chatJson.assistantMessage.content), false, 'brand mention must be scrubbed');
+    assert.ok(chatJson.sources.some((s) => s.title.includes('Reflexive Pronouns')));
+    assert.equal(chatJson.usage.requests, 1);
+    assert.equal(chatJson.usage.totalTokens, 150);
+
+    // Second request must hit daily quota limit (limit=1 -> 429)
+    const quotaRes = await fetch(`${base}/api/assistant/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: chatJson.session.id, message: 'İkinci mesaj' }),
+    });
+    assert.equal(quotaRes.status, 429);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

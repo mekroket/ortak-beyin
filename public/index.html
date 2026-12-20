@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div id="app-shell" data-view="editor" class="right-collapsed">
+  <div id="app-shell" data-view="assistant" class="right-collapsed">
     <!-- Left Resizable Sidebar -->
     <aside id="sidebar-left">
       <div class="sidebar-header">
@@ -32,7 +32,12 @@
       </div>
 
       <nav class="nav-list" aria-label="Main views" data-i18n-attr="aria-label">
-        <button class="nav-item active" data-view="editor">
+        <button class="nav-item active" data-view="assistant">
+          <span data-icon="sparkles" data-size="15"></span>
+          <span class="nav-label" data-i18n>Assistant Chat</span>
+          <span class="nav-count" id="nav-badge-assistant">0</span>
+        </button>
+        <button class="nav-item" data-view="editor">
           <span data-icon="file-text" data-size="15"></span>
           <span class="nav-label" data-i18n>Notes</span>
           <span class="nav-count" id="nav-badge-notes">0</span>
@@ -112,12 +117,12 @@
       <header id="topbar">
         <div class="topbar-left">
           <button class="icon-btn" id="btn-toggle-left" title="Sidebar (Ctrl+\)" data-icon="panel-left" data-size="15" data-i18n-attr="title"></button>
-          <div id="open-tabs-bar" class="open-tabs-bar"></div>
-          <div id="view-title" class="view-title hidden"></div>
+          <div id="open-tabs-bar" class="open-tabs-bar hidden"></div>
+          <div id="view-title" class="view-title" data-i18n>Assistant Chat</div>
         </div>
 
         <!-- Contextual Actions: Editor -->
-        <div id="topbar-editor-actions" class="topbar-right">
+        <div id="topbar-editor-actions" class="topbar-right hidden">
           <span id="editor-save-state" class="save-indicator"></span>
           <button class="ghost-btn" id="btn-toggle-edit" title="Edit / Read (Ctrl+E)" data-i18n-attr="title">
             <span data-icon="edit" data-size="14"></span>
@@ -136,7 +141,7 @@
         </div>
 
         <!-- Contextual Actions: Other Views -->
-        <div id="topbar-other-actions" class="topbar-right hidden">
+        <div id="topbar-other-actions" class="topbar-right">
           <button class="ghost-btn" id="btn-other-copy-ctx" title="Copy the context pack" data-i18n-attr="title">
             <span data-icon="copy" data-size="13"></span>
             <span data-i18n>Copy Context</span>
@@ -145,8 +150,53 @@
       </header>
 
       <main id="workspace">
+        <!-- View 0: Isolated Personal Chat (Default Home Screen) -->
+        <section id="view-assistant" class="view active">
+          <div class="assistant-layout">
+            <div class="assistant-sessions-col">
+              <div class="assistant-sessions-head">
+                <button class="btn btn-primary btn-sm assistant-new-btn" id="btn-assistant-new" type="button">
+                  <span data-icon="plus" data-size="14"></span>
+                  <span data-i18n>New Chat</span>
+                </button>
+              </div>
+              <div id="assistant-session-list" class="assistant-session-list"></div>
+              <div id="assistant-quota-box" class="assistant-quota-box">
+                <div class="assistant-isolation-badge">
+                  <span data-icon="shield" data-size="13"></span>
+                  <span data-i18n>Own chats only · No external access</span>
+                </div>
+                <div id="assistant-quota-text" class="muted-xs"></div>
+              </div>
+            </div>
+
+            <div class="assistant-main-col">
+              <div class="assistant-chat-header">
+                <div class="assistant-chat-header-left">
+                  <h2 id="assistant-session-title" data-i18n>New Chat</h2>
+                  <span id="assistant-scope-pill" class="assistant-scope-pill"></span>
+                </div>
+                <button class="icon-btn danger-hover hidden" id="btn-assistant-delete-session" type="button" title="Delete Chat" data-icon="trash" data-size="14" data-i18n-attr="title"></button>
+              </div>
+
+              <div id="assistant-messages" class="assistant-messages"></div>
+
+              <form id="assistant-form" class="assistant-composer">
+                <div class="assistant-input-wrap">
+                  <textarea id="assistant-input" rows="1" placeholder="Ask about your own chats..." data-i18n-attr="placeholder"></textarea>
+                  <button class="btn btn-primary assistant-send-btn" id="btn-assistant-send" type="submit">
+                    <span data-icon="arrow-up-right" data-size="15"></span>
+                    <span data-i18n>Send</span>
+                  </button>
+                </div>
+                <div id="assistant-status-hint" class="assistant-status-hint muted-xs" data-i18n>This assistant only reads your own conversation history and has no external connections.</div>
+              </form>
+            </div>
+          </div>
+        </section>
+
         <!-- View 1: Notes (Obsidian Minimal Reading & Writing Canvas) -->
-        <section id="view-editor" class="view active">
+        <section id="view-editor" class="view">
           <div id="md-format-bar" class="md-format-bar hidden">
             <button class="fmt-btn" data-fmt="bold" title="Bold" data-icon="bold" data-size="13" data-i18n-attr="title"></button>
             <button class="fmt-btn" data-fmt="italic" title="Italic" data-icon="italic" data-size="13" data-i18n-attr="title"></button>
@@ -951,21 +1001,21 @@
   <!-- Mobile Sidebar Backdrop & Bottom Nav -->
   <div id="mobile-backdrop" class="mobile-backdrop hidden"></div>
   <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile navigation" data-i18n-attr="aria-label">
-    <button class="mobile-nav-btn active" data-view="editor">
+    <button class="mobile-nav-btn active" data-view="assistant">
+      <span data-icon="sparkles" data-size="18"></span>
+      <span data-i18n>Chat</span>
+    </button>
+    <button class="mobile-nav-btn" data-view="editor">
       <span data-icon="file-text" data-size="18"></span>
       <span data-i18n>Notes</span>
     </button>
     <button class="mobile-nav-btn" data-view="chats">
       <span data-icon="messages" data-size="18"></span>
-      <span data-i18n>Chat</span>
+      <span data-i18n>Archive</span>
     </button>
     <button class="mobile-nav-btn" data-view="memory">
       <span data-icon="layers" data-size="18"></span>
       <span data-i18n>Memory</span>
-    </button>
-    <button class="mobile-nav-btn" data-view="code">
-      <span data-icon="code" data-size="18"></span>
-      <span data-i18n>Code</span>
     </button>
     <button class="mobile-nav-btn" data-view="connect">
       <span data-icon="plug" data-size="18"></span>

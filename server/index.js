@@ -23,6 +23,7 @@ const {
 } = require('./auth');
 const { MySqlSyncStore } = require('./mysql-store');
 const { CloudSyncClient } = require('./cloud-sync');
+const { AssistantChatService } = require('./assistant-chat');
 const {
   listAllDatasets,
   queryDatasetRows,
@@ -206,6 +207,7 @@ function createBrainServer(brain, options = {}) {
   const mysqlStore = options.mysqlStore || null;
   const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
+  const assistantChat = options.assistantChat || new AssistantChatService(brain, { env: process.env });
   let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
 
   const onBrainChange = (evt) => {
@@ -1205,6 +1207,72 @@ function createBrainServer(brain, options = {}) {
             includeAntigravityGlobalMcp: body.includeAntigravityGlobalMcp !== false,
           });
           return sendJson(res, 200, result, origin);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Isolated Local Assistant Chat (Strictly Own Conversations Only)
+      // -----------------------------------------------------------------------
+      if (pathname.startsWith('/api/assistant/')) {
+        // Extra isolation: never allow external AI web origins to invoke local assistant chat
+        if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+          let sameHost = false;
+          if (reqHost) {
+            try {
+              sameHost = new URL(origin).host.toLowerCase() === String(reqHost).toLowerCase();
+            } catch {
+              sameHost = false;
+            }
+          }
+          if (!sameHost) {
+            return sendJson(res, 403, { error: 'Dış kaynaklardan sohbet servisine erişilemez' }, origin, null, reqHost);
+          }
+        }
+
+        if (req.method === 'GET' && pathname === '/api/assistant/status') {
+          return sendJson(res, 200, assistantChat.getStatus(), origin, null, reqHost);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/assistant/sessions') {
+          const limit = Number(url.searchParams.get('limit') || 50);
+          return sendJson(res, 200, { sessions: brain.listAssistantSessions(limit) }, origin, null, reqHost);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/assistant/sessions') {
+          const body = await readJsonBody(req);
+          const session = brain.createAssistantSession(body.title || '');
+          return sendJson(res, 201, { session }, origin, null, reqHost);
+        }
+
+        if (pathname.startsWith('/api/assistant/sessions/')) {
+          const sessId = pathname.slice('/api/assistant/sessions/'.length).trim();
+          if (!sessId || sessId.includes('/')) {
+            return sendJson(res, 400, { error: 'Geçersiz oturum kimliği' }, origin, null, reqHost);
+          }
+          if (req.method === 'GET') {
+            const session = brain.getAssistantSession(sessId);
+            if (!session) return sendJson(res, 404, { error: 'Sohbet oturumu bulunamadı' }, origin, null, reqHost);
+            return sendJson(res, 200, { session }, origin, null, reqHost);
+          }
+          if (req.method === 'DELETE') {
+            const deleted = brain.deleteAssistantSession(sessId);
+            if (!deleted) return sendJson(res, 404, { error: 'Sohbet oturumu bulunamadı' }, origin, null, reqHost);
+            return sendJson(res, 200, { deleted: true }, origin, null, reqHost);
+          }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/assistant/chat') {
+          const body = await readJsonBody(req);
+          try {
+            const result = await assistantChat.sendMessage({
+              sessionId: body.sessionId || '',
+              message: body.message || '',
+            });
+            return sendJson(res, 200, result, origin, null, reqHost);
+          } catch (chatErr) {
+            const statusCode = Number(chatErr?.statusCode) || 500;
+            return sendJson(res, statusCode, { error: chatErr?.message || 'Sohbet yanıtı üretilemedi' }, origin, null, reqHost);
+          }
         }
       }
 

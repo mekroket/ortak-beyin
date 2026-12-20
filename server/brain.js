@@ -405,6 +405,43 @@ class BrainEngine {
         FOREIGN KEY (dataset_id) REFERENCES custom_datasets(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS assistant_sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        message_count INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS assistant_messages (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        sources_json TEXT DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES assistant_sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS assistant_messages_fts USING fts5(
+        session_id UNINDEXED,
+        role UNINDEXED,
+        content,
+        tokenize='unicode61'
+      );
+
+      CREATE TABLE IF NOT EXISTS assistant_usage_logs (
+        id TEXT PRIMARY KEY,
+        usage_date TEXT NOT NULL,
+        session_id TEXT DEFAULT '',
+        prompt_tokens INTEGER DEFAULT 0,
+        completion_tokens INTEGER DEFAULT 0,
+        total_tokens INTEGER DEFAULT 0,
+        estimated_cost_usd REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_project ON conversations(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_source ON conversations(source);
@@ -417,6 +454,8 @@ class BrainEngine {
       CREATE INDEX IF NOT EXISTS idx_code_checkpoints_project ON code_checkpoints(project_slug, created_at);
       CREATE INDEX IF NOT EXISTS idx_code_questions_project ON code_questions(project_slug, status);
       CREATE INDEX IF NOT EXISTS idx_custom_ds_rows ON custom_dataset_rows(dataset_id, row_index);
+      CREATE INDEX IF NOT EXISTS idx_assistant_msgs_session ON assistant_messages(session_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_assistant_usage_date ON assistant_usage_logs(usage_date);
     `);
 
     // Safe additive schema migrations for existing SQLite databases
@@ -4063,6 +4102,391 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       globalMcpPath,
       antigravityHooksPath,
       agentsRulePath,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Isolated Local Assistant Chat (Strictly Own Conversations Only, Local SQLite)
+  // ---------------------------------------------------------------------------
+
+  listAssistantSessions(limit = 50) {
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+    return this.db.prepare(`
+      SELECT id, title, message_count, created_at, updated_at
+      FROM assistant_sessions
+      ORDER BY updated_at DESC
+      LIMIT ?
+    `).all(safeLimit);
+  }
+
+  createAssistantSession(title = '') {
+    const now = new Date().toISOString();
+    const id = `asst_${crypto.randomBytes(8).toString('hex')}`;
+    const cleanTitle = String(title || '').trim().slice(0, 120) || 'Yeni Sohbet';
+    this.db.prepare(`
+      INSERT INTO assistant_sessions (id, title, message_count, created_at, updated_at)
+      VALUES (?, ?, 0, ?, ?)
+    `).run(id, cleanTitle, now, now);
+    return {
+      id,
+      title: cleanTitle,
+      message_count: 0,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    };
+  }
+
+  getAssistantSession(sessionId) {
+    const row = this.db.prepare(`
+      SELECT id, title, message_count, created_at, updated_at
+      FROM assistant_sessions
+      WHERE id = ?
+    `).get(toSqlVal(sessionId));
+    if (!row) return null;
+    const messages = this.db.prepare(`
+      SELECT id, session_id, seq, role, content, sources_json, created_at
+      FROM assistant_messages
+      WHERE session_id = ?
+      ORDER BY seq ASC
+    `).all(toSqlVal(sessionId)).map((m) => ({
+      id: m.id,
+      session_id: m.session_id,
+      seq: m.seq,
+      role: m.role,
+      content: m.content,
+      sources: (() => {
+        try { return JSON.parse(m.sources_json || '[]'); } catch { return []; }
+      })(),
+      created_at: m.created_at,
+    }));
+    return { ...row, messages };
+  }
+
+  appendAssistantMessage(sessionId, { role, content, sources = [] } = {}) {
+    const session = this.db.prepare('SELECT * FROM assistant_sessions WHERE id = ?').get(toSqlVal(sessionId));
+    if (!session) throw new Error('Sohbet oturumu bulunamadı');
+    const safeRole = role === 'assistant' ? 'assistant' : 'user';
+    const cleanContent = String(content || '').trim();
+    if (!cleanContent) throw new Error('Mesaj içeriği boş olamaz');
+
+    const now = new Date().toISOString();
+    const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM assistant_messages WHERE session_id = ?').get(toSqlVal(sessionId));
+    const seq = (seqRow ? Number(seqRow.max_seq) : 0) + 1;
+    const msgId = `amsg_${crypto.randomBytes(8).toString('hex')}`;
+    const safeSources = Array.isArray(sources) ? sources.slice(0, 8) : [];
+
+    this.db.prepare(`
+      INSERT INTO assistant_messages (id, session_id, seq, role, content, sources_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(msgId, session.id, seq, safeRole, cleanContent, JSON.stringify(safeSources), now);
+
+    this.db.prepare(`
+      INSERT INTO assistant_messages_fts (session_id, role, content)
+      VALUES (?, ?, ?)
+    `).run(session.id, safeRole, cleanContent);
+
+    let nextTitle = session.title;
+    if (safeRole === 'user' && (session.message_count === 0 || session.title === 'Yeni Sohbet' || session.title === 'New Chat')) {
+      const compact = cleanContent.replace(/\s+/g, ' ').trim();
+      nextTitle = compact.length > 56 ? `${compact.slice(0, 55)}…` : compact;
+    }
+
+    const nextCount = Number(session.message_count || 0) + 1;
+    this.db.prepare(`
+      UPDATE assistant_sessions
+      SET title = ?, message_count = ?, updated_at = ?
+      WHERE id = ?
+    `).run(nextTitle, nextCount, now, session.id);
+
+    return {
+      id: msgId,
+      session_id: session.id,
+      seq,
+      role: safeRole,
+      content: cleanContent,
+      sources: safeSources,
+      created_at: now,
+      sessionTitle: nextTitle,
+    };
+  }
+
+  deleteAssistantSession(sessionId) {
+    const existing = this.db.prepare('SELECT id FROM assistant_sessions WHERE id = ?').get(toSqlVal(sessionId));
+    if (!existing) return false;
+    this.db.prepare('DELETE FROM assistant_messages_fts WHERE session_id = ?').run(toSqlVal(sessionId));
+    this.db.prepare('DELETE FROM assistant_messages WHERE session_id = ?').run(toSqlVal(sessionId));
+    this.db.prepare('DELETE FROM assistant_sessions WHERE id = ?').run(toSqlVal(sessionId));
+    return true;
+  }
+
+  getAssistantDailyUsage(dateStr = formatLocalDate(new Date())) {
+    const row = this.db.prepare(`
+      SELECT
+        COUNT(*) AS requests,
+        COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+        COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+        COALESCE(SUM(total_tokens), 0) AS total_tokens,
+        COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
+      FROM assistant_usage_logs
+      WHERE usage_date = ?
+    `).get(toSqlVal(dateStr));
+    return {
+      date: dateStr,
+      requests: Number(row?.requests || 0),
+      promptTokens: Number(row?.prompt_tokens || 0),
+      completionTokens: Number(row?.completion_tokens || 0),
+      totalTokens: Number(row?.total_tokens || 0),
+      estimatedCostUsd: Number((row?.estimated_cost_usd || 0).toFixed(6)),
+    };
+  }
+
+  recordAssistantUsage({ sessionId = '', promptTokens = 0, completionTokens = 0, totalTokens = 0, estimatedCostUsd = 0 } = {}) {
+    const now = new Date();
+    const id = `ausg_${crypto.randomBytes(8).toString('hex')}`;
+    const pTok = Math.max(0, Math.round(Number(promptTokens) || 0));
+    const cTok = Math.max(0, Math.round(Number(completionTokens) || 0));
+    const tTok = Math.max(pTok + cTok, Math.round(Number(totalTokens) || 0));
+    const cost = Math.max(0, Number(estimatedCostUsd) || 0);
+    const usageDate = formatLocalDate(now);
+    this.db.prepare(`
+      INSERT INTO assistant_usage_logs (
+        id, usage_date, session_id, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, usageDate, String(sessionId || ''), pTok, cTok, tTok, cost, now.toISOString());
+    return this.getAssistantDailyUsage(usageDate);
+  }
+
+  /**
+   * STRICTLY isolated conversation-only retrieval for the built-in assistant.
+   * Reads ONLY from `conversations` / `messages` / `messages_fts` and local
+   * `assistant_sessions` / `assistant_messages` / `assistant_messages_fts`.
+   * NEVER reads notes, vault files, user_facts, code_projects, datasets, or external sources.
+   */
+  searchOwnConversationsForAssistant(query, { excludeSessionId = '', maxConversations = 5, maxChars = 7200 } = {}) {
+    const cleanQuery = String(query || '').trim();
+    const tokens = tokenize(cleanQuery).filter((t) => t.length >= 2).slice(0, 12);
+    const ftsQuery = tokens.length > 0
+      ? tokens.map((t) => `"${t.replace(/"/g, '')}"*`).join(' OR ')
+      : '';
+
+    const totalArchive = Number(this.db.prepare('SELECT COUNT(*) AS cnt FROM conversations').get()?.cnt || 0);
+    const totalLocal = Number(
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM assistant_sessions WHERE id != ? AND message_count > 0')
+        .get(toSqlVal(excludeSessionId || ''))?.cnt || 0
+    );
+
+    const scoreMap = new Map();
+    const bump = (key, meta, score) => {
+      const prev = scoreMap.get(key);
+      if (prev) {
+        prev.score += score;
+      } else {
+        scoreMap.set(key, { ...meta, score });
+      }
+    };
+
+    // 1. Archive conversations via messages_fts
+    if (ftsQuery) {
+      try {
+        const rows = this.db.prepare(`
+          SELECT conversation_id, bm25(messages_fts) AS rank
+          FROM messages_fts
+          WHERE messages_fts MATCH ?
+          LIMIT 40
+        `).all(ftsQuery);
+        for (const r of rows) {
+          const conv = this.db.prepare('SELECT id, source, title, summary, message_count, updated_at FROM conversations WHERE id = ?').get(r.conversation_id);
+          if (!conv) continue;
+          const rankScore = Math.max(0.5, 10 - Math.abs(Number(r.rank) || 0));
+          bump(`conv:${conv.id}`, {
+            kind: 'conversation',
+            id: conv.id,
+            title: conv.title,
+            source: conv.source,
+            summary: conv.summary || '',
+            updatedAt: conv.updated_at,
+          }, rankScore);
+        }
+      } catch {
+        // Ignore FTS syntax edge cases
+      }
+
+      // Title / summary LIKE fallback on conversations
+      for (const tok of tokens.slice(0, 6)) {
+        const like = `%${tok}%`;
+        const rows = this.db.prepare(`
+          SELECT id, source, title, summary, message_count, updated_at
+          FROM conversations
+          WHERE lower(title) LIKE ? OR lower(summary) LIKE ?
+          ORDER BY updated_at DESC
+          LIMIT 15
+        `).all(like, like);
+        for (const conv of rows) {
+          bump(`conv:${conv.id}`, {
+            kind: 'conversation',
+            id: conv.id,
+            title: conv.title,
+            source: conv.source,
+            summary: conv.summary || '',
+            updatedAt: conv.updated_at,
+          }, 4.0);
+        }
+      }
+
+      // Past local assistant sessions via assistant_messages_fts (excluding active session)
+      try {
+        const aRows = this.db.prepare(`
+          SELECT session_id, bm25(assistant_messages_fts) AS rank
+          FROM assistant_messages_fts
+          WHERE assistant_messages_fts MATCH ?
+          LIMIT 30
+        `).all(ftsQuery);
+        for (const r of aRows) {
+          if (excludeSessionId && r.session_id === excludeSessionId) continue;
+          const sess = this.db.prepare('SELECT id, title, message_count, updated_at FROM assistant_sessions WHERE id = ? AND message_count > 0').get(r.session_id);
+          if (!sess) continue;
+          const rankScore = Math.max(0.5, 9 - Math.abs(Number(r.rank) || 0));
+          bump(`asst:${sess.id}`, {
+            kind: 'assistant',
+            id: sess.id,
+            title: sess.title,
+            source: 'assistant',
+            summary: '',
+            updatedAt: sess.updated_at,
+          }, rankScore);
+        }
+      } catch {
+        // Ignore FTS edge cases
+      }
+    }
+
+    // Recent conversations catalog (so meta-queries like "hangi sohbetlerim var" work accurately)
+    const recentArchive = this.db.prepare(`
+      SELECT id, source, title, summary, message_count, updated_at
+      FROM conversations
+      ORDER BY updated_at DESC
+      LIMIT 12
+    `).all();
+
+    const recentLocal = this.db.prepare(`
+      SELECT id, title, message_count, updated_at
+      FROM assistant_sessions
+      WHERE id != ? AND message_count > 0
+      ORDER BY updated_at DESC
+      LIMIT 6
+    `).all(toSqlVal(excludeSessionId || ''));
+
+    // If no keyword hit matched, fall back to the most recent conversations
+    if (scoreMap.size === 0) {
+      for (const conv of recentArchive.slice(0, maxConversations)) {
+        bump(`conv:${conv.id}`, {
+          kind: 'conversation',
+          id: conv.id,
+          title: conv.title,
+          source: conv.source,
+          summary: conv.summary || '',
+          updatedAt: conv.updated_at,
+        }, 1.0);
+      }
+      for (const sess of recentLocal.slice(0, 2)) {
+        bump(`asst:${sess.id}`, {
+          kind: 'assistant',
+          id: sess.id,
+          title: sess.title,
+          source: 'assistant',
+          summary: '',
+          updatedAt: sess.updated_at,
+        }, 0.8);
+      }
+    }
+
+    const ranked = Array.from(scoreMap.values())
+      .sort((a, b) => b.score - a.score || String(b.updatedAt).localeCompare(String(a.updatedAt)))
+      .slice(0, maxConversations);
+
+    const lines = [];
+    const pushLine = (line) => {
+      const nextLen = lines.join('\n').length + line.length + 1;
+      if (nextLen > maxChars) return false;
+      lines.push(line);
+      return true;
+    };
+
+    pushLine(`Kullanıcının toplam kayıtlı sohbet sayısı: ${totalArchive + totalLocal} (Arşiv: ${totalArchive}, Yerel Sohbet: ${totalLocal}).`);
+
+    if (recentArchive.length > 0 || recentLocal.length > 0) {
+      pushLine('\n[Kayıtlı Son Sohbetler Listesi]');
+      for (const c of recentArchive) {
+        const datePart = String(c.updated_at || '').slice(0, 10);
+        const srcLabel = SOURCE_LABELS[c.source] || c.source || 'Sohbet';
+        if (!pushLine(`- (${datePart} · ${srcLabel}) ${c.title}`)) break;
+      }
+      for (const s of recentLocal) {
+        const datePart = String(s.updated_at || '').slice(0, 10);
+        if (!pushLine(`- (${datePart} · Yerel Sohbet) ${s.title}`)) break;
+      }
+    }
+
+    const sources = [];
+    if (ranked.length > 0) {
+      pushLine('\n[Soruyla İlgili Sohbet İçerikleri]');
+      for (const item of ranked) {
+        const datePart = String(item.updatedAt || '').slice(0, 10);
+        const srcLabel = item.kind === 'assistant' ? 'Yerel Sohbet' : (SOURCE_LABELS[item.source] || item.source || 'Sohbet');
+        if (!pushLine(`\n### Sohbet: ${item.title} (${srcLabel} · ${datePart})`)) break;
+
+        let msgs = [];
+        if (item.kind === 'conversation') {
+          msgs = this.db.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC LIMIT 16').all(item.id);
+        } else {
+          msgs = this.db.prepare('SELECT role, content FROM assistant_messages WHERE session_id = ? ORDER BY seq ASC LIMIT 16').all(item.id);
+        }
+
+        // Prioritize messages matching query tokens, keeping chronological order
+        let picked = msgs;
+        if (msgs.length > 8 && tokens.length > 0) {
+          const scored = msgs.map((m, idx) => {
+            const low = toTurkishLower(m.content || '');
+            let hits = 0;
+            for (const tok of tokens) {
+              if (low.includes(tok)) hits += 1;
+            }
+            return { m, idx, hits };
+          });
+          const topIdx = new Set(
+            scored
+              .sort((a, b) => b.hits - a.hits || a.idx - b.idx)
+              .slice(0, 8)
+              .map((x) => x.idx)
+          );
+          picked = msgs.filter((_, idx) => topIdx.has(idx));
+        }
+
+        let addedAny = false;
+        for (const m of picked) {
+          const speaker = m.role === 'user' ? 'Kullanıcı' : 'Asistan';
+          const snippet = String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 650);
+          if (!snippet) continue;
+          if (!pushLine(`${speaker}: ${snippet}`)) break;
+          addedAny = true;
+        }
+        if (addedAny || item.summary) {
+          sources.push({
+            id: item.id,
+            kind: item.kind,
+            title: item.title,
+            source: item.source,
+            updatedAt: item.updatedAt,
+          });
+        }
+      }
+    }
+
+    return {
+      contextText: lines.join('\n').trim(),
+      sources,
+      totalOwnConversations: totalArchive + totalLocal,
     };
   }
 

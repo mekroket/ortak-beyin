@@ -6,6 +6,7 @@
   const T = i18n.t;
 
   const VIEW_TITLES = {
+    assistant: T('Assistant Chat'),
     editor: T('Notes'),
     chats: T('Chats'),
     memory: T('Learned Memory'),
@@ -26,7 +27,7 @@
   };
 
   const state = {
-    view: 'editor',
+    view: 'assistant',
     editorMode: 'preview',
     theme: localStorage.getItem('cv_theme') || 'dark',
     activeProject: 'all',
@@ -41,6 +42,11 @@
     conversations: [],
     chatSourceFilter: 'all',
     selectedChatId: null,
+    assistantSessions: [],
+    assistantActiveSessionId: null,
+    assistantActiveSession: null,
+    assistantStatus: null,
+    assistantSending: false,
     facts: [],
     factStatusFilter: 'active',
     paletteIndex: 0,
@@ -320,6 +326,10 @@
     } else if (state.graphAnimId) {
       cancelAnimationFrame(state.graphAnimId);
       state.graphAnimId = null;
+    }
+    if (viewName === 'assistant') loadAssistantView();
+    if (viewName === 'editor' && !state.currentNoteRaw && state.currentNotePath) {
+      openNote(state.currentNotePath).catch(() => {});
     }
     if (viewName === 'chats') loadChats();
     if (viewName === 'memory') loadFacts();
@@ -655,6 +665,282 @@
     ed.value = ed.value.slice(0, start) + rep + ed.value.slice(end);
     ed.focus();
     ed.dispatchEvent(new Event('input'));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Isolated Personal Assistant Chat View (Default Home)
+  // ---------------------------------------------------------------------------
+  async function loadAssistantView() {
+    try {
+      const [statusRes, sessRes] = await Promise.all([
+        api('/api/assistant/status'),
+        api('/api/assistant/sessions'),
+      ]);
+      state.assistantStatus = statusRes;
+      state.assistantSessions = sessRes.sessions || [];
+
+      const badge = document.getElementById('nav-badge-assistant');
+      if (badge) badge.textContent = state.assistantSessions.length;
+
+      renderAssistantStatus();
+      renderAssistantSessions();
+
+      if (state.assistantActiveSessionId) {
+        const exists = state.assistantSessions.some((s) => s.id === state.assistantActiveSessionId);
+        if (exists) {
+          await openAssistantSession(state.assistantActiveSessionId);
+          return;
+        }
+        state.assistantActiveSessionId = null;
+        state.assistantActiveSession = null;
+      }
+      renderAssistantMessages();
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
+  function renderAssistantStatus() {
+    const st = state.assistantStatus;
+    const quotaEl = document.getElementById('assistant-quota-text');
+    const pillEl = document.getElementById('assistant-scope-pill');
+    const hintEl = document.getElementById('assistant-status-hint');
+    if (!st) return;
+
+    const used = st.usage ? st.usage.requests : 0;
+    const limit = st.limits ? st.limits.dailyRequests : 100;
+    if (quotaEl) {
+      quotaEl.textContent = T('Daily quota: {used}/{limit} requests', { used, limit });
+    }
+    if (pillEl) {
+      pillEl.textContent = st.totalOwnConversations > 0
+        ? T('{n} own chats indexed', { n: st.totalOwnConversations })
+        : T('Own chats only');
+    }
+    if (hintEl && !st.configured) {
+      hintEl.textContent = T('Assistant service is not configured yet.');
+    }
+  }
+
+  function renderAssistantSessions() {
+    const listEl = document.getElementById('assistant-session-list');
+    if (!listEl) return;
+    if (state.assistantSessions.length === 0) {
+      listEl.innerHTML = `<div class="empty-state"><span class="muted-xs">${escapeHtml(T('No local chat sessions yet'))}</span></div>`;
+      return;
+    }
+
+    listEl.innerHTML = state.assistantSessions.map((s) => `
+      <div class="assistant-session-item ${s.id === state.assistantActiveSessionId ? 'active' : ''}" data-session-id="${escapeHtml(s.id)}">
+        <div class="assistant-session-meta">
+          <div class="assistant-session-name">${escapeHtml(s.title)}</div>
+          <div class="assistant-session-sub">${escapeHtml(T('{n} messages', { n: s.message_count || 0 }))}</div>
+        </div>
+        <button class="icon-btn-xs danger-hover assistant-session-del" type="button" data-del-id="${escapeHtml(s.id)}" title="${escapeHtml(T('Delete Chat'))}">${icon('trash', 12)}</button>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('.assistant-session-item').forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.closest('.assistant-session-del')) return;
+        openAssistantSession(row.dataset.sessionId);
+      };
+    });
+
+    listEl.querySelectorAll('.assistant-session-del').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        deleteAssistantSession(btn.dataset.delId);
+      };
+    });
+  }
+
+  async function openAssistantSession(sessionId) {
+    try {
+      const res = await api(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`);
+      state.assistantActiveSessionId = res.session.id;
+      state.assistantActiveSession = res.session;
+      renderAssistantSessions();
+      renderAssistantMessages();
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
+  function startNewAssistantChat() {
+    state.assistantActiveSessionId = null;
+    state.assistantActiveSession = null;
+    renderAssistantSessions();
+    renderAssistantMessages();
+    const input = document.getElementById('assistant-input');
+    if (input) input.focus();
+  }
+
+  async function deleteAssistantSession(sessionId) {
+    if (!sessionId) return;
+    try {
+      await api(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+      if (state.assistantActiveSessionId === sessionId) {
+        state.assistantActiveSessionId = null;
+        state.assistantActiveSession = null;
+      }
+      showToast(T('Chat deleted'));
+      await loadAssistantView();
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
+  function renderAssistantMessages(pendingUserText = '') {
+    const feed = document.getElementById('assistant-messages');
+    const titleEl = document.getElementById('assistant-session-title');
+    const delBtn = document.getElementById('btn-assistant-delete-session');
+    if (!feed) return;
+
+    const sess = state.assistantActiveSession;
+    const msgs = sess && Array.isArray(sess.messages) ? sess.messages.slice() : [];
+    if (titleEl) titleEl.textContent = sess ? sess.title : T('New Chat');
+    if (delBtn) delBtn.classList.toggle('hidden', !sess);
+
+    if (msgs.length === 0 && !pendingUserText) {
+      const starters = [
+        T('Summarize my recent conversations'),
+        T('What topics have I discussed so far?'),
+        T('Find key points from my previous chats'),
+      ];
+      feed.innerHTML = `
+        <div class="assistant-welcome">
+          <div class="assistant-welcome-icon">${icon('sparkles', 20)}</div>
+          <h3>${escapeHtml(T('Private Chat Over Your Own Conversations'))}</h3>
+          <p>${escapeHtml(T('Ask anything about your saved conversations. Notes, code projects, files, and external websites are completely isolated.'))}</p>
+          <div class="assistant-starters">
+            ${starters.map((q) => `<button type="button" class="assistant-starter-btn" data-starter="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}
+          </div>
+        </div>
+      `;
+      feed.querySelectorAll('.assistant-starter-btn').forEach((btn) => {
+        btn.onclick = () => {
+          const inp = document.getElementById('assistant-input');
+          if (inp) {
+            inp.value = btn.dataset.starter || '';
+            sendAssistantMessage();
+          }
+        };
+      });
+      return;
+    }
+
+    const parts = msgs.map((m) => {
+      const isUser = m.role === 'user';
+      const roleLabel = isUser ? T('You') : T('Assistant');
+      const bodyHtml = isUser
+        ? escapeHtml(m.content)
+        : `<div class="markdown-body">${renderMarkdown(m.content, { readOnlyTasks: true })}</div>`;
+
+      const sources = !isUser && Array.isArray(m.sources) ? m.sources : [];
+      const sourcesHtml = sources.length > 0
+        ? `
+          <div class="assistant-sources">
+            <span class="assistant-sources-label">${escapeHtml(T('Referenced chats:'))}</span>
+            ${sources.map((src) => `
+              <button type="button" class="assistant-source-chip" data-src-kind="${escapeHtml(src.kind || 'conversation')}" data-src-id="${escapeHtml(src.id)}">
+                ${icon('messages', 11)}
+                <span>${escapeHtml(src.title)}</span>
+              </button>
+            `).join('')}
+          </div>
+        `
+        : '';
+
+      return `
+        <div class="assistant-msg ${isUser ? 'user' : 'assistant'}">
+          <div class="assistant-msg-role">${escapeHtml(roleLabel)}</div>
+          <div class="assistant-bubble">${bodyHtml}${sourcesHtml}</div>
+        </div>
+      `;
+    });
+
+    if (pendingUserText) {
+      parts.push(`
+        <div class="assistant-msg user">
+          <div class="assistant-msg-role">${escapeHtml(T('You'))}</div>
+          <div class="assistant-bubble">${escapeHtml(pendingUserText)}</div>
+        </div>
+        <div class="assistant-msg assistant">
+          <div class="assistant-msg-role">${escapeHtml(T('Assistant'))}</div>
+          <div class="assistant-bubble"><span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
+        </div>
+      `);
+    }
+
+    feed.innerHTML = parts.join('');
+    feed.querySelectorAll('.assistant-source-chip').forEach((btn) => {
+      btn.onclick = async () => {
+        const kind = btn.dataset.srcKind;
+        const id = btn.dataset.srcId;
+        if (!id) return;
+        if (kind === 'assistant') {
+          await openAssistantSession(id);
+        } else {
+          switchView('chats');
+          await openChatDetail(id);
+        }
+      };
+    });
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  async function sendAssistantMessage() {
+    if (state.assistantSending) return;
+    const input = document.getElementById('assistant-input');
+    const sendBtn = document.getElementById('btn-assistant-send');
+    if (!input) return;
+    const text = input.value.trim();
+    if (!text) return;
+
+    state.assistantSending = true;
+    input.value = '';
+    input.style.height = 'auto';
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = T('Sending...');
+    }
+    renderAssistantMessages(text);
+
+    try {
+      const res = await api('/api/assistant/chat', {
+        method: 'POST',
+        body: {
+          sessionId: state.assistantActiveSessionId || '',
+          message: text,
+        },
+      });
+      state.assistantActiveSessionId = res.session.id;
+      state.assistantActiveSession = res.session;
+      if (state.assistantStatus) {
+        state.assistantStatus.usage = res.usage;
+        state.assistantStatus.limits = res.limits;
+      }
+      renderAssistantStatus();
+      renderAssistantMessages();
+
+      const sessRes = await api('/api/assistant/sessions');
+      state.assistantSessions = sessRes.sessions || [];
+      const badge = document.getElementById('nav-badge-assistant');
+      if (badge) badge.textContent = state.assistantSessions.length;
+      renderAssistantSessions();
+    } catch (err) {
+      renderAssistantMessages();
+      input.value = text;
+      showToast(err.message || T('Error: {error}', { error: 'Chat error' }));
+    } finally {
+      state.assistantSending = false;
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.innerHTML = `${icon('arrow-up-right', 15)}<span>${escapeHtml(T('Send'))}</span>`;
+      }
+      input.focus();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2717,6 +3003,31 @@
       btn.onclick = () => switchView(btn.dataset.view);
     });
 
+    const newAsstBtn = document.getElementById('btn-assistant-new');
+    if (newAsstBtn) newAsstBtn.onclick = startNewAssistantChat;
+    const delAsstBtn = document.getElementById('btn-assistant-delete-session');
+    if (delAsstBtn) delAsstBtn.onclick = () => deleteAssistantSession(state.assistantActiveSessionId);
+    const asstForm = document.getElementById('assistant-form');
+    if (asstForm) {
+      asstForm.onsubmit = (e) => {
+        e.preventDefault();
+        sendAssistantMessage();
+      };
+    }
+    const asstInput = document.getElementById('assistant-input');
+    if (asstInput) {
+      asstInput.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendAssistantMessage();
+        }
+      };
+      asstInput.oninput = () => {
+        asstInput.style.height = 'auto';
+        asstInput.style.height = `${Math.min(160, asstInput.scrollHeight)}px`;
+      };
+    }
+
     const shell = document.getElementById('app-shell');
     const mobileBackdrop = document.getElementById('mobile-backdrop');
     if (mobileBackdrop) mobileBackdrop.onclick = () => setMobileDrawer(false);
@@ -3678,7 +3989,7 @@
     loadAccountChip();
     const accountChip = document.getElementById('sidebar-account');
     if (accountChip) accountChip.onclick = () => switchView('connect');
-    await openNote(state.currentNotePath);
+    switchView('assistant');
     connectLiveEvents();
 
     const refreshSyncBtn = document.getElementById('btn-refresh-sync-sources');
