@@ -424,6 +424,10 @@ class BrainEngine {
     if (!convCols.some((c) => c.name === 'account_email')) {
       this.db.exec("ALTER TABLE conversations ADD COLUMN account_email TEXT DEFAULT ''");
     }
+    if (!convCols.some((c) => c.name === 'attachments_json')) {
+      // Notes of documents the user attached in the chat (paths into the vault)
+      this.db.exec("ALTER TABLE conversations ADD COLUMN attachments_json TEXT DEFAULT '[]'");
+    }
   }
 
   /**
@@ -1357,7 +1361,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * Automatically extracts <brain_update> blocks + heuristic facts, classifies project,
    * writes a linked Markdown archive file, updates project index, daily note, and core profile.
    */
-  ingestConversation({ source = 'manual', externalId = null, title = '', project = '', messages = [], createdAt = null, updatedAt = null, tags = [], accountEmail = '', deferRefresh = false }) {
+  ingestConversation({ source = 'manual', externalId = null, title = '', project = '', messages = [], createdAt = null, updatedAt = null, tags = [], accountEmail = '', attachments = [], deferRefresh = false }) {
     const cleanSource = ['chatgpt', 'gemini', 'claude', 'manual'].includes(slugify(source))
       ? slugify(source)
       : 'manual';
@@ -1462,7 +1466,19 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     ].map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean)));
 
     // 6. Write Obsidian Markdown note in 03-Sohbet-Arsivi/
-    const existingConv = this.db.prepare('SELECT note_path FROM conversations WHERE id = ?').get(convId);
+    const existingConv = this.db.prepare('SELECT note_path, attachments_json FROM conversations WHERE id = ?').get(convId);
+
+    // Documents attached in this chat: kept across re-syncs, only notes that exist
+    let storedAttachments = [];
+    try { storedAttachments = JSON.parse((existingConv && existingConv.attachments_json) || '[]'); } catch { storedAttachments = []; }
+    const attachmentPaths = Array.from(new Set([
+      ...(Array.isArray(storedAttachments) ? storedAttachments : []),
+      ...(Array.isArray(attachments) ? attachments : []).map((a) => (a && typeof a === 'object' ? a.path : a)),
+    ].map((p) => {
+      try { return normalizeRelPath(String(p || '')); } catch { return ''; } // bad paths are skipped, never fatal
+    }).filter((p) => p && p.endsWith('.md'))))
+      .filter((p) => this.db.prepare('SELECT 1 FROM notes WHERE path = ?').get(toSqlVal(p)))
+      .slice(0, 50);
     const datePrefix = formatLocalDate(convCreated);
     const titleSlug = slugify(cleanTitle).slice(0, 48) || convId.slice(-8);
     const noteRelPath = (existingConv && existingConv.note_path)
@@ -1498,6 +1514,16 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       mdLines.push('');
     }
 
+    if (attachmentPaths.length > 0) {
+      mdLines.push('## Ekli Belgeler');
+      for (const p of attachmentPaths) {
+        const row = this.db.prepare('SELECT title FROM notes WHERE path = ?').get(toSqlVal(p));
+        const label = String((row && row.title) || path.posix.basename(p, '.md')).replace(/[[\]|]/g, '');
+        mdLines.push(`- [[${p.replace(/\.md$/i, '')}|${label}]]`);
+      }
+      mdLines.push('');
+    }
+
     mdLines.push('## Sohbet Akışı', '');
     for (const m of cleanMessages) {
       const speaker = m.role === 'user' ? 'Sen' : (SOURCE_LABELS[cleanSource] || 'AI');
@@ -1522,9 +1548,10 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     this.db.prepare(`
       INSERT INTO conversations (
         id, source, external_id, title, project_slug, summary,
-        note_path, message_count, tags_json, account_email, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        note_path, message_count, tags_json, account_email, created_at, updated_at, attachments_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        attachments_json = excluded.attachments_json,
         title = excluded.title,
         project_slug = excluded.project_slug,
         summary = excluded.summary,
@@ -1545,7 +1572,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       toSqlVal(JSON.stringify(mergedTags)),
       toSqlVal(cleanAccountEmail),
       toSqlVal(convCreated),
-      toSqlVal(convUpdated)
+      toSqlVal(convUpdated),
+      toSqlVal(JSON.stringify(attachmentPaths))
     );
 
     this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(convId);
@@ -2078,7 +2106,9 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * uploading the same file again is detected by its SHA-256 and changes nothing.
    * @param {{ filename: string, buffer: Buffer, project?: string }} input
    */
-  importDocument({ filename, buffer, project }) {
+  importDocument({ filename, buffer, project, capturedFrom = '' }) {
+    // capturedFrom: the AI site the file was attached on (set by the browser extension)
+    const fromSite = ['chatgpt', 'gemini', 'claude'].includes(String(capturedFrom)) ? String(capturedFrom) : '';
     const sourceName = path.basename(String(filename || 'belge'));
     const extracted = extractDocumentText({ buffer, filename: sourceName });
     if (extracted.warnings.includes('no-text')) {
@@ -2106,6 +2136,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
     const kindLabel = { pdf: 'PDF', docx: 'Word', text: 'Metin', markdown: 'Markdown' }[extracted.kind] || extracted.kind;
     const meta = [`Kaynak dosya: ${sourceName}`, kindLabel];
+    if (fromSite) meta.push(`${SOURCE_LABELS[fromSite] || fromSite} sohbetine eklendi`);
     if (extracted.pages) meta.push(`${extracted.pages} sayfa`);
     meta.push(`${extracted.text.length.toLocaleString('tr-TR')} karakter`);
     const content = serializeFrontmatter({
@@ -2117,10 +2148,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       source_sha256: sha,
       imported: new Date().toISOString(),
       project: projSlug || 'genel',
-      tags: ['belge', extracted.kind],
+      captured_from: fromSite || undefined,
+      tags: ['belge', extracted.kind, ...(fromSite ? [fromSite] : [])],
     }, `# ${title}\n\n> ${meta.join(' · ')}\n\n${extracted.text}\n`);
 
-    const note = this.saveNote({ notePath, content, title, project: projSlug, tags: ['belge', extracted.kind] });
+    const note = this.saveNote({ notePath, content, title, project: projSlug, tags: ['belge', extracted.kind, ...(fromSite ? [fromSite] : [])] });
     return { duplicate: false, note, kind: extracted.kind, pages: extracted.pages, chars: extracted.text.length };
   }
 

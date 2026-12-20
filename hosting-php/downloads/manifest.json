@@ -1,19 +1,19 @@
 {
   "version": "1.0.0",
-  "builtAt": "2026-12-20T16:15:26.479Z",
+  "builtAt": "2026-12-20T16:21:33.169Z",
   "nodeRuntime": "v24.24.0",
   "platforms": {
     "mac": {
       "filename": "OmniBase-macOS.zip",
-      "bytes": 327361,
-      "sha256": "29432467166e54cd0f0d229ab88ed00ec9fb8c230994d57e2c04b2cce2438710",
+      "bytes": 330512,
+      "sha256": "e5475ded8cfe464277dfa8cf51a69a3f7ce5ceb4ea28cc5bf3430dec89c6994c",
       "downloadPath": "/indir/mac",
       "kind": "app"
     },
     "windows": {
       "filename": "OmniBase-Setup.exe",
-      "bytes": 479232,
-      "sha256": "9cfb2e8311a1d1f2f488d4113c74bb7195c963c5be559f1868a05aac02dd5818",
+      "bytes": 483328,
+      "sha256": "53749602c81cd357b746d45cc5f7d4b5919a0622a8155c4cdfbc42c9061c93cb",
       "downloadPath": "/indir/windows",
       "kind": "installer"
     }

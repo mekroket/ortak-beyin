@@ -87,6 +87,7 @@ async function loadSyncDashboard() {
   const settings = res.settings || {};
   document.getElementById('chk-periodic').checked = Boolean(settings.periodicEnabled);
   document.getElementById('chk-auto-enrich').checked = settings.autoEnrichPrompt !== false;
+  document.getElementById('chk-capture-uploads').checked = settings.captureUploads !== false;
   document.getElementById('sel-interval').value = String(settings.intervalMinutes || 15);
 
   const qBadge = document.getElementById('queue-badge');
@@ -195,6 +196,12 @@ document.getElementById('chk-auto-enrich').addEventListener('change', async (e) 
   const autoEnrichPrompt = Boolean(e.target.checked);
   await sendBg({ type: 'SET_SYNC_SETTINGS', patch: { autoEnrichPrompt } });
   setMsg(autoEnrichPrompt ? 'Prompt sonuna otomatik hafıza ekleme açıldı.' : 'Prompt sonuna otomatik hafıza ekleme kapatıldı.');
+});
+
+document.getElementById('chk-capture-uploads').addEventListener('change', async (e) => {
+  const captureUploads = Boolean(e.target.checked);
+  await sendBg({ type: 'SET_SYNC_SETTINGS', patch: { captureUploads } });
+  setMsg(captureUploads ? 'Sohbete eklenen belgeler notlara alınacak.' : 'Sohbete eklenen belgeler artık notlara alınmayacak.');
 });
 
 document.getElementById('sel-interval').addEventListener('change', async (e) => {

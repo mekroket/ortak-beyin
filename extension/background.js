@@ -9,6 +9,7 @@ const ALARM_NAME = 'omnibase-periodic-sync';
 const DEFAULT_SETTINGS = {
   autoSync: true,
   autoEnrichPrompt: true,
+  captureUploads: true,
   periodicEnabled: true,
   intervalMinutes: 15,
   autoPullCloud: true,
@@ -184,8 +185,10 @@ async function callBrainApi(msg) {
     }
     return { ok: false, status: resp.status, error: (data && data.error) || `HTTP ${resp.status}`, data };
   } catch (err) {
+    // Attached documents are not queued: a few MB of file would not fit the extension's storage
     if (
       (method === 'POST' || method === 'PATCH') &&
+      path !== '/api/ingest/document' &&
       (path.startsWith('/api/ingest') || path === '/api/memory/auto-update' || path.startsWith('/api/facts'))
     ) {
       await enqueueOffline({ method, path, body: msg.body, queuedAt: new Date().toISOString() });
@@ -200,6 +203,11 @@ async function injectIntoTab(tabId) {
     await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] });
   } catch {
     // ignore if already inserted or restricted
+  }
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['upload-hook.js'], world: 'MAIN' });
+  } catch {
+    // ignore: older Chrome or restricted page; drag & drop and page inputs still work
   }
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });

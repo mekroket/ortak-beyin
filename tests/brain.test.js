@@ -1728,3 +1728,58 @@ test('17. Captured chats drop button/icon text (content_copy, Düzenle, ...) and
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('18. Documents attached in a chat become notes linked from the chat note, and the link survives re-syncs', () => {
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir, seedDefaults: false });
+  brain.init();
+  try {
+    const doc = brain.importDocument({ filename: 'DeepRecall Sunumu.pdf', buffer: buildSamplePdf(), capturedFrom: 'gemini' });
+    assert.equal(doc.duplicate, false);
+    const docNote = fs.readFileSync(path.join(brain.vaultDir, doc.note.path), 'utf8');
+    assert.ok(docNote.includes('captured_from: gemini'));
+    assert.ok(docNote.includes('Gemini sohbetine eklendi'));
+    assert.ok(docNote.includes('Hello World'), 'document text is in the note');
+
+    const base = {
+      source: 'gemini',
+      externalId: 'gemini:attach-1',
+      title: 'Sunum hakkında',
+      messages: [
+        { role: 'user', content: 'Bu sunumu özetler misin?' },
+        { role: 'assistant', content: 'Elbette, sunum üç bölümden oluşuyor.' },
+      ],
+    };
+    // Unknown or missing paths are ignored
+    const first = brain.ingestConversation({ ...base, attachments: [doc.note.path, '04-Bilgi-Bankasi/Belgeler/yok.md', '../dışarı.md'] });
+    const convId = first.conversation ? first.conversation.id : 'conv_gemini_gemini-attach-1';
+    let conv = brain.getConversation(convId);
+    assert.deepEqual(JSON.parse(conv.attachments_json), [doc.note.path]);
+    const notePath = path.join(brain.vaultDir, conv.note_path);
+    let chatNote = fs.readFileSync(notePath, 'utf8');
+    const linkTarget = doc.note.path.replace(/\.md$/, '');
+    assert.ok(chatNote.includes('## Ekli Belgeler'));
+    assert.ok(chatNote.includes(`[[${linkTarget}|DeepRecall Sunumu]]`), chatNote);
+
+    // The document note gets a backlink from the chat
+    const linkRow = brain.db.prepare('SELECT target_path FROM links WHERE source_path = ? AND target_name = ?').get(conv.note_path, linkTarget);
+    assert.equal(linkRow && linkRow.target_path, doc.note.path);
+
+    // A later live sync without attachments keeps the section
+    brain.ingestConversation({ ...base, messages: [...base.messages, { role: 'user', content: 'Teşekkürler' }] });
+    conv = brain.getConversation(convId);
+    assert.deepEqual(JSON.parse(conv.attachments_json), [doc.note.path]);
+    chatNote = fs.readFileSync(notePath, 'utf8');
+    assert.ok(chatNote.includes(`[[${linkTarget}|DeepRecall Sunumu]]`));
+    assert.ok(chatNote.includes('Teşekkürler'));
+
+    // The same file attached again is a duplicate, not a second note
+    assert.equal(brain.importDocument({ filename: 'DeepRecall Sunumu.pdf', buffer: buildSamplePdf(), capturedFrom: 'gemini' }).duplicate, true);
+    // Unknown sites are not recorded
+    const other = brain.importDocument({ filename: 'not.txt', buffer: Buffer.from('Merhaba dünya'), capturedFrom: 'evil' });
+    assert.equal(fs.readFileSync(path.join(brain.vaultDir, other.note.path), 'utf8').includes('captured_from'), false);
+  } finally {
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

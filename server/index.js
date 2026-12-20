@@ -636,6 +636,7 @@ function createBrainServer(brain, options = {}) {
           updatedAt: body.updatedAt || null,
           tags: body.tags || [],
           accountEmail: body.accountEmail || cloudSync.accountEmail || '',
+          attachments: Array.isArray(body.attachments) ? body.attachments : [],
         });
         return sendJson(res, 200, result, origin);
       }
@@ -687,7 +688,12 @@ function createBrainServer(brain, options = {}) {
         const body = await readJsonBody(req);
         const buffer = body.contentBase64 ? Buffer.from(body.contentBase64, 'base64') : null;
         try {
-          const result = brain.importDocument({ filename: body.filename || '', buffer, project: body.project || '' });
+          const result = brain.importDocument({
+            filename: body.filename || '',
+            buffer,
+            project: body.project || '',
+            capturedFrom: body.capturedFrom || '',
+          });
           return sendJson(res, 200, {
             ok: true,
             duplicate: result.duplicate,

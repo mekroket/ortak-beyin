@@ -18,6 +18,7 @@
   let lastHref = window.location.href;
   let autoSyncEnabled = true;
   let autoEnrichEnabled = true;
+  let captureUploadsEnabled = true;
   let selectedProject = 'all';
   let detectedAccountEmail = '';
   let observerTimer = null;
@@ -214,6 +215,120 @@
 
   function readMessageText(el) {
     return stripUiNoise(String(el.innerText || ''), { extraNoise: collectUiNoise(el) });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Attached documents: a PDF / Word / text file the user attaches in the chat
+  // is sent to the local OmniBase app, saved as its own note and linked from
+  // this chat's note ("Ekli Belgeler"). Images and other types are left alone.
+  // ---------------------------------------------------------------------------
+  const CAPTURE_EXTENSIONS = ['pdf', 'docx', 'txt', 'md', 'markdown'];
+  const CAPTURE_MAX_BYTES = 25 * 1024 * 1024;
+  const capturedFileKeys = new Set();
+  // Notes made from files attached in the chat open on this page; 'new' until the chat has an id
+  let chatAttachments = { convKey: null, paths: [] };
+
+  function currentConvKey() {
+    const m = (window.location.pathname || '').match(/\/(?:c|chat|app)\/([a-zA-Z0-9_-]{6,})/);
+    return m ? `${SOURCE}:${m[1]}` : 'new';
+  }
+
+  function attachmentsForSync(extId) {
+    if (chatAttachments.paths.length === 0) return [];
+    if (chatAttachments.convKey === 'new' || chatAttachments.convKey === extId) {
+      chatAttachments.convKey = extId; // a new chat got its id: the files belong to it
+      return chatAttachments.paths.slice();
+    }
+    return [];
+  }
+
+  function rememberAttachment(notePath) {
+    const key = currentConvKey();
+    if (chatAttachments.convKey === 'new' && key !== 'new') {
+      chatAttachments.convKey = key; // the new chat just got its id
+    } else if (chatAttachments.convKey !== key) {
+      chatAttachments = { convKey: key, paths: [] };
+    }
+    if (!chatAttachments.paths.includes(notePath)) chatAttachments.paths.push(notePath);
+  }
+
+  function bufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  async function captureAttachedFile(file) {
+    if (!captureUploadsEnabled || !(file instanceof File)) return;
+    const ext = String(file.name || '').split('.').pop().toLowerCase();
+    if (!CAPTURE_EXTENSIONS.includes(ext)) return;
+    const key = `${file.name}|${file.size}|${file.lastModified}`;
+    if (capturedFileKeys.has(key)) return;
+    capturedFileKeys.add(key);
+    if (file.size > CAPTURE_MAX_BYTES) {
+      showToast(`${file.name}: 25 MB'tan büyük, notlara eklenmedi`);
+      return;
+    }
+    try {
+      const contentBase64 = bufferToBase64(await file.arrayBuffer());
+      const res = await sendApi('/api/ingest/document', 'POST', {
+        filename: file.name,
+        contentBase64,
+        project: selectedProject === 'all' ? '' : selectedProject,
+        capturedFrom: SOURCE,
+      });
+      if (res.ok && res.data && res.data.path) {
+        rememberAttachment(res.data.path);
+        showToast(res.data.duplicate ? `${file.name} zaten notlarda` : `${file.name} notlara eklendi`);
+        // Link it from this chat's note right away if the chat is already saved
+        if (autoSyncEnabled && currentConvKey() !== 'new') {
+          lastSyncedSignature = '';
+          setTimeout(() => syncConversationNow(false), 400);
+        }
+      } else if (res.data && res.data.code === 'no-text') {
+        showToast(`${file.name}: okunabilir metin yok (taranmış belge olabilir)`);
+      } else if (res.data && res.data.code === 'encrypted') {
+        showToast(`${file.name}: şifreli PDF okunamadı`);
+      } else if (res.offline) {
+        capturedFileKeys.delete(key);
+        showToast(`${file.name}: OmniBase uygulaması kapalı, belge eklenemedi`);
+      } else {
+        showToast(`${file.name}: ${res.error || 'notlara eklenemedi'}`);
+      }
+    } catch (err) {
+      capturedFileKeys.delete(key);
+      showToast(`${file.name}: okunamadı`);
+    }
+  }
+
+  function captureFiles(files) {
+    Array.from(files || []).forEach((f) => { captureAttachedFile(f); });
+  }
+
+  function attachUploadCapture() {
+    if (window.__omnibaseUploadCapture) return;
+    window.__omnibaseUploadCapture = true;
+    // Picker inputs that are part of the page
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t && t.tagName === 'INPUT' && t.type === 'file') captureFiles(t.files);
+    }, true);
+    // Drag & drop and pasted files
+    document.addEventListener('drop', (e) => {
+      if (e.dataTransfer && e.dataTransfer.files) captureFiles(e.dataTransfer.files);
+    }, true);
+    document.addEventListener('paste', (e) => {
+      if (e.clipboardData && e.clipboardData.files) captureFiles(e.clipboardData.files);
+    }, true);
+    // Inputs the page never adds to the document (upload-hook.js, page context)
+    window.addEventListener('message', (e) => {
+      if (e.source !== window || !e.data || e.data.__omnibase !== 'upload') return;
+      captureFiles(e.data.files);
+    });
   }
 
   function dedupeOutermost(nodeList) {
@@ -696,6 +811,7 @@
       project: selectedProject === 'all' ? '' : selectedProject,
       accountEmail,
       messages,
+      attachments: overrideMeta ? [] : attachmentsForSync(extId),
     });
 
     if (res.ok) {
@@ -1569,6 +1685,7 @@
       autoEnrichEnabled = settings.autoEnrichPrompt !== undefined
         ? Boolean(settings.autoEnrichPrompt)
         : true;
+      captureUploadsEnabled = settings.captureUploads !== false;
       selectedProject = (cfg && cfg.cv_project) || 'all';
       autoSyncChk.checked = autoSyncEnabled;
       autoEnrichChk.checked = autoEnrichEnabled;
@@ -1586,6 +1703,9 @@
       if (next.autoEnrichPrompt !== undefined) {
         autoEnrichEnabled = Boolean(next.autoEnrichPrompt);
         autoEnrichChk.checked = autoEnrichEnabled;
+      }
+      if (next.captureUploads !== undefined) {
+        captureUploadsEnabled = Boolean(next.captureUploads);
       }
     });
 
@@ -1694,6 +1814,7 @@
     return false;
   });
 
+  attachUploadCapture();
   if (document.body) {
     buildWidget();
     startObserver();

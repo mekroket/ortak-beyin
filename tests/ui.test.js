@@ -35,6 +35,7 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'claude-code-plugin', 'mcp-launcher.js'),
     path.join(ROOT, 'extension', 'background.js'),
     path.join(ROOT, 'extension', 'content.js'),
+    path.join(ROOT, 'extension', 'upload-hook.js'),
     path.join(ROOT, 'extension', 'popup.js'),
   ];
   for (const f of files) {
