@@ -1325,7 +1325,7 @@ test('13. Antigravity MCP, non-destructive hooks/rules install, live auto-refres
 
     const piOut = await runHook('pre-invocation', {
       hookEventName: 'PreInvocation',
-      conversationId: 'test-conv-1',
+      conversationId: `test-conv-${process.pid}-${Date.now()}`,
       cwd: repoDir,
       lastUserInput: 'runDeltaSyncJob fonksiyonunu kontrol et',
     });
