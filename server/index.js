@@ -1332,6 +1332,9 @@ function createBrainServer(brain, options = {}) {
 
 function startServer() {
   const rootDir = path.resolve(__dirname, '..');
+  if (process.env.OMNIBASE_DATA_HOME) {
+    loadEnvFile(path.resolve(process.env.OMNIBASE_DATA_HOME));
+  }
   loadEnvFile(rootDir);
 
   const brain = new BrainEngine({ rootDir });

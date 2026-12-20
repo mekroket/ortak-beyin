@@ -1,0 +1,66 @@
+name: Build Desktop Installers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'public/**'
+      - 'desktop/**'
+      - 'extension/**'
+      - 'packaging/**'
+      - 'claude-code-plugin/**'
+      - 'antigravity-plugin/**'
+      - 'scripts/build-downloads.js'
+      - 'package.json'
+      - '.env.example'
+      - '.github/workflows/build-downloads.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-downloads-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-installers:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build Windows Setup (.exe) and macOS (.zip) packages
+        run: npm run build:downloads
+
+      - name: Upload built installers as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnibase-installers
+          path: |
+            hosting-php/downloads/OmniBase-Setup.exe
+            hosting-php/downloads/OmniBase-macOS.zip
+            hosting-php/downloads/install-mac.sh
+            hosting-php/downloads/manifest.json
+
+      - name: Commit updated installers to main
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hosting-php/downloads/OmniBase-Setup.exe hosting-php/downloads/OmniBase-macOS.zip hosting-php/downloads/install-mac.sh hosting-php/downloads/manifest.json
+          $diff = git diff --cached --name-only
+          if ($diff) {
+            git commit -m "Rebuild desktop installers with latest app [skip ci]"
+            git push origin HEAD:main
+          } else {
+            Write-Host "No installer changes to commit."
+          }
