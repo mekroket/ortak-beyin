@@ -124,7 +124,6 @@
       navVault: 'Go to My Vault',
       heroStart: 'Start for Free',
       heroOpenVault: 'Open My Vault',
-      heroDownload: 'Download to Your Computer',
       submitLogin: 'Sign In',
       submitRegister: 'Create Free Account',
       authFailed: 'Something went wrong',
@@ -163,7 +162,6 @@
       navVault: 'Kasama Git',
       heroStart: 'Ücretsiz Başla',
       heroOpenVault: 'Kasamı Aç',
-      heroDownload: 'Bilgisayarına İndir',
       submitLogin: 'Giriş Yap',
       submitRegister: 'Ücretsiz Hesap Oluştur',
       authFailed: 'İşlem başarısız',
@@ -371,25 +369,26 @@
     if (s3d) s3d.innerHTML = txt.step3Html;
   }
 
+  // Both platform buttons are always shown; the visitor's own OS gets the
+  // primary style and comes first (Windows when the OS is unknown).
   function renderHeroDownload() {
     const pill = el('os-detected-pill');
-    const heroBtn = el('btn-hero-download');
-
-    if (detectedOs === 'mac' || detectedOs === 'windows') {
-      const cfg = OS_CONFIG[detectedOs];
-      const txt = osText(detectedOs);
-      if (pill) {
-        pill.textContent = txt.detectedBadge;
-        pill.classList.remove('hidden');
-      }
-      if (heroBtn) {
-        heroBtn.textContent = txt.heroLabel;
-        heroBtn.href = cfg.downloadUrl;
-        heroBtn.setAttribute('download', cfg.filename);
-      }
-    } else if (heroBtn) {
-      heroBtn.textContent = t('heroDownload');
+    if (pill && (detectedOs === 'mac' || detectedOs === 'windows')) {
+      pill.textContent = osText(detectedOs).detectedBadge;
+      pill.classList.remove('hidden');
     }
+
+    const primaryOs = detectedOs === 'mac' ? 'mac' : 'windows';
+    const container = el('btn-hero-dl-windows').parentElement;
+    ['windows', 'mac'].forEach((osKey) => {
+      const btn = el(`btn-hero-dl-${osKey}`);
+      const label = el(`btn-hero-dl-${osKey}-label`);
+      const isPrimary = osKey === primaryOs;
+      label.textContent = osText(osKey).heroLabel;
+      btn.classList.toggle('cta-light', isPrimary);
+      btn.classList.toggle('cta-outline', !isPrimary);
+      if (!isPrimary) container.appendChild(btn);
+    });
   }
 
   function initPlatformDetection() {
