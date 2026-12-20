@@ -12,7 +12,7 @@ main() {
   set -euo pipefail
 
   local APP_VERSION="1.0.0"
-  local ZIP_SHA256="d552bf54039b11bee446bfd9d885b9d755cdacf54aad0eebd2627eb28d5f8ef1"
+  local ZIP_SHA256="9644a0d845fa1b35b73135e6dd9ff1ea75046f0bf0f2fb3de404781ddfe9bfb4"
   local NODE_VERSION="v24.24.0"
   local SHA_ARM64="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
   local SHA_X64="584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
@@ -78,6 +78,20 @@ main() {
   mv "$app" "$dest/OmniBase.app"
   say "Installed: $dest/OmniBase.app / Kuruldu."
   say "Your notes are kept in ~/OmniBase / Notların ~/OmniBase klasöründe."
+
+  # Pin to the Dock. The app's own process ends once the window is open
+  # (the window belongs to Chrome or the browser), so macOS never offers
+  # "Keep in Dock" for OmniBase itself; add the tile here instead.
+  if [ -z "${OMNIBASE_NO_DOCK:-}" ] && command -v defaults >/dev/null 2>&1; then
+    local app_url
+    app_url="file://$(printf '%s' "$dest/OmniBase.app/" | sed 's/ /%20/g')"
+    if defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "OmniBase.app"; then
+      say "Already in the Dock. / Zaten Dock'ta."
+    elif defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$app_url</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>" 2>/dev/null; then
+      killall Dock >/dev/null 2>&1 || true
+      say "Added to the Dock. / Dock'a eklendi."
+    fi
+  fi
 
   # The app needs the official Node.js runtime. Fetch it here, where the
   # progress is visible, instead of silently on the app's first start.

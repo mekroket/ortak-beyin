@@ -309,6 +309,9 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       assert.ok(installSh.includes(`NODE_VERSION="${runtimePin.version}"`));
       assert.ok(installSh.includes(runtimePin.sha256['darwin-arm64.tar.gz']));
       assert.ok(installSh.includes('/api/health'));
+      // Pinned to the Dock once (the app process exits, so macOS never offers Keep in Dock), with an opt-out
+      assert.ok(installSh.includes('persistent-apps -array-add'));
+      assert.ok(installSh.includes('OMNIBASE_NO_DOCK'));
       assert.equal(manifest.platforms.mac.installCommand, 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash');
     }
   } finally {

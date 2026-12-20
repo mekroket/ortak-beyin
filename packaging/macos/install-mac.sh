@@ -79,6 +79,20 @@ main() {
   say "Installed: $dest/OmniBase.app / Kuruldu."
   say "Your notes are kept in ~/OmniBase / Notların ~/OmniBase klasöründe."
 
+  # Pin to the Dock. The app's own process ends once the window is open
+  # (the window belongs to Chrome or the browser), so macOS never offers
+  # "Keep in Dock" for OmniBase itself; add the tile here instead.
+  if [ -z "${OMNIBASE_NO_DOCK:-}" ] && command -v defaults >/dev/null 2>&1; then
+    local app_url
+    app_url="file://$(printf '%s' "$dest/OmniBase.app/" | sed 's/ /%20/g')"
+    if defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "OmniBase.app"; then
+      say "Already in the Dock. / Zaten Dock'ta."
+    elif defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$app_url</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>" 2>/dev/null; then
+      killall Dock >/dev/null 2>&1 || true
+      say "Added to the Dock. / Dock'a eklendi."
+    fi
+  fi
+
   # The app needs the official Node.js runtime. Fetch it here, where the
   # progress is visible, instead of silently on the app's first start.
   local support="$HOME/Library/Application Support/OmniBase/runtime"
