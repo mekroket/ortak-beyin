@@ -15,6 +15,8 @@ function buildOmnibaseMcpServerEntry({ rootDir = ROOT, port = process.env.OMNIBA
     env: {
       OMNIBASE_ROOT: resolvedRoot,
       OMNIBASE_PORT: String(port || 3847),
+      // The installed app keeps notes outside the app folder; MCP servers must use the same place.
+      ...(process.env.OMNIBASE_DATA_HOME ? { OMNIBASE_DATA_HOME: path.resolve(process.env.OMNIBASE_DATA_HOME) } : {}),
     },
   };
 }

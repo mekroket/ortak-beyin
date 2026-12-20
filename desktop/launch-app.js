@@ -11,7 +11,8 @@ const { syncLocalPluginConfigs } = require('./setup-plugins');
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 3847);
 const APP_URL = `http://127.0.0.1:${PORT}`;
-const PROFILE_DIR = path.join(ROOT, 'data', 'desktop-profile');
+const DATA_ROOT = process.env.OMNIBASE_DATA_HOME ? path.resolve(process.env.OMNIBASE_DATA_HOME) : ROOT;
+const PROFILE_DIR = path.join(DATA_ROOT, 'data', 'desktop-profile');
 
 function checkHealth(appUrl = APP_URL) {
   return new Promise((resolve) => {

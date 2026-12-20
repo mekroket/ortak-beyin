@@ -113,12 +113,16 @@ function sha256(str) {
 
 class BrainEngine {
   /**
-   * @param {{ rootDir: string, seedDefaults?: boolean }} options
+   * @param {{ rootDir: string, dataRoot?: string, seedDefaults?: boolean }} options
+   *   rootDir: where the app's code lives.
+   *   dataRoot: where vault/ and data/ live. Defaults to OMNIBASE_DATA_HOME (set by the
+   *   installed Windows/macOS app, e.g. ~/OmniBase) or else rootDir (zip/git checkouts).
    */
-  constructor({ rootDir, seedDefaults = true }) {
+  constructor({ rootDir, dataRoot, seedDefaults = true }) {
     this.rootDir = path.resolve(rootDir);
-    this.vaultDir = path.join(this.rootDir, 'vault');
-    this.dataDir = path.join(this.rootDir, 'data');
+    this.dataRoot = path.resolve(dataRoot || process.env.OMNIBASE_DATA_HOME || this.rootDir);
+    this.vaultDir = path.join(this.dataRoot, 'vault');
+    this.dataDir = path.join(this.dataRoot, 'data');
     this.dbPath = path.join(this.dataDir, 'brain.sqlite');
     this.seedDefaults = seedDefaults;
     this.events = new EventEmitter();

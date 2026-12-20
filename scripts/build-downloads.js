@@ -3,18 +3,25 @@
 /**
  * Zero-dependency platform package builder for OmniBase.
  * Generates:
- *  - hosting-php/downloads/OmniBase-Windows.zip
- *  - hosting-php/downloads/OmniBase-macOS.zip
+ *  - hosting-php/downloads/OmniBase-Setup.exe  (Windows installer; built with the
+ *    IExpress tool that ships with Windows, so this step runs on Windows only)
+ *  - hosting-php/downloads/OmniBase-macOS.zip  (contains OmniBase.app)
  *  - hosting-php/downloads/manifest.json
  *
+ * Neither package carries Node.js: on install (Windows) or first launch (macOS)
+ * the official runtime is downloaded from nodejs.org and checked against the
+ * SHA-256 pinned in packaging/node-runtime.json.
+ *
  * Preserves POSIX executable bits (0755) inside the ZIP central directory so
- * macOS Finder Archive Utility and unzip keep .command launchers executable.
+ * macOS Archive Utility keeps the app launcher executable.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT, 'hosting-php', 'downloads');
@@ -145,75 +152,6 @@ const SHARED_DESKTOP_FILES = [
   'desktop/setup-plugins.js',
 ];
 
-const WINDOWS_EXTRA_FILES = [
-  'Baslat-Ortak-Beyin.bat',
-  'Ortak-Beyin.vbs',
-  'Arka-Plani-Otomatik-Baslat.bat',
-  'desktop/start-server.vbs',
-  'desktop/app.ico',
-];
-
-const MAC_EXTRA_FILES = [
-  'Baslat-Ortak-Beyin.command',
-  'Arka-Plani-Otomatik-Baslat-Mac.command',
-];
-
-const WINDOWS_README = [
-  '====================================================================',
-  '  OmniBase — Windows Kurulum ve Baslatma Rehberi',
-  '====================================================================',
-  '',
-  'Gereksinim: Node.js 22.13+ (onerilen: 24 LTS) — https://nodejs.org/',
-  '(Ek npm paketi kurulumu gerekmez, %100 sifir bagimlilikla calisir.)',
-  '',
-  '1. BASLATMA:',
-  '   - Bu klasordeki "Baslat-Ortak-Beyin.bat" dosyasina cift tiklayin.',
-  '   - OmniBase masaustu penceresi (http://127.0.0.1:3847) otomatik acilir.',
-  '',
-  '2. WINDOWS ACILISINDA OTOMATIK BASLATMA (OPSIYONEL):',
-  '   - "Arka-Plani-Otomatik-Baslat.bat" dosyasina bir kez cift tiklayin.',
-  '',
-  '3. BULUT YEDEKLEME & MOBIL ERISIM:',
-  '   - Uygulamada "Baglanti" sekmesine girin.',
-  '   - "Google ile Hesabini Bagla (omnibase.com.tr)" butonuna basin.',
-  '',
-  '4. TARAYICI EKLENTISI (ChatGPT / Gemini / Claude):',
-  '   - Chrome/Edge uzerinde chrome://extensions acin.',
-  '   - Gelistirici Modu -> Paketlenmemis oge yukle -> "extension" klasorunu secin.',
-  '',
-].join('\r\n');
-
-const MAC_README = [
-  '====================================================================',
-  '  OmniBase — macOS Kurulum ve Baslatma Rehberi',
-  '====================================================================',
-  '',
-  'Gereksinim: Node.js 22.13+ (onerilen: 24 LTS) — https://nodejs.org/',
-  '(Homebrew varsa: brew install node)',
-  '',
-  '1. BASLATMA:',
-  '   - Bu klasordeki "Baslat-Ortak-Beyin.command" dosyasina cift tiklayin.',
-  '   - Ilk acilista macOS guvenlik uyarisi cikarsa:',
-  '     Dosyaya SAG TIK -> "Ac" (Open) secenegini kullanin.',
-  '   - OmniBase masaustu penceresi (http://127.0.0.1:3847) otomatik acilir.',
-  '',
-  '2. MAC ACILISINDA OTOMATIK BASLATMA (OPSIYONEL):',
-  '   - "Arka-Plani-Otomatik-Baslat-Mac.command" dosyasina bir kez cift tiklayin.',
-  '   - Kaldirmak icin ayni dosyayi tekrar calistirip [2] secenegini secin.',
-  '',
-  '3. TERMINALDEN CALISTIRMAK ISTERSENIZ:',
-  '   - cd <bu-klasor> && npm start',
-  '',
-  '4. BULUT YEDEKLEME & MOBIL ERISIM:',
-  '   - Uygulamada "Baglanti" sekmesine girin.',
-  '   - "Google ile Hesabini Bagla (omnibase.com.tr)" butonuna basin.',
-  '',
-  '5. TARAYICI EKLENTISI (ChatGPT / Gemini / Claude):',
-  '   - Chrome/Edge/Brave uzerinde chrome://extensions acin.',
-  '   - Gelistirici Modu -> Paketlenmemis oge yukle -> "extension" klasorunu secin.',
-  '',
-].join('\n');
-
 function walkFiles(baseDir, relDir, out) {
   const absDir = path.join(baseDir, relDir);
   if (!fs.existsSync(absDir)) return;
@@ -229,20 +167,19 @@ function walkFiles(baseDir, relDir, out) {
   }
 }
 
-function collectEntries(rootDir, prefix, platform) {
-  const relFiles = [...SHARED_FILES, ...SHARED_DESKTOP_FILES];
+/**
+ * Collects the app's own files (server, UI, plugins, extension).
+ * @param {string} rootDir
+ * @returns {Array<{ rel: string, data: Buffer, mode: number, mtime: Date }>}
+ */
+function collectAppFiles(rootDir) {
+  const relFiles = [...SHARED_FILES, ...SHARED_DESKTOP_FILES, 'desktop/app.ico'];
   for (const dir of SHARED_DIRS) {
     walkFiles(rootDir, dir, relFiles);
   }
-  if (platform === 'windows') {
-    relFiles.push(...WINDOWS_EXTRA_FILES);
-  } else {
-    relFiles.push(...MAC_EXTRA_FILES);
-  }
 
   const seen = new Set();
-  const entries = [];
-
+  const files = [];
   for (const rel of relFiles) {
     const normalized = rel.replace(/\\/g, '/');
     if (seen.has(normalized)) continue;
@@ -255,7 +192,7 @@ function collectEntries(rootDir, prefix, platform) {
     const stat = fs.statSync(abs);
     let data = fs.readFileSync(abs);
     if (normalized === 'antigravity-plugin/omnibase/mcp_config.json') {
-      // Always package portable placeholder template so machine-specific paths never leak into release ZIPs
+      // Always package portable placeholder template so machine-specific paths never leak into release packages
       const portableMcp = {
         mcpServers: {
           omnibase: {
@@ -271,66 +208,205 @@ function collectEntries(rootDir, prefix, platform) {
     }
     const isExecutable = normalized.endsWith('.command') || normalized.endsWith('.sh');
     if (isExecutable) {
-      // Ensure Unix LF line endings for macOS shell launchers
       data = Buffer.from(data.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
     }
-    const mode = isExecutable ? 0o100755 : 0o100644;
-    entries.push({
-      name: `${prefix}/${normalized}`,
-      data,
-      mode,
-      mtime: stat.mtime,
-    });
+    files.push({ rel: normalized, data, mode: isExecutable ? 0o100755 : 0o100644, mtime: stat.mtime });
   }
+  return files;
+}
 
-  entries.push({
-    name: `${prefix}/${platform === 'windows' ? 'KURULUM-WINDOWS.txt' : 'KURULUM-MACOS.txt'}`,
-    data: Buffer.from(platform === 'windows' ? WINDOWS_README : MAC_README, 'utf8'),
-    mode: 0o100644,
-    mtime: new Date(),
-  });
+function loadRuntimePin(rootDir) {
+  const pin = JSON.parse(fs.readFileSync(path.join(rootDir, 'packaging', 'node-runtime.json'), 'utf8'));
+  for (const key of ['win-x64.zip', 'win-arm64.zip', 'darwin-arm64.tar.gz', 'darwin-x64.tar.gz']) {
+    if (!/^[0-9a-f]{64}$/.test(pin.sha256[key] || '')) throw new Error(`packaging/node-runtime.json: missing sha256 for ${key}`);
+  }
+  if (!/^v\d+\.\d+\.\d+$/.test(pin.version)) throw new Error('packaging/node-runtime.json: bad version');
+  return pin;
+}
 
+function fillTemplate(text, values) {
+  let out = text;
+  for (const [key, value] of Object.entries(values)) {
+    out = out.split(`__${key}__`).join(value);
+  }
+  const left = out.match(/__[A-Z0-9_]+__/);
+  if (left) throw new Error(`Template value missing: ${left[0]}`);
+  return out;
+}
+
+function readTemplate(rootDir, rel, values, { crlf = false } = {}) {
+  let text = fillTemplate(fs.readFileSync(path.join(rootDir, rel), 'utf8').replace(/\r\n/g, '\n'), values);
+  if (crlf) text = text.replace(/\n/g, '\r\n');
+  return Buffer.from(text, 'utf8');
+}
+
+/**
+ * Entries of OmniBase-macOS.zip: a single OmniBase.app bundle.
+ */
+function buildMacEntries(rootDir, appFiles, pin, appVersion) {
+  const values = {
+    APP_VERSION: appVersion,
+    NODE_VERSION: pin.version,
+    SHA_DARWIN_ARM64: pin.sha256['darwin-arm64.tar.gz'],
+    SHA_DARWIN_X64: pin.sha256['darwin-x64.tar.gz'],
+  };
+  const now = new Date();
+  const base = 'OmniBase.app/Contents';
+  const icnsPath = path.join(os.tmpdir(), `omnibase-icon-${process.pid}.icns`);
+  require('../desktop/build-icon').buildIcnsFile(icnsPath);
+  const icns = fs.readFileSync(icnsPath);
+  fs.rmSync(icnsPath, { force: true });
+
+  const entries = [
+    { name: `${base}/Info.plist`, data: readTemplate(rootDir, 'packaging/macos/Info.plist', values), mode: 0o100644, mtime: now },
+    { name: `${base}/MacOS/OmniBase`, data: readTemplate(rootDir, 'packaging/macos/launcher.sh', values), mode: 0o100755, mtime: now },
+    { name: `${base}/PkgInfo`, data: Buffer.from('APPL????', 'ascii'), mode: 0o100644, mtime: now },
+    { name: `${base}/Resources/OmniBase.icns`, data: icns, mode: 0o100644, mtime: now },
+  ];
+  for (const f of appFiles) {
+    entries.push({ name: `${base}/Resources/app/${f.rel}`, data: f.data, mode: f.mode, mtime: f.mtime });
+  }
   return entries;
+}
+
+/**
+ * Builds OmniBase-Setup.exe with IExpress (C:\Windows\System32\iexpress.exe).
+ * The exe unpacks install.ps1 + app.zip to a temp folder and runs the installer.
+ */
+function buildWindowsSetup(rootDir, appFiles, pin, appVersion, outPath) {
+  const iexpress = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'iexpress.exe');
+  if (process.platform !== 'win32' || !fs.existsSync(iexpress)) {
+    return null;
+  }
+  const values = {
+    APP_VERSION: appVersion,
+    NODE_VERSION: pin.version,
+    SHA_WIN_X64: pin.sha256['win-x64.zip'],
+    SHA_WIN_ARM64: pin.sha256['win-arm64.zip'],
+  };
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-setup-'));
+  try {
+    const now = new Date();
+    const payload = appFiles.map((f) => ({ name: f.rel, data: f.data, mode: f.mode, mtime: f.mtime }));
+    payload.push(
+      { name: 'packaging-windows/OmniBase.vbs', data: readTemplate(rootDir, 'packaging/windows/OmniBase.vbs', values, { crlf: true }), mode: 0o100644, mtime: now },
+      { name: 'packaging-windows/uninstall.ps1', data: readTemplate(rootDir, 'packaging/windows/uninstall.ps1', values, { crlf: true }), mode: 0o100644, mtime: now },
+    );
+    fs.writeFileSync(path.join(stage, 'app.zip'), createZipBuffer(payload));
+    fs.writeFileSync(path.join(stage, 'install.ps1'), readTemplate(rootDir, 'packaging/windows/install.ps1', values, { crlf: true }));
+    fs.writeFileSync(path.join(stage, 'setup.cmd'), readTemplate(rootDir, 'packaging/windows/setup.cmd', values, { crlf: true }));
+
+    const target = path.join(stage, 'OmniBase-Setup.exe');
+    const sed = [
+      '[Version]',
+      'Class=IEXPRESS',
+      'SEDVersion=3',
+      '[Options]',
+      'PackagePurpose=InstallApp',
+      'ShowInstallProgramWindow=0',
+      'HideExtractAnimation=1',
+      'UseLongFileName=1',
+      'InsideCompressed=0',
+      'CAB_FixedSize=0',
+      'CAB_ResvCodeSigning=0',
+      'RebootMode=N',
+      'InstallPrompt=%InstallPrompt%',
+      'DisplayLicense=%DisplayLicense%',
+      'FinishMessage=%FinishMessage%',
+      'TargetName=%TargetName%',
+      'FriendlyName=%FriendlyName%',
+      'AppLaunched=%AppLaunched%',
+      'PostInstallCmd=%PostInstallCmd%',
+      'AdminQuietInstCmd=%AdminQuietInstCmd%',
+      'UserQuietInstCmd=%UserQuietInstCmd%',
+      'SourceFiles=SourceFiles',
+      '[Strings]',
+      'InstallPrompt=',
+      'DisplayLicense=',
+      'FinishMessage=',
+      `TargetName=${target}`,
+      'FriendlyName=OmniBase Setup',
+      'AppLaunched=cmd.exe /c setup.cmd',
+      'PostInstallCmd=<None>',
+      'AdminQuietInstCmd=',
+      'UserQuietInstCmd=',
+      'FILE0="install.ps1"',
+      'FILE1="setup.cmd"',
+      'FILE2="app.zip"',
+      '[SourceFiles]',
+      `SourceFiles0=${stage}\\`,
+      '[SourceFiles0]',
+      '%FILE0%=',
+      '%FILE1%=',
+      '%FILE2%=',
+      '',
+    ].join('\r\n');
+    const sedPath = path.join(stage, 'setup.sed');
+    fs.writeFileSync(sedPath, sed, 'latin1');
+    execFileSync(iexpress, ['/N', '/Q', sedPath], { stdio: 'ignore', windowsHide: true });
+    if (!fs.existsSync(target)) throw new Error('IExpress did not produce OmniBase-Setup.exe');
+    fs.copyFileSync(target, outPath);
+    return fs.readFileSync(outPath);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+function describe(buf, filename, downloadPath, extra = {}) {
+  return {
+    filename,
+    bytes: buf.length,
+    sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+    downloadPath,
+    ...extra,
+  };
 }
 
 function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const appVersion = pkg.version || '1.0.0';
+  const pin = loadRuntimePin(rootDir);
   fs.mkdirSync(outputDir, { recursive: true });
 
-  const specs = [
-    { key: 'windows', prefix: 'OmniBase-Windows', filename: 'OmniBase-Windows.zip', downloadPath: '/indir/windows' },
-    { key: 'mac', prefix: 'OmniBase-macOS', filename: 'OmniBase-macOS.zip', downloadPath: '/indir/mac' },
-  ];
+  const appFiles = collectAppFiles(rootDir);
+  const manifestPath = path.join(outputDir, 'manifest.json');
+  const previous = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
 
   const manifest = {
-    version: pkg.version || '1.0.0',
+    version: appVersion,
     builtAt: new Date().toISOString(),
+    nodeRuntime: pin.version,
     platforms: {},
   };
 
-  for (const spec of specs) {
-    const entries = collectEntries(rootDir, spec.prefix, spec.key);
-    const zipBuf = createZipBuffer(entries);
-    const outPath = path.join(outputDir, spec.filename);
-    fs.writeFileSync(outPath, zipBuf);
-    const sha256 = crypto.createHash('sha256').update(zipBuf).digest('hex');
+  const macBuf = createZipBuffer(buildMacEntries(rootDir, appFiles, pin, appVersion));
+  fs.writeFileSync(path.join(outputDir, 'OmniBase-macOS.zip'), macBuf);
+  manifest.platforms.mac = describe(macBuf, 'OmniBase-macOS.zip', '/indir/mac', { kind: 'app' });
 
-    manifest.platforms[spec.key] = {
-      filename: spec.filename,
-      bytes: zipBuf.length,
-      fileCount: entries.length,
-      sha256,
-      downloadPath: spec.downloadPath,
-    };
+  const exePath = path.join(outputDir, 'OmniBase-Setup.exe');
+  const exeBuf = buildWindowsSetup(rootDir, appFiles, pin, appVersion, exePath);
+  if (exeBuf) {
+    manifest.platforms.windows = describe(exeBuf, 'OmniBase-Setup.exe', '/indir/windows', { kind: 'installer' });
+  } else if (previous && previous.platforms && previous.platforms.windows && fs.existsSync(exePath)) {
+    // Not on Windows: keep the installer that is already there.
+    manifest.platforms.windows = previous.platforms.windows;
+    process.stderr.write('Windows kurulum dosyasi yalnizca Windows uzerinde derlenebilir; mevcut OmniBase-Setup.exe korundu.\n');
+  } else {
+    throw new Error('OmniBase-Setup.exe yalnizca Windows uzerinde (IExpress ile) derlenebilir.');
   }
 
-  fs.writeFileSync(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  // Old portable zip is replaced by the installer.
+  fs.rmSync(path.join(outputDir, 'OmniBase-Windows.zip'), { force: true });
+
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   return manifest;
 }
 
 module.exports = {
   crc32,
   createZipBuffer,
+  collectAppFiles,
+  buildMacEntries,
   buildDownloads,
 };
 
@@ -338,6 +414,6 @@ if (require.main === module) {
   const manifest = buildDownloads();
   for (const [key, info] of Object.entries(manifest.platforms)) {
     const kb = Math.round(info.bytes / 1024);
-    process.stdout.write(`[${key}] ${info.filename} -> ${kb} KB (${info.fileCount} dosya, sha256:${info.sha256.slice(0, 12)})\n`);
+    process.stdout.write(`[${key}] ${info.filename} -> ${kb} KB (sha256:${info.sha256.slice(0, 12)})\n`);
   }
 }

@@ -133,27 +133,27 @@
       os: {
         windows: {
           heroLabel: 'Download for Windows',
-          buttonLabel: 'Download for Windows (.zip)',
-          altLabel: 'Download for macOS (.zip)',
+          buttonLabel: 'Download for Windows',
+          altLabel: 'Download for macOS',
           detectedBadge: 'Windows detected',
-          step1Title: 'Download & Double-Click to Launch',
-          step1Html: 'Extract <code>OmniBase-Windows.zip</code> and double-click <code>Baslat-Ortak-Beyin.bat</code>; the desktop window at <code>http://127.0.0.1:3847</code> opens instantly.',
+          step1Title: 'Download & Install',
+          step1Html: 'Run <code>OmniBase-Setup.exe</code>. It installs OmniBase without admin rights or a separate Node.js, adds a desktop shortcut and opens the app. If Windows shows <strong>Windows protected your PC</strong>, click <strong>More info</strong> &rarr; <strong>Run anyway</strong>.',
           step2Title: 'Sign In to Your Account',
           step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
-          step3Title: 'Pair & Auto-Start',
-          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>. Optionally use <code>Arka-Plani-Otomatik-Baslat.bat</code> to run it automatically at Windows startup.',
+          step3Title: 'Pair with One Click via Google',
+          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>.',
         },
         mac: {
           heroLabel: 'Download for macOS',
-          buttonLabel: 'Download for macOS (.zip)',
-          altLabel: 'Download for Windows (.zip)',
+          buttonLabel: 'Download for macOS',
+          altLabel: 'Download for Windows',
           detectedBadge: 'macOS detected',
-          step1Title: 'Download & Double-Click to Launch',
-          step1Html: 'Open <code>OmniBase-macOS.zip</code> and double-click <code>Baslat-Ortak-Beyin.command</code> (on first launch, right-click &rarr; <strong>Open</strong>; requires Node.js 22.13+).',
+          step1Title: 'Download & Open',
+          step1Html: 'Open <code>OmniBase-macOS.zip</code> and drag <strong>OmniBase</strong> into <strong>Applications</strong>. If macOS blocks the first open, go to <strong>System Settings &rarr; Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>. The first launch downloads Node.js (about 50 MB) automatically.',
           step2Title: 'Sign In to Your Account',
           step2Html: 'Create your personal vault at <code>omnibase.com.tr</code> with Google or email.',
-          step3Title: 'Pair & Start at Mac Login',
-          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>. Optionally use <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> to start it in the background when your Mac starts up.',
+          step3Title: 'Pair with One Click via Google',
+          step3Html: 'In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>.',
         },
       },
     },
@@ -171,27 +171,27 @@
       os: {
         windows: {
           heroLabel: 'Windows için İndir',
-          buttonLabel: 'Windows için İndir (.zip)',
-          altLabel: 'macOS için İndir (.zip)',
+          buttonLabel: 'Windows için İndir',
+          altLabel: 'macOS için İndir',
           detectedBadge: 'Windows algılandı',
-          step1Title: 'İndir & Çift Tıkla Başlat',
-          step1Html: '<code>OmniBase-Windows.zip</code> paketini çıkar ve <code>Baslat-Ortak-Beyin.bat</code> dosyasına çift tıkla; <code>http://127.0.0.1:3847</code> masaüstü penceresi anında açılır.',
+          step1Title: 'İndir & Kur',
+          step1Html: '<code>OmniBase-Setup.exe</code> dosyasını çalıştır. Yönetici izni ya da ayrıca Node.js gerekmeden kurulur, masaüstüne kısayol ekler ve uygulamayı açar. Windows <strong>Bilgisayarınız Windows tarafından korundu</strong> derse <strong>Ek bilgi</strong> &rarr; <strong>Yine de çalıştır</strong>’a tıkla.',
           step2Title: 'Hesabına Giriş Yap',
           step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
-          step3Title: 'Eşleştir & Otomatik Başlat',
-          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat.bat</code> ile Windows açılışında otomatik çalıştır.',
+          step3Title: 'Google ile Tek Tıkla Eşleştir',
+          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas.',
         },
         mac: {
           heroLabel: 'macOS için İndir',
-          buttonLabel: 'macOS için İndir (.zip)',
-          altLabel: 'Windows için İndir (.zip)',
+          buttonLabel: 'macOS için İndir',
+          altLabel: 'Windows için İndir',
           detectedBadge: 'macOS algılandı',
-          step1Title: 'İndir & Çift Tıkla Başlat',
-          step1Html: '<code>OmniBase-macOS.zip</code> paketini aç ve <code>Baslat-Ortak-Beyin.command</code> dosyasına çift tıkla (ilk açılışta sağ tık &rarr; <strong>Aç</strong>; Node.js 22.13+ gerekir).',
+          step1Title: 'İndir & Aç',
+          step1Html: '<code>OmniBase-macOS.zip</code> dosyasını aç ve <strong>OmniBase</strong>’i <strong>Uygulamalar</strong> klasörüne sürükle. macOS ilk açılışı engellerse <strong>Sistem Ayarları &rarr; Gizlilik ve Güvenlik</strong> bölümünden <strong>Yine de Aç</strong>’a tıkla. İlk açılışta Node.js (yaklaşık 50 MB) otomatik indirilir.',
           step2Title: 'Hesabına Giriş Yap',
           step2Html: '<code>omnibase.com.tr</code> üzerinden Google veya e-posta ile kişisel kasanı oluştur.',
-          step3Title: 'Eşleştir & Mac Açılışında Başlat',
-          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas. İstersen <code>Arka-Plani-Otomatik-Baslat-Mac.command</code> ile Mac açılışında arka planda başlat.',
+          step3Title: 'Google ile Tek Tıkla Eşleştir',
+          step3Html: 'Uygulamada <strong>Bağlantı</strong> sekmesinden <strong>Google ile Hesabını Bağla</strong> butonuna bas.',
         },
       },
     },
@@ -279,13 +279,15 @@
     windows: {
       key: 'windows',
       altKey: 'mac',
-      filename: 'OmniBase-Windows.zip',
+      filename: 'OmniBase-Setup.exe',
+      requirement: 'Windows 10/11',
       downloadUrl: '/indir/windows',
     },
     mac: {
       key: 'mac',
       altKey: 'windows',
       filename: 'OmniBase-macOS.zip',
+      requirement: 'macOS 13.5+',
       downloadUrl: '/indir/mac',
     },
   };
@@ -351,7 +353,7 @@
       const sizeText = mInfo ? formatBytes(mInfo.bytes) : '';
       const parts = [cfg.filename];
       if (sizeText) parts.push(sizeText);
-      parts.push('Node.js 22.13+');
+      parts.push(cfg.requirement);
       metaEl.textContent = parts.join(' · ');
     }
 

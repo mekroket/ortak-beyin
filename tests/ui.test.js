@@ -260,22 +260,43 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
   assert.ok(landingHtml.includes('/indir/windows'));
   assert.ok(landingHtml.includes('/indir/mac'));
 
-  // Build download packages into a temp dir and verify both zips
-  const { buildDownloads } = require('../scripts/build-downloads');
+  // Build download packages into a temp dir: Windows installer (on Windows) + macOS app bundle
+  const { buildDownloads, collectAppFiles, buildMacEntries } = require('../scripts/build-downloads');
+  const pin = JSON.parse(fs.readFileSync(path.join(ROOT, 'packaging', 'node-runtime.json'), 'utf8'));
+  assert.match(pin.version, /^v\d+\.\d+\.\d+$/);
+  for (const v of Object.values(pin.sha256)) assert.match(v, /^[0-9a-f]{64}$/);
+
+  // macOS bundle layout, executable launcher, pinned runtime and no template leftovers
+  const macEntries = buildMacEntries(ROOT, collectAppFiles(ROOT), pin, '1.0.0');
+  const byName = new Map(macEntries.map((e) => [e.name, e]));
+  const launcher = byName.get('OmniBase.app/Contents/MacOS/OmniBase');
+  assert.ok(launcher, 'macOS launcher missing');
+  assert.equal(launcher.mode, 0o100755);
+  const launcherText = launcher.data.toString('utf8');
+  assert.ok(launcherText.startsWith('#!/bin/bash\n'));
+  assert.equal(launcherText.includes('\r'), false);
+  assert.ok(launcherText.includes(`NODE_VERSION="${pin.version}"`));
+  assert.ok(launcherText.includes(pin.sha256['darwin-arm64.tar.gz']));
+  assert.equal(/__[A-Z0-9_]+__/.test(launcherText), false);
+  assert.ok(byName.get('OmniBase.app/Contents/Info.plist').data.toString('utf8').includes('<string>OmniBase</string>'));
+  assert.ok(byName.has('OmniBase.app/Contents/Resources/OmniBase.icns'));
+  assert.ok(byName.has('OmniBase.app/Contents/Resources/app/server/index.js'));
+  assert.ok(byName.has('OmniBase.app/Contents/Resources/app/desktop/launch-app.js'));
+  assert.equal([...byName.keys()].some((n) => /\/(data|vault)\//.test(n)), false, 'no user data in the app bundle');
+
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-dl-test-'));
   try {
-    const manifest = buildDownloads({ rootDir: ROOT, outputDir: tmpOut });
-    assert.ok(manifest.platforms.windows.bytes > 10000);
-    assert.ok(manifest.platforms.mac.bytes > 10000);
-    assert.ok(fs.existsSync(path.join(tmpOut, 'OmniBase-Windows.zip')));
-    assert.ok(fs.existsSync(path.join(tmpOut, 'OmniBase-macOS.zip')));
-    assert.ok(fs.existsSync(path.join(tmpOut, 'manifest.json')));
-
-    // Verify PKZIP magic bytes
-    const winHead = fs.readFileSync(path.join(tmpOut, 'OmniBase-Windows.zip')).subarray(0, 4);
-    const macHead = fs.readFileSync(path.join(tmpOut, 'OmniBase-macOS.zip')).subarray(0, 4);
-    assert.equal(winHead.toString('hex'), '504b0304');
-    assert.equal(macHead.toString('hex'), '504b0304');
+    if (process.platform === 'win32') {
+      const manifest = buildDownloads({ rootDir: ROOT, outputDir: tmpOut });
+      assert.equal(manifest.nodeRuntime, pin.version);
+      assert.ok(manifest.platforms.windows.bytes > 10000);
+      assert.ok(manifest.platforms.mac.bytes > 10000);
+      assert.ok(fs.existsSync(path.join(tmpOut, 'manifest.json')));
+      // PE ("MZ") and PKZIP magic bytes
+      assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-Setup.exe')).subarray(0, 2).toString('latin1'), 'MZ');
+      assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-macOS.zip')).subarray(0, 4).toString('hex'), '504b0304');
+      assert.equal(fs.existsSync(path.join(tmpOut, 'OmniBase-Windows.zip')), false);
+    }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }

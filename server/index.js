@@ -471,6 +471,7 @@ function createBrainServer(brain, options = {}) {
           env: {
             OMNIBASE_ROOT: rootDir,
             OMNIBASE_PORT: String(port),
+            ...(brain.dataRoot !== rootDir ? { OMNIBASE_DATA_HOME: brain.dataRoot } : {}),
           },
         };
         return sendJson(res, 200, {

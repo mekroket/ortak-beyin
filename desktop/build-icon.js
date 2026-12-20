@@ -143,6 +143,27 @@ function buildIcoFile(outPath) {
   fs.writeFileSync(outPath, Buffer.concat([header, ...dirEntries, ...pngs.map((p) => p.data)]));
 }
 
+/**
+ * Writes a macOS .icns icon (PNG-based entries, macOS 10.7+).
+ * @param {string} outPath
+ */
+function buildIcnsFile(outPath) {
+  const types = [['icp4', 16], ['icp5', 32], ['icp6', 64], ['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024]];
+  const chunks = types.map(([type, size]) => {
+    const png = makePng(size, drawAppIconPixel);
+    const head = Buffer.alloc(8);
+    head.write(type, 0, 'ascii');
+    head.writeUInt32BE(png.length + 8, 4);
+    return Buffer.concat([head, png]);
+  });
+  const body = Buffer.concat(chunks);
+  const header = Buffer.alloc(8);
+  header.write('icns', 0, 'ascii');
+  header.writeUInt32BE(body.length + 8, 4);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, Buffer.concat([header, body]));
+}
+
 function buildAllAssets(rootDir) {
   const icoPath = path.join(rootDir, 'desktop', 'app.ico');
   const pubDir = path.join(rootDir, 'public');
@@ -159,4 +180,4 @@ if (require.main === module) {
   console.log('Generated ICO and PNG icons cleanly.');
 }
 
-module.exports = { buildIcoFile, buildAllAssets };
+module.exports = { buildIcoFile, buildIcnsFile, buildAllAssets };

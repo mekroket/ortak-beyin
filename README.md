@@ -10,6 +10,16 @@ ChatGPT (Free), Gemini (Pro), Claude (Pro), **Claude Code** ve **Antigravity** i
 - **MCP Sunucusu (Stdio & HTTP):** 12 araç (`brain_*` ve `code_*`) ile Claude Code, Claude Desktop ve Antigravity doğrudan OmniBase'e bağlanır.
 
 ## Hızlı Başlangıç (Windows & macOS)
+
+### Uygulama olarak kurulum (önerilen)
+[omnibase.com.tr](https://omnibase.com.tr) üzerinden indirin; ayrıca Node.js kurmanız gerekmez.
+
+- **Windows:** `OmniBase-Setup.exe` dosyasını çalıştırın. Yönetici izni istemez; uygulamayı `%LOCALAPPDATA%\Programs\OmniBase` klasörüne kurar, Başlat menüsüne ve masaüstüne kısayol ekler. Kaldırmak için: Ayarlar → Uygulamalar → OmniBase → Kaldır.
+- **macOS:** `OmniBase-macOS.zip` içindeki `OmniBase.app` uygulamasını Uygulamalar klasörüne sürükleyin. İlk açılışta macOS engellerse: Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç.
+- Kurulumda (Windows) veya ilk açılışta (macOS) resmi Node.js çalışma ortamı nodejs.org'dan bir kez indirilir ve `packaging/node-runtime.json` içindeki SHA-256 değeriyle doğrulanır.
+- Notlar ve veritabanı uygulama klasöründe değil, kullanıcı klasöründe tutulur: `%USERPROFILE%\OmniBase` (Windows), `~/OmniBase` (macOS). Uygulamayı güncellemek veya kaldırmak notlara dokunmaz.
+
+### Kaynak koddan çalıştırma
 Node.js 22.13+ (önerilen: 24 LTS, yerleşik `node:sqlite` ile ek paket kurulumu gerekmez):
 
 - **macOS:** `Baslat-Ortak-Beyin.command` dosyasına çift tıklayın (ilk açılışta sağ tık → Aç). Otomatik arka plan başlatma için `Arka-Plani-Otomatik-Baslat-Mac.command` kullanın.
@@ -28,7 +38,7 @@ Uygulama adresi: `http://127.0.0.1:3847`
 ```bash
 npm run build:downloads
 ```
-`hosting-php/downloads/` içine `OmniBase-Windows.zip`, `OmniBase-macOS.zip` ve `manifest.json` üretir.
+`hosting-php/downloads/` içine `OmniBase-Setup.exe` (Windows kurulum dosyası), `OmniBase-macOS.zip` (`OmniBase.app`) ve `manifest.json` üretir. Kurulum dosyası Windows'un yerleşik IExpress aracıyla derlendiği için bu komut Windows'ta çalıştırılmalıdır; başka bir sistemde mevcut `OmniBase-Setup.exe` korunur. Node.js sürümünü güncellemek için `packaging/node-runtime.json` dosyasındaki sürümü ve SHA-256 değerlerini `https://nodejs.org/dist/<sürüm>/SHASUMS256.txt` dosyasından alın.
 
 ### Testleri Çalıştırma
 ```bash

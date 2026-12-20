@@ -26,8 +26,8 @@ $earlyMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($earlyRoute === 'download' && ($earlyMethod === 'GET' || $earlyMethod === 'HEAD')) {
     $rawPlatform = strtolower(trim((string) ($_GET['platform'] ?? $_GET['os'] ?? '')));
     $downloadMap = [
-        'windows' => 'OmniBase-Windows.zip',
-        'win'     => 'OmniBase-Windows.zip',
+        'windows' => 'OmniBase-Setup.exe',
+        'win'     => 'OmniBase-Setup.exe',
         'mac'     => 'OmniBase-macOS.zip',
         'macos'   => 'OmniBase-macOS.zip',
         'darwin'  => 'OmniBase-macOS.zip',
@@ -47,8 +47,10 @@ if ($earlyRoute === 'download' && ($earlyMethod === 'GET' || $earlyMethod === 'H
         exit;
     }
     $size = filesize($filePath);
-    header('Content-Type: application/zip');
+    $isExe = substr($filename, -4) === '.exe';
+    header('Content-Type: ' . ($isExe ? 'application/vnd.microsoft.portable-executable' : 'application/zip'));
     header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('X-Content-Type-Options: nosniff');
     header('Content-Length: ' . (string) $size);
     header('Cache-Control: public, max-age=300');
     header('X-Robots-Tag: noindex');
