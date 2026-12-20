@@ -9,7 +9,6 @@
   },
   "permissions": [
     "storage",
-    "activeTab",
     "scripting",
     "tabs",
     "alarms"
@@ -42,8 +41,12 @@
         "https://claude.ai/*",
         "https://gemini.google.com/*"
       ],
-      "js": ["content.js"],
-      "css": ["content.css"],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_idle"
     }
   ]
