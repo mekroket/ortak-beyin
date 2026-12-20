@@ -1,6 +1,6 @@
 /* OmniBase Cloud PWA Service Worker v9 */
-const CACHE = 'omnibase-cloud-v9';
-const ASSETS = ['/', '/app.html', '/landing.css', '/landing.js', '/styles.css', '/icons.js', '/i18n.js', '/app.js', '/manifest.json', '/hero-landscape.jpg', '/footer-dome.jpg', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'omnibase-cloud-v10';
+const ASSETS = ['/', '/app.html', '/landing.css', '/landing.js', '/styles.css', '/icons.js', '/i18n.js', '/e2e.js', '/app.js', '/manifest.json', '/hero-landscape.jpg', '/footer-dome.jpg', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));

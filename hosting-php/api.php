@@ -851,6 +851,50 @@ try {
     $userId = (string) $auth['user']['id'];
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
     $syncMetaKey = 'last_push_at:' . $userId;
+    $e2eMetaKey = 'e2e:' . $userId;
+
+    // End-to-end encryption settings (salt + check value). The server never sees the passphrase or the key.
+    $loadE2eMeta = function () use ($pdo, $e2eMetaKey) {
+        $stmt = $pdo->prepare('SELECT meta_value FROM ob_sync_meta WHERE meta_key = ?');
+        $stmt->execute([$e2eMetaKey]);
+        $row = $stmt->fetch();
+        if (!$row) return null;
+        $meta = json_decode((string) $row['meta_value'], true);
+        return is_array($meta) ? $meta : null;
+    };
+    $isEncryptedValue = function ($value): bool {
+        return is_string($value) && strncmp($value, 'obenc:v1:', 9) === 0;
+    };
+
+    if ($route === 'sync/e2e' && $method === 'GET') {
+        sendJson(200, ['ok' => true, 'e2e' => $loadE2eMeta()]);
+    }
+
+    if ($route === 'sync/e2e' && $method === 'POST') {
+        $body = readJsonBody();
+        $salt = (string) ($body['salt'] ?? '');
+        $iterations = (int) ($body['iterations'] ?? 0);
+        $check = (string) ($body['check'] ?? '');
+        $saltBytes = base64_decode($salt, true);
+        if ($saltBytes === false || strlen($saltBytes) < 16 || $iterations < 100000 || $iterations > 5000000
+            || !$isEncryptedValue($check) || strlen($check) > 512) {
+            sendJson(400, ['ok' => false, 'error' => 'Geçersiz şifreleme ayarı', 'code' => 'e2e-invalid']);
+        }
+        if ($loadE2eMeta() !== null) {
+            sendJson(409, ['ok' => false, 'error' => 'Bu kasa zaten şifreli', 'code' => 'e2e-exists']);
+        }
+        $meta = ['v' => 1, 'kdf' => 'pbkdf2-sha256', 'iterations' => $iterations, 'salt' => $salt, 'check' => $check, 'created_at' => $nowIso];
+        $pdo->prepare('INSERT INTO ob_sync_meta (meta_key, meta_value, updated_at) VALUES (?, ?, ?)')
+            ->execute([$e2eMetaKey, json_encode($meta), $nowIso]);
+        logAudit($pdo, $userId, 'e2e_enabled', 'Uçtan uca şifreleme açıldı');
+        sendJson(200, ['ok' => true, 'e2e' => $meta]);
+    }
+
+    if ($route === 'sync/e2e' && $method === 'DELETE') {
+        $pdo->prepare('DELETE FROM ob_sync_meta WHERE meta_key = ?')->execute([$e2eMetaKey]);
+        logAudit($pdo, $userId, 'e2e_disabled', 'Uçtan uca şifreleme kapatıldı');
+        sendJson(200, ['ok' => true]);
+    }
 
     if ($route === 'auth/logout-all' && $method === 'POST') {
         $pdo->prepare('DELETE FROM ob_sessions WHERE user_id = ?')->execute([$userId]);
@@ -899,6 +943,19 @@ try {
     // -------------------------------------------------------------------------
     if ($route === 'sync/push' && $method === 'POST') {
         $body = readJsonBody();
+        $e2eMeta = $loadE2eMeta();
+        $bodyEncrypted = ($body['e2e'] ?? false) === true;
+        if ($e2eMeta !== null && !$bodyEncrypted) {
+            sendJson(409, ['ok' => false, 'error' => 'Bulut kasası şifreli; şifrelenmemiş yedek kabul edilmez. Uygulamada şifreleme parolasıyla kilidi aç.', 'code' => 'e2e-locked']);
+        }
+        if ($e2eMeta === null && $bodyEncrypted) {
+            sendJson(409, ['ok' => false, 'error' => 'Bu kasada şifreleme kurulu değil', 'code' => 'e2e-mismatch']);
+        }
+        // Turning encryption on or off: replace every row from this snapshot whatever its date,
+        // then remove rows still in the old form that the snapshot did not cover.
+        $rewrite = ($body['rewrite'] ?? false) === true;
+        $newer = $rewrite ? '1' : 'VALUES(updated_at) >= updated_at';
+        $kept = ['ob_notes' => [], 'ob_facts' => [], 'ob_conversations' => [], 'ob_code_decisions' => [], 'ob_code_checkpoints' => []];
         $counts = ['projects' => 0, 'notes' => 0, 'facts' => 0, 'conversations' => 0, 'codeDecisions' => 0, 'codeCheckpoints' => 0];
 
         $pdo->beginTransaction();
@@ -907,10 +964,10 @@ try {
                 "INSERT INTO ob_projects (user_id, slug, name, description, keywords_json, status, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   name = IF(VALUES(updated_at) >= updated_at, VALUES(name), name),
-                   description = IF(VALUES(updated_at) >= updated_at, VALUES(description), description),
-                   keywords_json = IF(VALUES(updated_at) >= updated_at, VALUES(keywords_json), keywords_json),
-                   status = IF(VALUES(updated_at) >= updated_at, VALUES(status), status),
+                   name = IF($newer, VALUES(name), name),
+                   description = IF($newer, VALUES(description), description),
+                   keywords_json = IF($newer, VALUES(keywords_json), keywords_json),
+                   status = IF($newer, VALUES(status), status),
                    updated_at = GREATEST(updated_at, VALUES(updated_at))"
             );
             foreach (($body['projects'] ?? []) as $p) {
@@ -927,16 +984,17 @@ try {
                 "INSERT INTO ob_notes (user_id, rel_path, title, project_slug, content, updated_at, content_hash)
                  VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   title = IF(VALUES(updated_at) >= updated_at, VALUES(title), title),
-                   project_slug = IF(VALUES(updated_at) >= updated_at, VALUES(project_slug), project_slug),
-                   content = IF(VALUES(updated_at) >= updated_at, VALUES(content), content),
-                   content_hash = IF(VALUES(updated_at) >= updated_at, VALUES(content_hash), content_hash),
+                   title = IF($newer, VALUES(title), title),
+                   project_slug = IF($newer, VALUES(project_slug), project_slug),
+                   content = IF($newer, VALUES(content), content),
+                   content_hash = IF($newer, VALUES(content_hash), content_hash),
                    updated_at = GREATEST(updated_at, VALUES(updated_at))"
             );
             foreach (($body['notes'] ?? []) as $n) {
                 $relPath = (string) ($n['rel_path'] ?? $n['path'] ?? '');
                 if ($relPath === '') continue;
                 $relPath = normalizeRelPath($relPath);
+                $kept['ob_notes'][$relPath] = true;
                 $content = (string) ($n['content'] ?? '');
                 $stmtNote->execute([
                     $userId, $relPath, (string) ($n['title'] ?? basename($relPath)),
@@ -951,17 +1009,18 @@ try {
                 "INSERT INTO ob_facts (id, user_id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   category = IF(user_id = VALUES(user_id) AND VALUES(updated_at) >= updated_at, VALUES(category), category),
-                   fact_key = IF(user_id = VALUES(user_id) AND VALUES(updated_at) >= updated_at, VALUES(fact_key), fact_key),
-                   value = IF(user_id = VALUES(user_id) AND VALUES(updated_at) >= updated_at, VALUES(value), value),
-                   project_slug = IF(user_id = VALUES(user_id) AND VALUES(updated_at) >= updated_at, VALUES(project_slug), project_slug),
-                   status = IF(user_id = VALUES(user_id) AND VALUES(updated_at) >= updated_at, VALUES(status), status),
+                   category = IF(user_id = VALUES(user_id) AND $newer, VALUES(category), category),
+                   fact_key = IF(user_id = VALUES(user_id) AND $newer, VALUES(fact_key), fact_key),
+                   value = IF(user_id = VALUES(user_id) AND $newer, VALUES(value), value),
+                   project_slug = IF(user_id = VALUES(user_id) AND $newer, VALUES(project_slug), project_slug),
+                   status = IF(user_id = VALUES(user_id) AND $newer, VALUES(status), status),
                    updated_at = IF(user_id = VALUES(user_id), GREATEST(updated_at, VALUES(updated_at)), updated_at)"
             );
             foreach (($body['facts'] ?? []) as $f) {
                 if (empty($f['id']) || empty($f['fact_key'])) continue;
                 $cleanFid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $f['id']);
                 $fid = $userId === 'owner' ? $cleanFid : ($userId . ':' . $cleanFid);
+                $kept['ob_facts'][$fid] = true;
                 $stmtFact->execute([
                     $fid, $userId, (string) ($f['category'] ?? 'genel'), (string) $f['fact_key'],
                     (string) ($f['value'] ?? ''), isset($f['project_slug']) && $f['project_slug'] !== '' ? (string) $f['project_slug'] : null,
@@ -985,6 +1044,7 @@ try {
                 if (empty($c['id'])) continue;
                 $cleanCid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $c['id']);
                 $cid = $userId === 'owner' ? $cleanCid : ($userId . ':' . $cleanCid);
+                $kept['ob_conversations'][$cid] = true;
                 $msgs = is_array($c['messages'] ?? null) ? json_encode($c['messages'], JSON_UNESCAPED_UNICODE) : (string) ($c['messages_json'] ?? '[]');
                 $stmtConv->execute([
                     $cid, $userId, isset($c['external_id']) ? (string) $c['external_id'] : null,
@@ -1009,6 +1069,7 @@ try {
                 if (empty($d['id']) || empty($d['project_slug'])) continue;
                 $cleanDid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $d['id']);
                 $did = $userId === 'owner' ? $cleanDid : ($userId . ':' . $cleanDid);
+                $kept['ob_code_decisions'][$did] = true;
                 $stmtDec->execute([
                     $did, $userId, (string) $d['project_slug'], (string) ($d['kind'] ?? 'karar'),
                     (string) ($d['title'] ?? 'Karar'), (string) ($d['rationale'] ?? ''),
@@ -1021,12 +1082,18 @@ try {
             $stmtCp = $pdo->prepare(
                 "INSERT INTO ob_code_checkpoints (id, user_id, project_slug, summary, completed_json, next_steps_json, changed_files_json, open_blockers_json, source_tool, trigger_kind, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE summary = IF(user_id = VALUES(user_id), VALUES(summary), summary)"
+                 ON DUPLICATE KEY UPDATE
+                   summary = IF(user_id = VALUES(user_id), VALUES(summary), summary),
+                   completed_json = IF(user_id = VALUES(user_id), VALUES(completed_json), completed_json),
+                   next_steps_json = IF(user_id = VALUES(user_id), VALUES(next_steps_json), next_steps_json),
+                   changed_files_json = IF(user_id = VALUES(user_id), VALUES(changed_files_json), changed_files_json),
+                   open_blockers_json = IF(user_id = VALUES(user_id), VALUES(open_blockers_json), open_blockers_json)"
             );
             foreach (($body['codeCheckpoints'] ?? []) as $cp) {
                 if (empty($cp['id']) || empty($cp['project_slug'])) continue;
                 $cleanCpid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $cp['id']);
                 $cpid = $userId === 'owner' ? $cleanCpid : ($userId . ':' . $cleanCpid);
+                $kept['ob_code_checkpoints'][$cpid] = true;
                 $stmtCp->execute([
                     $cpid, $userId, (string) $cp['project_slug'], (string) ($cp['summary'] ?? ''),
                     (string) ($cp['completed_json'] ?? '[]'), (string) ($cp['next_steps_json'] ?? '[]'),
@@ -1035,6 +1102,32 @@ try {
                     (string) ($cp['created_at'] ?? $nowIso),
                 ]);
                 $counts['codeCheckpoints']++;
+            }
+
+            if ($rewrite) {
+                // Table => [key column, column whose form (encrypted or not) is checked]
+                $leftoverChecks = [
+                    'ob_notes' => ['rel_path', 'content'],
+                    'ob_facts' => ['id', 'value'],
+                    'ob_conversations' => ['id', 'messages_json'],
+                    'ob_code_decisions' => ['id', 'rationale'],
+                    'ob_code_checkpoints' => ['id', 'summary'],
+                ];
+                $counts['removed'] = 0;
+                foreach ($leftoverChecks as $table => [$keyCol, $textCol]) {
+                    // messages_json is a JSON array, so its encrypted form contains the marker rather than starting with it.
+                    $pattern = $textCol === 'messages_json' ? '%obenc:v1:%' : 'obenc:v1:%';
+                    $op = $bodyEncrypted ? 'NOT LIKE' : 'LIKE';
+                    $sel = $pdo->prepare("SELECT $keyCol AS k FROM $table WHERE user_id = ? AND $textCol $op ? AND $textCol <> '' AND $textCol <> '[]'");
+                    $sel->execute([$userId, $pattern]);
+                    $del = $pdo->prepare("DELETE FROM $table WHERE user_id = ? AND $keyCol = ?");
+                    foreach ($sel->fetchAll() as $r) {
+                        if (!isset($kept[$table][(string) $r['k']])) {
+                            $del->execute([$userId, (string) $r['k']]);
+                            $counts['removed']++;
+                        }
+                    }
+                }
             }
 
             $pdo->prepare(
@@ -1110,6 +1203,7 @@ try {
 
         sendJson(200, [
             'ok' => true,
+            'e2e' => $loadE2eMeta(),
             'lastSyncAt' => $metaRow ? $metaRow['meta_value'] : null,
             'projects' => $pStmt->fetchAll(),
             'notes' => $nStmt->fetchAll(),
@@ -1148,6 +1242,7 @@ try {
                 'name' => $auth['user']['name'],
                 'avatar_url' => $auth['user']['avatar_url'],
             ],
+            'e2e' => $loadE2eMeta(),
             'lastSyncAt' => $metaRow ? $metaRow['meta_value'] : null,
             'projects' => $pStmt->fetchAll(),
             'notes' => $nStmt->fetchAll(),
@@ -1180,6 +1275,9 @@ try {
             $relPath = normalizeRelPath($rawPath);
         }
         if ($title === '') $title = basename($relPath, '.md');
+        if ($loadE2eMeta() !== null && (!$isEncryptedValue($content) || !$isEncryptedValue($title))) {
+            sendJson(409, ['ok' => false, 'error' => 'Kasa şifreli; not şifrelenmeden kaydedilemez. Sayfayı yenileyip kilidi aç.', 'code' => 'e2e-locked']);
+        }
         $hash = hash('sha256', $content);
         $pdo->prepare(
             "INSERT INTO ob_notes (user_id, rel_path, title, project_slug, content, updated_at, content_hash)
@@ -1201,6 +1299,9 @@ try {
         $body = readJsonBody();
         $value = trim((string) ($body['value'] ?? ''));
         if ($value === '') sendJson(400, ['ok' => false, 'error' => 'Bilgi içeriği boş olamaz']);
+        if ($loadE2eMeta() !== null && !$isEncryptedValue($value)) {
+            sendJson(409, ['ok' => false, 'error' => 'Kasa şifreli; bilgi şifrelenmeden kaydedilemez. Sayfayı yenileyip kilidi aç.', 'code' => 'e2e-locked']);
+        }
         $category = trim((string) ($body['category'] ?? 'genel')) ?: 'genel';
         $projectSlug = trim((string) ($body['project_slug'] ?? ''));
         $factKey = trim((string) ($body['fact_key'] ?? '')) ?: ('web-' . substr(hash('sha256', $value . $nowIso), 0, 12));

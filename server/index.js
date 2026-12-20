@@ -339,6 +339,21 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, { ...result, status: cloudSync.getStatus() }, origin, null, reqHost);
       }
 
+      if (req.method === 'POST' && pathname === '/api/cloud-sync/encryption') {
+        const body = await readJsonBody(req);
+        const action = String(body.action || '');
+        try {
+          let result;
+          if (action === 'enable') result = await cloudSync.enableEncryption(String(body.passphrase || ''));
+          else if (action === 'unlock') result = await cloudSync.unlockEncryption(String(body.passphrase || ''));
+          else if (action === 'disable') result = await cloudSync.disableEncryption();
+          else return sendJson(res, 400, { error: 'Unknown action' }, origin, null, reqHost);
+          return sendJson(res, 200, { ...result, status: cloudSync.getStatus() }, origin, null, reqHost);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message, code: err.code || 'error', status: cloudSync.getStatus() }, origin, null, reqHost);
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/cloud-sync/sync') {
         const result = await cloudSync.syncNow();
         return sendJson(res, 200, result, origin, null, reqHost);

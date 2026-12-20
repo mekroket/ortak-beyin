@@ -73,10 +73,86 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // End-to-end encryption: the key lives only in this tab (sessionStorage).
+  // ---------------------------------------------------------------------------
+  const E2E_STORAGE_KEY = 'omnibase-e2e';
+  const E2E_BODY_FIELDS = { note: ['title', 'content'], fact: ['value'] };
+
+  function loadStoredE2EKey() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(E2E_STORAGE_KEY) || 'null');
+      if (saved && saved.key && saved.salt) {
+        state.e2eKey = saved.key;
+        state.e2eSalt = saved.salt;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function forgetE2EKey() {
+    state.e2eKey = null;
+    state.e2eSalt = null;
+    try { sessionStorage.removeItem(E2E_STORAGE_KEY); } catch { /* ignore */ }
+  }
+
+  /** Shows the passphrase screen and resolves with the key once it is right. */
+  function askE2EPassphrase(meta) {
+    return new Promise((resolve) => {
+      el('app-shell').classList.add('hidden');
+      el('mobile-bottom-nav').classList.add('hidden');
+      el('e2e-gate').classList.remove('hidden');
+      const input = el('e2e-passphrase');
+      const errEl = el('e2e-error');
+      const btn = el('e2e-submit-btn');
+      setTimeout(() => input.focus(), 60);
+      el('e2e-form').onsubmit = async (e) => {
+        e.preventDefault();
+        errEl.classList.add('hidden');
+        if (!window.OmniE2E || !(window.crypto && window.crypto.subtle)) {
+          errEl.textContent = t('e2eUnsupported');
+          errEl.classList.remove('hidden');
+          return;
+        }
+        btn.disabled = true;
+        const label = btn.textContent;
+        btn.textContent = t('e2eUnlocking');
+        try {
+          const key = await window.OmniE2E.unlock(input.value, meta);
+          state.e2eKey = key;
+          state.e2eSalt = meta.salt;
+          try { sessionStorage.setItem(E2E_STORAGE_KEY, JSON.stringify({ key, salt: meta.salt })); } catch { /* ignore */ }
+          input.value = '';
+          el('e2e-gate').classList.add('hidden');
+          showAppShell();
+          resolve(key);
+        } catch (err) {
+          errEl.textContent = err.code === 'e2e-wrong-passphrase' ? t('e2eWrong') : err.message;
+          errEl.classList.remove('hidden');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = label;
+        }
+      };
+    });
+  }
+
+  async function encryptBody(route, body) {
+    const fields = E2E_BODY_FIELDS[route];
+    if (!state.e2eKey || !fields || !body) return body;
+    const out = { ...body };
+    for (const f of fields) {
+      if (typeof out[f] === 'string' && out[f] !== '') out[f] = await window.OmniE2E.encryptString(state.e2eKey, out[f]);
+    }
+    return out;
+  }
+
   async function api(route, opts = {}) {
     const method = opts.method || 'GET';
     const headers = {};
     if (opts.body) headers['Content-Type'] = 'application/json';
+    if (opts.body && method === 'POST') opts = { ...opts, body: await encryptBody(route, opts.body) };
     if (state.csrfToken && method !== 'GET') {
       headers['X-CSRF-Token'] = state.csrfToken;
     }
@@ -95,6 +171,7 @@
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || `HTTP ${res.status}`);
     }
+    if (state.e2eKey && !opts.raw) return window.OmniE2E.decryptDeep(state.e2eKey, data);
     return data;
   }
 
@@ -298,14 +375,23 @@
     el('note-title-input').focus();
   }
 
+  // With encryption on, the server only sees the sealed title, so a new note's file name is made here.
+  function newNotePathFromTitle(title) {
+    const map = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U' };
+    const slug = String(title || '').replace(/[çğıöşüÇĞİÖŞÜ]/g, (ch) => map[ch])
+      .replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+    return `04-Bilgi-Bankasi/${slug || `not-${Date.now()}`}.md`;
+  }
+
   async function saveCurrentNote() {
     try {
       const title = el('note-title-input').value.trim();
       const content = el('md-editor').value;
+      const relPath = state.currentNotePath || (state.e2eKey ? newNotePathFromTitle(title) : '');
       const res = await api('note', {
         method: 'POST',
         body: {
-          rel_path: state.currentNotePath,
+          rel_path: relPath,
           title,
           content,
           project_slug: state.activeProject === 'all' ? '' : state.activeProject,
@@ -517,7 +603,24 @@
   }
 
   async function loadBootstrap() {
-    const res = await api('bootstrap');
+    let res = await api('bootstrap', { raw: true });
+    const meta = res.e2e || null;
+    if (meta) {
+      if (!state.e2eKey || state.e2eSalt !== meta.salt) {
+        forgetE2EKey();
+        await askE2EPassphrase(meta);
+      }
+      try {
+        res = { ...(await window.OmniE2E.decryptDeep(state.e2eKey, { ...res, e2e: null })), e2e: meta };
+      } catch {
+        forgetE2EKey();
+        showToast(t('e2eDamaged'));
+        return loadBootstrap();
+      }
+    } else if (state.e2eKey) {
+      // Encryption was turned off from the desktop app.
+      forgetE2EKey();
+    }
     state.data = res;
     renderAllViews();
     if (!state.currentNotePath && state.data.notes.length > 0) {
@@ -645,6 +748,7 @@
 
     el('btn-logout').onclick = async () => {
       try { await api('auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+      forgetE2EKey();
       state.csrfToken = null;
       window.location.href = '/';
     };
@@ -653,6 +757,7 @@
       if (!confirm(t('confirmLogoutAll'))) return;
       try {
         await api('auth/logout-all', { method: 'POST' });
+        forgetE2EKey();
         state.csrfToken = null;
         window.location.href = '/';
       } catch (err) {
@@ -740,6 +845,7 @@
     langBtn.setAttribute('aria-label', t('langToggleTitle'));
     applyTheme(state.theme);
     wireEvents();
+    loadStoredE2EKey();
 
     const status = await api('auth/status');
     if (status.authenticated) {

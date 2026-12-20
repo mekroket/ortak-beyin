@@ -42,6 +42,27 @@
     </form>
   </section>
 
+  <!-- End-to-end encryption unlock (shown when the backup is encrypted) -->
+  <section id="e2e-gate" class="auth-gate hidden">
+    <form id="e2e-form" class="auth-card" autocomplete="off">
+      <div class="auth-header">
+        <img src="/icon.svg" alt="" width="28" height="28" />
+        <div>
+          <div class="auth-title" data-i18n="e2e.title">Encrypted Vault</div>
+          <div class="auth-domain">omnibase.com.tr</div>
+        </div>
+      </div>
+      <p class="auth-desc" data-i18n="e2e.desc">Your backup is end-to-end encrypted. Enter the encryption passphrase you set in the desktop app. It stays in this browser; the server never sees it.</p>
+      <div class="auth-field">
+        <label for="e2e-passphrase" data-i18n="e2e.passphrase">Encryption Passphrase</label>
+        <input id="e2e-passphrase" type="password" autocomplete="off" required />
+      </div>
+      <div id="e2e-error" class="auth-error hidden"></div>
+      <button type="submit" id="e2e-submit-btn" class="btn btn-primary auth-submit" data-i18n="e2e.submit">Unlock</button>
+      <div class="auth-footer-note" data-i18n="e2e.footer">AES-256-GCM · decrypted only in this browser</div>
+    </form>
+  </section>
+
   <!-- Flagship OmniBase App Shell (revealed strictly after auth verification) -->
   <div id="app-shell" class="hidden" data-view="editor">
     <aside id="sidebar-left">
@@ -325,6 +346,7 @@
 
   <script src="/i18n.js"></script>
   <script src="/icons.js"></script>
+  <script src="/e2e.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

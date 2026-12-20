@@ -720,6 +720,27 @@
                 <button class="btn btn-sm" id="btn-cloud-pull" data-i18n>Pull from Cloud</button>
               </div>
               <div id="cloud-sync-status" class="status-text"></div>
+
+              <div id="e2e-box" class="e2e-box hidden">
+                <div class="section-head-row">
+                  <div>
+                    <h3 data-i18n>End-to-End Encryption</h3>
+                    <p class="muted-xs" data-i18n>Notes, chats and memory are encrypted on this computer before upload. The server, and anyone who gets into it, sees only scrambled text. File and folder names, project names, dates and AI names stay readable so syncing works.</p>
+                  </div>
+                  <span id="e2e-badge" class="muted-xs" data-i18n>Off</span>
+                </div>
+                <div class="inline-row" id="e2e-pass-row">
+                  <input id="e2e-passphrase" type="password" autocomplete="new-password" placeholder="Encryption passphrase (at least 10 characters)" data-i18n-attr="placeholder" />
+                  <input id="e2e-passphrase2" type="password" autocomplete="new-password" placeholder="Repeat the passphrase" data-i18n-attr="placeholder" />
+                </div>
+                <div class="inline-row">
+                  <button class="btn btn-primary btn-sm" id="btn-e2e-enable" data-i18n>Turn On Encryption</button>
+                  <button class="btn btn-primary btn-sm hidden" id="btn-e2e-unlock" data-i18n>Unlock</button>
+                  <button class="btn btn-sm hidden" id="btn-e2e-disable" data-i18n>Turn Off Encryption</button>
+                  <span id="e2e-status" class="status-text"></span>
+                </div>
+                <p class="muted-xs e2e-warning" data-i18n>If you forget this passphrase, nobody can recover the encrypted cloud copy, not even OmniBase. The notes on this computer are not affected. On the website and on other computers you will be asked for the same passphrase.</p>
+              </div>
             </div>
 
             <div class="settings-section">

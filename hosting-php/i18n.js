@@ -85,6 +85,11 @@
     'mnav.aria': 'Mobil Gezinme',
     'mnav.chat': 'Sohbet',
     'mnav.code': 'Kod',
+    'e2e.title': 'Şifreli Kasa',
+    'e2e.desc': 'Yedeğin uçtan uca şifreli. Masaüstü uygulamasında belirlediğin şifreleme parolasını gir. Parola bu tarayıcıda kalır; sunucu onu hiç görmez.',
+    'e2e.passphrase': 'Şifreleme Parolası',
+    'e2e.submit': 'Kilidi Aç',
+    'e2e.footer': 'AES-256-GCM · yalnızca bu tarayıcıda çözülür',
   };
 
   // Text built from script.
@@ -128,6 +133,10 @@
       confirmLangDirty: 'Your note has unsaved changes. Switch the language anyway?',
       langToggle: 'TR',
       langToggleTitle: 'Türkçe',
+      e2eWrong: 'Wrong encryption passphrase',
+      e2eUnlocking: 'Unlocking...',
+      e2eUnsupported: 'This browser cannot open encrypted vaults. Use an up-to-date browser over HTTPS.',
+      e2eDamaged: 'Some encrypted data could not be opened. Enter the passphrase again.',
     },
     tr: {
       'view.editor': 'Notlar',
@@ -168,6 +177,10 @@
       confirmLangDirty: 'Notunda kaydedilmemiş değişiklikler var. Yine de dil değiştirilsin mi?',
       langToggle: 'EN',
       langToggleTitle: 'English',
+      e2eWrong: 'Şifreleme parolası yanlış',
+      e2eUnlocking: 'Kilit açılıyor...',
+      e2eUnsupported: 'Bu tarayıcı şifreli kasaları açamıyor. HTTPS üzerinden güncel bir tarayıcı kullan.',
+      e2eDamaged: 'Bazı şifreli veriler açılamadı. Parolayı yeniden gir.',
     },
   };
 

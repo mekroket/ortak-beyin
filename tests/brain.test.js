@@ -1559,3 +1559,106 @@ test('15. Meaning-based search: indexes notes and facts, finds by meaning, re-em
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 16. End-to-end encrypted cloud backup
+// ---------------------------------------------------------------------------
+function createFakeCloud() {
+  // Minimal stand-in for hosting-php/api.php sync routes, with the same encryption rules.
+  const cloud = { meta: null, rows: { projects: new Map(), notes: new Map(), facts: new Map(), conversations: new Map(), codeDecisions: new Map(), codeCheckpoints: new Map() } };
+  const keyOf = { projects: 'slug', notes: 'rel_path', facts: 'id', conversations: 'id', codeDecisions: 'id', codeCheckpoints: 'id' };
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  cloud.fetchImpl = async (url, init = {}) => {
+    const route = new URL(url).searchParams.get('route');
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : {};
+    if (route === 'sync/e2e' && method === 'GET') return reply(200, { ok: true, e2e: cloud.meta });
+    if (route === 'sync/e2e' && method === 'POST') {
+      if (cloud.meta) return reply(409, { ok: false, code: 'e2e-exists', error: 'exists' });
+      cloud.meta = { v: 1, salt: body.salt, iterations: body.iterations, check: body.check };
+      return reply(200, { ok: true, e2e: cloud.meta });
+    }
+    if (route === 'sync/e2e' && method === 'DELETE') { cloud.meta = null; return reply(200, { ok: true }); }
+    if (route === 'sync/push') {
+      if (cloud.meta && body.e2e !== true) return reply(409, { ok: false, code: 'e2e-locked', error: 'encrypted vault' });
+      if (!cloud.meta && body.e2e === true) return reply(409, { ok: false, code: 'e2e-mismatch', error: 'not set up' });
+      for (const [name, map] of Object.entries(cloud.rows)) {
+        for (const item of body[name] || []) map.set(item[keyOf[name]], item);
+      }
+      return reply(200, { ok: true, counts: {} });
+    }
+    if (route === 'sync/pull') {
+      const out = { ok: true, e2e: cloud.meta };
+      for (const [name, map] of Object.entries(cloud.rows)) out[name] = [...map.values()];
+      return reply(200, out);
+    }
+    return reply(404, { ok: false, error: 'Endpoint bulunamadı' });
+  };
+  return cloud;
+}
+
+test('16. End-to-end encryption: same code on web and desktop, nothing readable in the cloud, unlock on a second device, turn off', async () => {
+  const e2e = require('../server/e2e');
+  const { CloudSyncClient } = require('../server/cloud-sync');
+
+  // The web vault loads a byte-for-byte copy of the module
+  assert.equal(
+    fs.readFileSync(path.join(__dirname, '..', 'hosting-php', 'e2e.js'), 'utf8'),
+    fs.readFileSync(path.join(__dirname, '..', 'server', 'e2e.js'), 'utf8')
+  );
+
+  // Known-answer check of the key derivation (PBKDF2-SHA256), so a change of algorithm cannot slip in
+  const kat = await e2e.deriveKey('parola', Buffer.from('0123456789abcdef').toString('base64'), 1000);
+  const expected = require('node:crypto').pbkdf2Sync('parola', '0123456789abcdef', 1000, 32, 'sha256').toString('base64');
+  assert.equal(kat, expected);
+
+  const salt = e2e.newSalt();
+  const key = await e2e.deriveKey('uzun-bir-parola', salt, 1000);
+  const sealed = await e2e.encryptString(key, 'Türkçe metin ğüşıöç');
+  assert.ok(sealed.startsWith('obenc:v1:'));
+  assert.equal(await e2e.decryptString(key, sealed), 'Türkçe metin ğüşıöç');
+  const other = await e2e.deriveKey('baska-parola-xx', salt, 1000);
+  await assert.rejects(() => e2e.decryptString(other, sealed), { code: 'e2e-bad-key' });
+  assert.equal(e2e.clampUtf8('ş'.repeat(400), 300).length <= 300, true);
+
+  const cloud = createFakeCloud();
+  const dirs = [createTempDir(), createTempDir()];
+  const [brainA, brainB] = dirs.map((d) => { const b = new BrainEngine({ rootDir: d, seedDefaults: false }); b.init(); return b; });
+  const [a, b] = [brainA, brainB].map((brain) => {
+    const cs = new CloudSyncClient(brain, { env: {}, fetchImpl: cloud.fetchImpl });
+    cs.configure({ url: 'https://vault.test/api.php', token: 't', autoSync: false });
+    return cs;
+  });
+  try {
+    brainA.saveNote({ title: 'Gizli Plan', content: '# Gizli Plan\n\nProje kodu MAVİ-KUŞ.' });
+    brainA.upsertFact({ category: 'kisisel', key: 'dogum-gunu', value: 'Doğum günüm 3 Mart' });
+
+    await assert.rejects(() => a.enableEncryption('kisa'), { code: 'e2e-weak' });
+    const on = await a.enableEncryption('uzun-bir-parola-2026');
+    assert.equal(on.status.encryption, true);
+    const stored = JSON.stringify([...cloud.rows.notes.values(), ...cloud.rows.facts.values()]);
+    for (const secret of ['MAVİ-KUŞ', 'Gizli Plan', 'Doğum günüm']) assert.ok(!stored.includes(secret), secret);
+    assert.ok(cloud.rows.notes.get('04-Bilgi-Bankasi/gizli-plan.md').content_hash.match(/^[0-9a-f]{64}$/));
+
+    // Second device: locked until the right passphrase, never uploads plaintext
+    await assert.rejects(() => b.pullBackup(), { code: 'e2e-locked' });
+    await assert.rejects(() => b.pushBackup(), { code: 'e2e-locked' });
+    await assert.rejects(() => b.enableEncryption('baska-bir-parola-99'), { code: 'e2e-exists' });
+    await assert.rejects(() => b.unlockEncryption('yanlis-parola-0000'), { code: 'e2e-wrong-passphrase' });
+    await b.unlockEncryption('uzun-bir-parola-2026');
+    assert.ok(brainB.readNote('04-Bilgi-Bankasi/gizli-plan.md').content.includes('MAVİ-KUŞ'));
+    assert.deepEqual(brainB.listFacts({}).map((f) => f.fact_value), ['Doğum günüm 3 Mart']);
+    assert.equal(b.getStatus().encryption, true);
+    assert.ok(!JSON.stringify(b.getStatus()).includes('uzun-bir-parola'));
+
+    // Turn off: readable again; the other device notices
+    await a.disableEncryption();
+    assert.equal(cloud.meta, null);
+    assert.ok(cloud.rows.notes.get('04-Bilgi-Bankasi/gizli-plan.md').content.includes('MAVİ-KUŞ'));
+    await assert.rejects(() => b.pullBackup(), { code: 'e2e-mismatch' });
+  } finally {
+    brainA.stop();
+    brainB.stop();
+    dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
+  }
+});

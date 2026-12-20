@@ -61,6 +61,7 @@
         <li>Tüm veri aktarımı HTTPS/TLS üzerinden şifrelenir.</li>
         <li>Web oturumları sunucu tarafında iptal edilebilir (<code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code>) çerezler ve oturum başına CSRF doğrulaması ile korunur.</li>
         <li>Masaüstü senkronizasyonu kullanıcıya özel, dilediğiniz an yenilenebilen Bearer Sync Token anahtarı ile gerçekleştirilir.</li>
+        <li><strong>İsteğe bağlı uçtan uca şifreleme:</strong> Masaüstü uygulamasında şifrelemeyi açarsanız notlarınız, sohbetleriniz ve hafıza kayıtlarınız buluta gönderilmeden önce kendi bilgisayarınızda AES-256-GCM ile şifrelenir. Anahtar, yalnızca sizin bildiğiniz bir paroladan (PBKDF2-SHA256) türetilir; parola ve anahtar sunucumuza hiç gönderilmez, bu yüzden içeriği biz de okuyamayız. Eşitlemenin çalışması için dosya ve klasör adları, proje adları, tarihler ve yapay zeka kaynak adları şifrelenmez. Parolanızı unutursanız şifreli bulut kopyası kurtarılamaz.</li>
         <li>Uygulama içindeki <strong>Güvenlik</strong> sekmesinden tüm aktif oturumlarınızı görüntüleyebilir ve tek tıkla sonlandırabilirsiniz.</li>
       </ul>
     </section>

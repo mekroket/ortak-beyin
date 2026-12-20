@@ -2296,8 +2296,69 @@
         badge.textContent = T('Not set up');
       }
       statusEl.textContent = s.lastError ? `${T('Last warning')}: ${s.lastError}` : '';
+      renderEncryptionBox(s);
     } catch {
       // ignore
+    }
+  }
+
+  // End-to-end encryption controls. Mode: enable (set a passphrase), unlock (enter the existing one), on.
+  let e2eForcedMode = null;
+  function renderEncryptionBox(s) {
+    const box = document.getElementById('e2e-box');
+    box.classList.toggle('hidden', !s.configured);
+    if (!s.configured) return;
+    let mode = s.encryption ? 'on' : 'enable';
+    if (s.lastErrorCode === 'e2e-locked') mode = 'unlock';
+    if (e2eForcedMode && !s.encryption) mode = e2eForcedMode;
+    const badge = document.getElementById('e2e-badge');
+    badge.textContent = mode === 'on' ? T('On') : mode === 'unlock' ? T('Locked') : T('Off');
+    badge.classList.toggle('e2e-on', mode === 'on');
+    document.getElementById('e2e-pass-row').classList.toggle('hidden', mode === 'on');
+    document.getElementById('e2e-passphrase2').classList.toggle('hidden', mode !== 'enable');
+    document.getElementById('e2e-passphrase').placeholder = mode === 'unlock'
+      ? T('Your encryption passphrase')
+      : T('Encryption passphrase (at least 10 characters)');
+    document.getElementById('btn-e2e-enable').classList.toggle('hidden', mode !== 'enable');
+    document.getElementById('btn-e2e-unlock').classList.toggle('hidden', mode !== 'unlock');
+    document.getElementById('btn-e2e-disable').classList.toggle('hidden', mode !== 'on');
+  }
+
+  const E2E_ERRORS = {
+    'e2e-weak': 'The passphrase must be at least 10 characters long',
+    'e2e-exists': 'Your cloud backup is already encrypted. Enter its passphrase to unlock it.',
+    'e2e-wrong-passphrase': 'Wrong encryption passphrase',
+    'e2e-unsupported': 'The website does not support encryption yet. Update api.php on your hosting first.',
+    'e2e-locked': 'Unlock encryption first',
+    'e2e-not-set-up': 'Your cloud backup is not encrypted',
+  };
+
+  async function runEncryptionAction(action) {
+    const statusEl = document.getElementById('e2e-status');
+    const p1 = document.getElementById('e2e-passphrase');
+    const p2 = document.getElementById('e2e-passphrase2');
+    if (action === 'enable' && p1.value !== p2.value) {
+      statusEl.textContent = T('The two passphrases do not match');
+      return;
+    }
+    if (action === 'disable' && !confirm(T('Turn off encryption? The cloud copy will be uploaded again as readable text.'))) return;
+    const buttons = ['btn-e2e-enable', 'btn-e2e-unlock', 'btn-e2e-disable'].map((id) => document.getElementById(id));
+    buttons.forEach((b) => { b.disabled = true; });
+    statusEl.textContent = action === 'disable' ? T('Uploading readable copy...') : T('Encrypting and uploading...');
+    try {
+      await api('/api/cloud-sync/encryption', { method: 'POST', body: { action, passphrase: p1.value } });
+      p1.value = '';
+      p2.value = '';
+      e2eForcedMode = null;
+      statusEl.textContent = '';
+      showToast(action === 'disable' ? T('Encryption turned off') : action === 'unlock' ? T('Encrypted backup unlocked') : T('Encryption turned on'));
+      await refreshAllSidebarData();
+    } catch (err) {
+      if (err.code === 'e2e-exists') e2eForcedMode = 'unlock';
+      statusEl.textContent = E2E_ERRORS[err.code] ? T(E2E_ERRORS[err.code]) : err.message;
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      await loadCloudSyncStatus();
     }
   }
 
@@ -3430,6 +3491,10 @@
         showToast(T('Sync error: {error}', { error: err.message }));
       }
     };
+
+    document.getElementById('btn-e2e-enable').onclick = () => runEncryptionAction('enable');
+    document.getElementById('btn-e2e-unlock').onclick = () => runEncryptionAction('unlock');
+    document.getElementById('btn-e2e-disable').onclick = () => runEncryptionAction('disable');
 
     document.getElementById('btn-cloud-pull').onclick = async () => {
       const statusEl = document.getElementById('cloud-sync-status');

@@ -2,6 +2,16 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const e2e = require('./e2e');
+
+const MIN_PASSPHRASE_LENGTH = 10;
+
+function syncError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
 
 function stripCloudUserPrefix(id) {
   return String(id || '').replace(/^(?:usr_[a-f0-9]+:)+/i, '');
@@ -31,6 +41,9 @@ class CloudSyncClient {
     this.lastPushAt = null;
     this.lastPullAt = null;
     this.lastError = null;
+    this.lastErrorCode = null;
+    this.e2eKey = '';
+    this.e2eSalt = '';
     this.syncing = false;
     this.debounceTimer = null;
     this.onBrainChange = null;
@@ -64,6 +77,8 @@ class CloudSyncClient {
       : String(this.env.CLOUD_SYNC_AUTO || 'true').toLowerCase() !== 'false';
     this.lastPushAt = saved.lastPushAt || null;
     this.lastPullAt = saved.lastPullAt || null;
+    this.e2eKey = String(saved.e2eKey || '');
+    this.e2eSalt = String(saved.e2eSalt || '');
   }
 
   _saveConfig() {
@@ -79,6 +94,9 @@ class CloudSyncClient {
           autoSync: this.autoSync,
           lastPushAt: this.lastPushAt,
           lastPullAt: this.lastPullAt,
+          // Encryption key derived from the passphrase; the passphrase itself is never stored.
+          e2eKey: this.e2eKey || undefined,
+          e2eSalt: this.e2eSalt || undefined,
         },
         null,
         2
@@ -103,6 +121,8 @@ class CloudSyncClient {
       lastPushAt: this.lastPushAt,
       lastPullAt: this.lastPullAt,
       lastError: this.lastError,
+      lastErrorCode: this.lastErrorCode,
+      encryption: Boolean(this.e2eKey),
     };
   }
 
@@ -494,37 +514,64 @@ class CloudSyncClient {
     return applied;
   }
 
-  async pushBackup() {
+  _rememberError(err) {
+    const code = err && err.cause && err.cause.code ? err.cause.code : '';
+    this.lastError = code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN'
+      ? `SSL sertifikası doğrulanamadı (${code}). cPanel → SSL/TLS Status → Run AutoSSL çalıştırın.`
+      : (err && err.message ? err.message : String(err));
+    this.lastErrorCode = err && err.code && /^e2e-/.test(err.code) ? err.code : null;
+    return syncError(this.lastErrorCode || 'sync-failed', this.lastError);
+  }
+
+  async _request(route, { method = 'GET', body } = {}) {
+    const res = await this.fetchImpl(`${this.url}?route=${route}`, {
+      method,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
+    if (!res.ok || data.ok === false) {
+      throw syncError(data.code || (res.status === 404 ? 'not-found' : 'http'), data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  /** Stops with a clear message when this device and the cloud disagree about encryption. */
+  _checkEncryptionMeta(meta) {
+    if (meta && !this.e2eKey) {
+      throw syncError('e2e-locked', 'Bulut yedeği şifreli. Açmak için şifreleme parolanı gir.');
+    }
+    if (!meta && this.e2eKey) {
+      throw syncError('e2e-mismatch', 'Şifreleme bu cihazda açık ama bulut kasasında kapalı. Web sitesini (api.php) güncelle ya da burada şifrelemeyi kapat.');
+    }
+    if (meta && this.e2eKey && meta.salt !== this.e2eSalt) {
+      throw syncError('e2e-locked', 'Şifreleme parolası başka bir cihazda değiştirildi. Yeni parolayla kilidi aç.');
+    }
+  }
+
+  /** @param {{ rewrite?: boolean }} [options] rewrite: replace every cloud copy (used when encryption is turned on or off) */
+  async pushBackup({ rewrite = false } = {}) {
     if (!this.isConfigured()) {
       throw new Error('Bulut yedekleme URL ve Sync Token ayarlanmamış');
     }
     if (this.syncing) return { ok: false, skipped: true };
     this.syncing = true;
     try {
-      const snapshot = this.exportSnapshot();
-      const targetUrl = `${this.url}?route=sync/push`;
-      const res = await this.fetchImpl(targetUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.token}`,
-        },
-        body: JSON.stringify(snapshot),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
+      let snapshot = this.exportSnapshot();
+      if (this.e2eKey) snapshot = await e2e.encryptSnapshot(this.e2eKey, snapshot);
+      if (rewrite) snapshot.rewrite = true;
+      const data = await this._request('sync/push', { method: 'POST', body: snapshot });
       this.lastPushAt = new Date().toISOString();
       this.lastError = null;
+      this.lastErrorCode = null;
       this._saveConfig();
-      return { ok: true, pushed: data.counts || {}, lastPushAt: this.lastPushAt };
+      return { ok: true, pushed: data.counts || {}, lastPushAt: this.lastPushAt, encrypted: Boolean(this.e2eKey) };
     } catch (err) {
-      const code = err && err.cause && err.cause.code ? err.cause.code : '';
-      this.lastError = code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN'
-        ? `SSL sertifikası doğrulanamadı (${code}). cPanel → SSL/TLS Status → Run AutoSSL çalıştırın.`
-        : (err && err.message ? err.message : String(err));
-      throw new Error(this.lastError);
+      throw this._rememberError(err);
     } finally {
       this.syncing = false;
     }
@@ -537,31 +584,117 @@ class CloudSyncClient {
     if (this.syncing) return { ok: false, skipped: true };
     this.syncing = true;
     try {
-      const targetUrl = `${this.url}?route=sync/pull`;
-      const res = await this.fetchImpl(targetUrl, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-        },
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      let data = await this._request('sync/pull');
+      this._checkEncryptionMeta(data.e2e || null);
+      if (!this.e2eKey) data = this._dropUnreadable(data);
+      if (this.e2eKey) {
+        data = await e2e.decryptDeep(this.e2eKey, data);
+        // The cloud keeps keyed hashes; compare against the plain hash this device uses.
+        for (const n of data.notes || []) {
+          if (typeof n.content === 'string') n.content_hash = crypto.createHash('sha256').update(n.content, 'utf8').digest('hex');
+        }
       }
       const applied = this.importSnapshot(data);
       this.lastPullAt = new Date().toISOString();
       this.lastError = null;
+      this.lastErrorCode = null;
       this._saveConfig();
       return { ok: true, applied, lastPullAt: this.lastPullAt };
     } catch (err) {
-      const code = err && err.cause && err.cause.code ? err.cause.code : '';
-      this.lastError = code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN'
-        ? `SSL sertifikası doğrulanamadı (${code}). cPanel → SSL/TLS Status → Run AutoSSL çalıştırın.`
-        : (err && err.message ? err.message : String(err));
-      throw new Error(this.lastError);
+      throw this._rememberError(err);
     } finally {
       this.syncing = false;
     }
+  }
+
+  /** Without a key, encrypted items cannot be read: leave them out instead of importing ciphertext. */
+  _dropUnreadable(data) {
+    const hasCipher = (item) => Object.values(item || {}).some((v) => (
+      e2e.isEncrypted(v) || (Array.isArray(v) && v.some((m) => m && e2e.isEncrypted(m.content)))
+    ));
+    const out = { ...data };
+    for (const key of ['projects', 'notes', 'facts', 'conversations', 'codeDecisions', 'codeCheckpoints']) {
+      if (Array.isArray(data[key])) out[key] = data[key].filter((item) => !hasCipher(item));
+    }
+    return out;
+  }
+
+  async _getEncryptionMeta() {
+    try {
+      const data = await this._request('sync/e2e');
+      return data.e2e || null;
+    } catch (err) {
+      if (err.code === 'not-found') {
+        throw syncError('e2e-unsupported', 'Web sitesindeki api.php şifrelemeyi desteklemiyor. Önce siteyi güncelle.');
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Turns on end-to-end encryption for this account's cloud backup and re-uploads
+   * everything encrypted. Fails if another device already set a passphrase.
+   */
+  async enableEncryption(passphrase) {
+    if (!this.isConfigured()) throw syncError('not-configured', 'Önce bulut yedeğini bağla');
+    if (String(passphrase || '').length < MIN_PASSPHRASE_LENGTH) {
+      throw syncError('e2e-weak', `Parola en az ${MIN_PASSPHRASE_LENGTH} karakter olmalı`);
+    }
+    const existing = await this._getEncryptionMeta();
+    if (existing) {
+      throw syncError('e2e-exists', 'Bulut yedeği zaten şifreli. Mevcut parolayla kilidi aç.');
+    }
+    // Bring cloud-only changes down first, while both sides are still readable.
+    await this.pullBackup();
+    const salt = e2e.newSalt();
+    const key = await e2e.deriveKey(passphrase, salt, e2e.DEFAULT_ITERATIONS);
+    const check = await e2e.makeCheck(key);
+    await this._request('sync/e2e', { method: 'POST', body: { salt, iterations: e2e.DEFAULT_ITERATIONS, check } });
+    this.e2eKey = key;
+    this.e2eSalt = salt;
+    this._saveConfig();
+    const pushed = await this._pushWhenIdle({ rewrite: true });
+    return { ok: true, pushed: pushed.pushed, status: this.getStatus() };
+  }
+
+  /** Unlocks an encrypted cloud backup on this device with the existing passphrase. */
+  async unlockEncryption(passphrase) {
+    if (!this.isConfigured()) throw syncError('not-configured', 'Önce bulut yedeğini bağla');
+    const meta = await this._getEncryptionMeta();
+    let key;
+    try {
+      key = await e2e.unlock(passphrase, meta);
+    } catch (err) {
+      throw syncError(err.code, err.code === 'e2e-wrong-passphrase' ? 'Şifreleme parolası yanlış' : 'Bu bulut yedeği şifreli değil');
+    }
+    this.e2eKey = key;
+    this.e2eSalt = meta.salt;
+    this.lastError = null;
+    this.lastErrorCode = null;
+    this._saveConfig();
+    const result = await this.syncNow();
+    return { ...result, status: this.getStatus() };
+  }
+
+  /** Waits for a background sync to finish, so a rewrite push is never skipped. */
+  async _pushWhenIdle(options) {
+    for (let i = 0; i < 120 && this.syncing; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return this.pushBackup(options);
+  }
+
+  /** Turns encryption off: the cloud copy is uploaded again as readable text. */
+  async disableEncryption() {
+    if (!this.isConfigured()) throw syncError('not-configured', 'Önce bulut yedeğini bağla');
+    if (!this.e2eKey) throw syncError('e2e-locked', 'Şifrelemeyi kapatmak için önce kilidi aç');
+    await this.pullBackup();
+    await this._request('sync/e2e', { method: 'DELETE' });
+    this.e2eKey = '';
+    this.e2eSalt = '';
+    this._saveConfig();
+    const pushed = await this._pushWhenIdle({ rewrite: true });
+    return { ok: true, pushed: pushed.pushed, status: this.getStatus() };
   }
 
   async syncNow() {
