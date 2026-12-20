@@ -86,7 +86,11 @@
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      if (data.code) err.code = data.code;
+      throw err;
+    }
     return data;
   }
 
@@ -389,12 +393,16 @@
     const selects = [
       document.getElementById('ctx-project-select'),
       document.getElementById('import-project-select'),
+      document.getElementById('doc-project-select'),
     ];
     for (const sel of selects) {
       if (!sel) continue;
       const prev = sel.value;
       const isImport = sel.id === 'import-project-select';
-      sel.innerHTML = `<option value="${isImport ? '' : 'all'}">${isImport ? T('Pick project automatically') : T('All Projects')}</option>`;
+      const isDoc = sel.id === 'doc-project-select';
+      // Documents go to the General project unless another one is picked.
+      if (isDoc) sel.innerHTML = '';
+      else sel.innerHTML = `<option value="${isImport ? '' : 'all'}">${isImport ? T('Pick project automatically') : T('All Projects')}</option>`;
       for (const p of state.projects) {
         const opt = document.createElement('option');
         opt.value = p.slug;
@@ -402,6 +410,7 @@
         sel.appendChild(opt);
       }
       if (prev) sel.value = prev;
+      else if (isDoc) sel.value = 'genel';
     }
   }
 
@@ -2310,6 +2319,64 @@
     document.getElementById('ctx-token-badge').textContent = T('~{tokens} tokens · {chars} characters', { tokens: approxTokens, chars: (res.text || '').length });
   }
 
+  function fileToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function documentErrorText(err) {
+    const byCode = {
+      unsupported: T('Unsupported file type. Upload a PDF, DOCX, TXT or MD file.'),
+      empty: T('The file is empty'),
+      invalid: T('The file is damaged or not in the expected format'),
+      encrypted: T('Password-protected PDFs are not supported'),
+      'no-text': T('No readable text found (it may be a scanned document)'),
+    };
+    return byCode[err.code] || err.message;
+  }
+
+  async function handleDocumentFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const statusBox = document.getElementById('doc-result');
+    const list = document.getElementById('doc-result-list');
+    const project = document.getElementById('doc-project-select').value;
+    let added = 0;
+    for (const file of files) {
+      statusBox.textContent = T('Processing "{name}"...', { name: file.name });
+      const li = document.createElement('li');
+      try {
+        const res = await api('/api/ingest/document', {
+          method: 'POST',
+          body: { filename: file.name, contentBase64: fileToBase64(await file.arrayBuffer()), project },
+        });
+        if (!res.duplicate) added += 1;
+        const detail = res.duplicate
+          ? T('already in memory')
+          : (res.pages ? T('{pages} pages · {chars} characters', { pages: res.pages, chars: res.chars.toLocaleString(i18n.locale) })
+            : T('{chars} characters', { chars: res.chars.toLocaleString(i18n.locale) }));
+        li.innerHTML = `<span class="doc-ok">${icon('check', 13)}</span><span class="doc-name">${escapeHtml(file.name)}</span>`
+          + `<span class="muted-xs">${escapeHtml(detail)}</span>`
+          + `<button type="button" class="btn btn-sm" data-open="${escapeHtml(res.path)}">${escapeHtml(T('Open Note'))}</button>`;
+        li.querySelector('[data-open]').onclick = () => openNote(res.path);
+      } catch (err) {
+        li.innerHTML = `<span class="doc-err">${icon('alert-triangle', 13)}</span><span class="doc-name">${escapeHtml(file.name)}</span>`
+          + `<span class="muted-xs">${escapeHtml(documentErrorText(err))}</span>`;
+      }
+      list.prepend(li);
+    }
+    statusBox.textContent = T('Documents added: {n}', { n: added });
+    if (added) {
+      await refreshAllSidebarData();
+      showToast(T('Documents added: {n}', { n: added }));
+    }
+  }
+
   async function handleExportFile(file) {
     const statusBox = document.getElementById('import-result');
     statusBox.textContent = T('Processing "{name}"...', { name: file.name });
@@ -3247,6 +3314,21 @@
       } catch {
         showToast(T('Server shut down'));
       }
+    };
+
+    const docDz = document.getElementById('doc-dropzone');
+    const docInp = document.getElementById('doc-file-input');
+    docDz.onclick = () => docInp.click();
+    docDz.ondragover = (e) => { e.preventDefault(); docDz.classList.add('dragover'); };
+    docDz.ondragleave = () => docDz.classList.remove('dragover');
+    docDz.ondrop = (e) => {
+      e.preventDefault();
+      docDz.classList.remove('dragover');
+      handleDocumentFiles(e.dataTransfer.files);
+    };
+    docInp.onchange = () => {
+      handleDocumentFiles(docInp.files);
+      docInp.value = '';
     };
 
     const dz = document.getElementById('import-dropzone');

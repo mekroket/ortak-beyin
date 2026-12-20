@@ -30,6 +30,8 @@ const {
   classifyProject,
 } = require('./intelligence');
 
+const { extractDocumentText, DocumentError } = require('./documents');
+
 const {
   scanCodeRepository,
   readCodeFileSlice,
@@ -2009,6 +2011,58 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       this._refreshProjectIndexFile(saved.projectSlug);
     }
     return saved;
+  }
+
+  /**
+   * Imports a PDF, DOCX, TXT or Markdown file as a vault note with its full text.
+   * The note lives in 04-Bilgi-Bankasi/Belgeler (or the project's Belgeler folder);
+   * uploading the same file again is detected by its SHA-256 and changes nothing.
+   * @param {{ filename: string, buffer: Buffer, project?: string }} input
+   */
+  importDocument({ filename, buffer, project }) {
+    const sourceName = path.basename(String(filename || 'belge'));
+    const extracted = extractDocumentText({ buffer, filename: sourceName });
+    if (extracted.warnings.includes('no-text')) {
+      throw new DocumentError('no-text', extracted.kind === 'pdf'
+        ? 'Bu PDF\'te okunabilir metin yok (taranmış bir belge olabilir)'
+        : 'Belgede metin bulunamadı');
+    }
+
+    const sha = crypto.createHash('sha256').update(buffer).digest('hex');
+    const baseName = sourceName.replace(/\.[^.]+$/, '');
+    const title = baseName.trim() || 'Belge';
+    const projSlug = project ? slugify(project) : 'genel';
+    // The file type is part of the note name, so report.pdf and report.docx stay separate notes.
+    const fileSlug = `${slugify(baseName) || `belge-${Date.now()}`}-${extracted.kind}`;
+    const folder = projSlug && projSlug !== 'genel' ? `02-Projeler/${projSlug}/Belgeler` : '04-Bilgi-Bankasi/Belgeler';
+    const notePath = `${folder}/${fileSlug}.md`;
+
+    const existing = this.readNote(notePath);
+    if (existing) {
+      const fm = parseFrontmatter(existing.content).frontmatter || {};
+      if (fm.source_sha256 === sha) {
+        return { duplicate: true, note: existing, kind: extracted.kind, pages: extracted.pages, chars: extracted.text.length };
+      }
+    }
+
+    const kindLabel = { pdf: 'PDF', docx: 'Word', text: 'Metin', markdown: 'Markdown' }[extracted.kind] || extracted.kind;
+    const meta = [`Kaynak dosya: ${sourceName}`, kindLabel];
+    if (extracted.pages) meta.push(`${extracted.pages} sayfa`);
+    meta.push(`${extracted.text.length.toLocaleString('tr-TR')} karakter`);
+    const content = serializeFrontmatter({
+      title,
+      type: 'document',
+      source_file: sourceName,
+      source_type: extracted.kind,
+      pages: extracted.pages || undefined,
+      source_sha256: sha,
+      imported: new Date().toISOString(),
+      project: projSlug || 'genel',
+      tags: ['belge', extracted.kind],
+    }, `# ${title}\n\n> ${meta.join(' · ')}\n\n${extracted.text}\n`);
+
+    const note = this.saveNote({ notePath, content, title, project: projSlug, tags: ['belge', extracted.kind] });
+    return { duplicate: false, note, kind: extracted.kind, pages: extracted.pages, chars: extracted.text.length };
   }
 
   deleteNote(relPath) {

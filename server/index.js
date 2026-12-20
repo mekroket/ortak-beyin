@@ -667,6 +667,28 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, { ok: true, source: updated, sources: brain.listSyncSources() }, origin);
       }
 
+      if (req.method === 'POST' && pathname === '/api/ingest/document') {
+        const body = await readJsonBody(req);
+        const buffer = body.contentBase64 ? Buffer.from(body.contentBase64, 'base64') : null;
+        try {
+          const result = brain.importDocument({ filename: body.filename || '', buffer, project: body.project || '' });
+          return sendJson(res, 200, {
+            ok: true,
+            duplicate: result.duplicate,
+            path: result.note.path,
+            title: result.note.title,
+            kind: result.kind,
+            pages: result.pages,
+            chars: result.chars,
+          }, origin);
+        } catch (err) {
+          if (err && err.code && ['unsupported', 'empty', 'invalid', 'encrypted', 'no-text'].includes(err.code)) {
+            return sendJson(res, 422, { error: err.message, code: err.code }, origin);
+          }
+          throw err;
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/ingest/export') {
         const body = await readJsonBody(req);
         const buffer = body.contentBase64 ? Buffer.from(body.contentBase64, 'base64') : null;

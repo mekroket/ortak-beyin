@@ -2082,6 +2082,35 @@ html, body {
   color: var(--text);
 }
 
+.doc-result-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.doc-result-list:empty { display: none; }
+.doc-result-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sidebar);
+  font-size: 12.5px;
+}
+.doc-result-list .doc-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-result-list .muted-xs { flex: 1; }
+.doc-ok { color: var(--green); display: inline-flex; }
+.doc-err { color: var(--red); display: inline-flex; }
+
 .code-row {
   background: var(--bg-sidebar);
   border: 1px solid var(--border);

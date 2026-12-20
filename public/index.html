@@ -754,6 +754,22 @@
             </div>
 
             <div class="settings-section">
+              <h2 data-i18n>Upload Documents</h2>
+              <p class="muted" data-i18n>Add PDF, Word (<code>.docx</code>), text or Markdown files to your memory. The full text is saved as a note, so every AI connected to OmniBase can search and read it.</p>
+              <div id="doc-dropzone" class="dropzone">
+                <span data-icon="upload" data-size="16"></span>
+                <span data-i18n>Click to choose files or drop them here (.pdf, .docx, .txt, .md)</span>
+                <input type="file" id="doc-file-input" accept=".pdf,.docx,.txt,.md,.markdown" multiple hidden />
+              </div>
+              <div class="inline-row">
+                <select id="doc-project-select" class="styled-select" aria-label="Project" data-i18n-attr="aria-label"></select>
+                <span id="doc-result" class="status-text"></span>
+              </div>
+              <ul id="doc-result-list" class="doc-result-list"></ul>
+              <p class="muted-xs" data-i18n>Scanned PDFs (images only) and password-protected PDFs cannot be read.</p>
+            </div>
+
+            <div class="settings-section">
               <h2 data-i18n>Import Chat History</h2>
               <p class="muted" data-i18n>Upload ChatGPT (<code>.zip</code> or <code>conversations.json</code>), Claude (<code>conversations.json</code>) or Gemini Takeout files.</p>
               <div id="import-dropzone" class="dropzone">

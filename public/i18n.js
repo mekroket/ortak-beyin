@@ -25,6 +25,19 @@
   }
 
   const TR = {
+    "Upload Documents": "Belge Yükle",
+    "Add PDF, Word (<code>.docx</code>), text or Markdown files to your memory. The full text is saved as a note, so every AI connected to OmniBase can search and read it.": "PDF, Word (<code>.docx</code>), metin veya Markdown dosyalarını hafızana ekle. Tam metin not olarak kaydedilir; OmniBase'e bağlı her yapay zeka onu arayıp okuyabilir.",
+    "Click to choose files or drop them here (.pdf, .docx, .txt, .md)": "Dosya seçmek için tıkla veya buraya bırak (.pdf, .docx, .txt, .md)",
+    "Scanned PDFs (images only) and password-protected PDFs cannot be read.": "Taranmış (yalnızca görüntü içeren) ve parola korumalı PDF'ler okunamaz.",
+    "already in memory": "zaten hafızada",
+    "{pages} pages · {chars} characters": "{pages} sayfa · {chars} karakter",
+    "{chars} characters": "{chars} karakter",
+    "Documents added: {n}": "Eklenen belge: {n}",
+    "Unsupported file type. Upload a PDF, DOCX, TXT or MD file.": "Desteklenmeyen dosya türü. PDF, DOCX, TXT veya MD dosyası yükleyin.",
+    "The file is empty": "Dosya boş",
+    "The file is damaged or not in the expected format": "Dosya bozuk veya beklenen biçimde değil",
+    "Password-protected PDFs are not supported": "Parola korumalı PDF'ler desteklenmiyor",
+    "No readable text found (it may be a scanned document)": "Okunabilir metin bulunamadı (taranmış bir belge olabilir)",
     "\"{name}\" created": "\"{name}\" oluşturuldu",
     "+ New": "+ Yeni",
     "0 characters": "0 karakter",

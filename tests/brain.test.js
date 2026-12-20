@@ -1349,3 +1349,118 @@ test('13. Antigravity MCP, non-destructive hooks/rules install, live auto-refres
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 14. Document import (PDF, DOCX, TXT)
+// ---------------------------------------------------------------------------
+function buildTestPdf(objectBodies, extraTrailer = '') {
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  objectBodies.forEach((body, i) => {
+    offsets.push(Buffer.byteLength(out, 'latin1'));
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xrefPos = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objectBodies.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<< /Size ${objectBodies.length + 1} /Root 1 0 R ${extraTrailer}>>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+function pdfStream(text) {
+  const data = zlib.deflateSync(Buffer.from(text, 'latin1')).toString('latin1');
+  return `<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n${data}\nendstream`;
+}
+
+function buildSamplePdf(extraTrailer = '') {
+  // Page 1: simple font, WinAnsi + /Differences for Turkish letters; page 2: Type0 font with a ToUnicode CMap.
+  const page1 = 'BT /F1 12 Tf 72 720 Td (Da\xf0 ve \xfeehir) Tj 0 -14 Td (Kap\xfd) Tj 0 -14 Td [(Hello) -300 (World)] TJ ET';
+  const page2 = 'BT /F2 12 Tf 72 720 Td <000100020003> Tj ET';
+  const cmap = [
+    '/CIDInit /ProcSet findresource begin 12 dict begin begincmap',
+    '1 begincodespacerange <0000> <FFFF> endcodespacerange',
+    '2 beginbfchar <0001> <0130> <0002> <007A> endbfchar',
+    '1 beginbfrange <0003> <0004> <00E7> endbfrange',
+    'endcmap end end',
+  ].join('\n');
+  return buildTestPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [240 /gbreve 253 /dotlessi 254 /scedilla] >> >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>',
+    pdfStream(page1),
+    pdfStream(page2),
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /X /DW 1000 >>',
+    pdfStream(cmap),
+  ], extraTrailer);
+}
+
+function buildSampleDocx() {
+  const { createZipBuffer } = require('../scripts/build-downloads');
+  const styles = '<?xml version="1.0"?><w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="Balk1"><w:name w:val="heading 1"/></w:style></w:styles>';
+  const doc = [
+    '<?xml version="1.0"?><w:document xmlns:w="w"><w:body>',
+    '<w:p><w:pPr><w:pStyle w:val="Balk1"/></w:pPr><w:r><w:t>Yöntem</w:t></w:r></w:p>',
+    '<w:p><w:r><w:t xml:space="preserve">SQLite &amp; Node </w:t></w:r><w:r><w:t>seçildi.</w:t></w:r></w:p>',
+    '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>Birinci madde</w:t></w:r></w:p>',
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Aşama</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Süre</w:t></w:r></w:p></w:tc></w:tr>',
+    '<w:tr><w:tc><w:p><w:r><w:t>Literatür</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>3 ay</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+    '</w:body></w:document>',
+  ].join('');
+  return createZipBuffer([
+    { name: 'word/document.xml', data: Buffer.from(doc, 'utf8') },
+    { name: 'word/styles.xml', data: Buffer.from(styles, 'utf8') },
+  ]);
+}
+
+test('14. Document import: PDF (simple + ToUnicode fonts), DOCX to Markdown, legacy TXT, duplicates and errors', async () => {
+  const { extractDocumentText } = require('../server/documents');
+
+  const pdf = extractDocumentText({ buffer: buildSamplePdf(), filename: 'ornek.pdf' });
+  assert.equal(pdf.kind, 'pdf');
+  assert.equal(pdf.pages, 2);
+  assert.ok(pdf.text.includes('Dağ ve şehir\nKapı\nHello World'), pdf.text);
+  assert.ok(pdf.text.includes('<!-- page 2 -->\nİzç'), pdf.text);
+
+  assert.throws(() => extractDocumentText({ buffer: buildSamplePdf('/Encrypt 11 0 R '), filename: 'kilitli.pdf' }), { code: 'encrypted' });
+  assert.throws(() => extractDocumentText({ buffer: Buffer.from('not a pdf'), filename: 'x.pdf' }), { code: 'invalid' });
+  assert.throws(() => extractDocumentText({ buffer: Buffer.from('a'), filename: 'x.exe' }), { code: 'unsupported' });
+
+  const docx = extractDocumentText({ buffer: buildSampleDocx(), filename: 'tez.docx' });
+  assert.equal(docx.text, '## Yöntem\n\nSQLite & Node seçildi.\n\n- Birinci madde\n\n| Aşama | Süre |\n| --- | --- |\n| Literatür | 3 ay |');
+
+  // Windows-1254 (Turkish) text falls back cleanly when it is not valid UTF-8
+  const txt = extractDocumentText({ buffer: Buffer.from([0xde, 0x69, 0xfe, 0x6c, 0x69]), filename: 'eski.txt' });
+  assert.equal(txt.text, 'Şişli');
+
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  try {
+    const first = brain.importDocument({ filename: 'Tez Planı.pdf', buffer: buildSamplePdf() });
+    assert.equal(first.duplicate, false);
+    assert.equal(first.note.path, '04-Bilgi-Bankasi/Belgeler/tez-plani-pdf.md');
+    assert.equal(first.note.title, 'Tez Planı');
+    assert.ok(first.note.content.includes('Dağ ve şehir'));
+
+    const again = brain.importDocument({ filename: 'Tez Planı.pdf', buffer: buildSamplePdf() });
+    assert.equal(again.duplicate, true);
+
+    // Same name, different type: separate note
+    const word = brain.importDocument({ filename: 'Tez Planı.docx', buffer: buildSampleDocx(), project: 'Ortak Beyin Sistemi' });
+    assert.equal(word.note.path, '02-Projeler/ortak-beyin-sistemi/Belgeler/tez-plani-docx.md');
+
+    const hits = brain.hybridSearch({ query: 'Literatür', limit: 5 });
+    assert.ok(hits.notes.some((n) => n.path === word.note.path));
+
+    assert.throws(
+      () => brain.importDocument({ filename: 'bos.pdf', buffer: buildTestPdf(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R >>']) }),
+      { code: 'no-text' }
+    );
+  } finally {
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
