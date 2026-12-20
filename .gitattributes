@@ -1,0 +1,8 @@
+# macOS launchers and shell scripts must keep Unix line endings, even when the
+# repository is cloned on Windows; a CRLF shebang stops them from running.
+*.command text eol=lf
+*.sh text eol=lf
+
+# Windows launchers keep Windows line endings.
+*.bat text eol=crlf
+*.vbs text eol=crlf
