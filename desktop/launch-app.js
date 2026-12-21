@@ -11,7 +11,18 @@ const { syncLocalPluginConfigs } = require('./setup-plugins');
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 3847);
 const APP_URL = `http://127.0.0.1:${PORT}`;
-const DATA_ROOT = process.env.OMNIBASE_DATA_HOME ? path.resolve(process.env.OMNIBASE_DATA_HOME) : ROOT;
+function resolveDefaultDataRoot() {
+  if (process.env.OMNIBASE_DATA_HOME) return path.resolve(process.env.OMNIBASE_DATA_HOME);
+  if (process.platform === 'win32') {
+    const installedAppDir = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OmniBase', 'app').toLowerCase();
+    if (installedAppDir && ROOT.toLowerCase() === installedAppDir) {
+      return path.join(os.homedir(), 'OmniBase');
+    }
+  }
+  return ROOT;
+}
+
+const DATA_ROOT = resolveDefaultDataRoot();
 const PROFILE_DIR = path.join(DATA_ROOT, 'data', 'desktop-profile');
 // The installed apps run without a console, so server output and start-up
 // failures go to a log file the user (or support) can open.
@@ -87,7 +98,7 @@ async function ensureServerRunning() {
     cwd: ROOT,
     detached: true,
     stdio: ['ignore', logFd, logFd],
-    env: { ...process.env, PORT: String(PORT) },
+    env: { ...process.env, PORT: String(PORT), OMNIBASE_DATA_HOME: DATA_ROOT },
   };
   if (process.platform === 'win32') {
     spawnOpts.windowsHide = true;

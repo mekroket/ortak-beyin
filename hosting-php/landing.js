@@ -335,9 +335,33 @@
     const dlBtn = el('btn-os-download');
     const dlLabel = el('btn-os-download-label');
     if (dlBtn && dlLabel) {
-      dlBtn.href = cfg.downloadUrl;
-      dlBtn.setAttribute('download', cfg.filename);
-      dlLabel.textContent = txt.buttonLabel;
+      if (activeOs === 'windows') {
+        dlBtn.href = '#indir';
+        dlBtn.removeAttribute('download');
+        dlLabel.textContent = lang === 'tr' ? 'PowerShell Kurulum Komutunu Kopyala' : 'Copy Windows Install Command';
+        dlBtn.onclick = async (e) => {
+          e.preventDefault();
+          const cmd = 'irm https://omnibase.com.tr/install-win.ps1 | iex';
+          try { await navigator.clipboard.writeText(cmd); } catch { /* ignore */ }
+          const prev = dlLabel.textContent;
+          dlLabel.textContent = lang === 'tr' ? 'Kopyalandı — PowerShell’e Yapıştır' : 'Copied — Paste in PowerShell';
+          setTimeout(() => { dlLabel.textContent = prev; }, 2600);
+        };
+      } else {
+        dlBtn.href = cfg.downloadUrl;
+        dlBtn.setAttribute('download', cfg.filename);
+        dlLabel.textContent = txt.buttonLabel;
+        dlBtn.onclick = null;
+      }
+    }
+
+    const heroWinBtn = el('btn-hero-dl-windows');
+    if (heroWinBtn) {
+      heroWinBtn.href = '#indir';
+      heroWinBtn.removeAttribute('download');
+      heroWinBtn.onclick = () => {
+        renderDownloadPlatform('windows');
+      };
     }
 
     const altLink = el('btn-alt-os-download');

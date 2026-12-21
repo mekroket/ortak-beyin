@@ -1,4 +1,4 @@
-# OmniBase Windows installer (runs from OmniBase-Setup.exe; no admin rights needed).
+﻿# OmniBase Windows installer (runs from OmniBase-Setup.exe; no admin rights needed).
 #
 # 1. Stops a running OmniBase, so files can be replaced on update.
 # 2. Copies the app to %LOCALAPPDATA%\Programs\OmniBase\app.
@@ -120,8 +120,8 @@ if (-not $haveRuntime) {
   }
 }
 
-# 4. Shortcuts and Settings > Apps entry
-$vbs = Join-Path $InstallDir 'OmniBase.vbs'
+# 4. Shortcuts (direct Microsoft-signed node.exe — Smart App Control safe) and Settings > Apps entry
+$launcherJs = Join-Path $appDir 'desktop\launch-app.js'
 $icon = Join-Path $InstallDir 'OmniBase.ico'
 if (-not $NoShortcuts) {
   $shell = New-Object -ComObject WScript.Shell
@@ -129,9 +129,10 @@ if (-not $NoShortcuts) {
     if (-not $dir) { continue }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $lnk = $shell.CreateShortcut((Join-Path $dir 'OmniBase.lnk'))
-    $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-    $lnk.Arguments = "//B `"$vbs`""
-    $lnk.WorkingDirectory = $InstallDir
+    $lnk.TargetPath = $runtimeNode
+    $lnk.Arguments = "--no-warnings `"$launcherJs`""
+    $lnk.WorkingDirectory = $appDir
+    $lnk.WindowStyle = 7
     $lnk.IconLocation = "$icon,0"
     $lnk.Description = 'OmniBase'
     $lnk.Save()

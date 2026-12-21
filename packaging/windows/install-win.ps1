@@ -109,17 +109,18 @@ function Install-OmniBase {
       Say 'Node.js verified (SHA-256).' 'Node.js dogrulandi (SHA-256).'
     }
 
-    # 5. Start Menu & Desktop shortcuts + Settings > Apps entry
-    $vbs = Join-Path $InstallDir 'OmniBase.vbs'
+    # 5. Start Menu & Desktop shortcuts pointing directly to Microsoft-signed node.exe (never blocked by Smart App Control!)
+    $launcherJs = Join-Path $appDir 'desktop\launch-app.js'
     $icon = Join-Path $InstallDir 'OmniBase.ico'
     $shell = New-Object -ComObject WScript.Shell
     foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
       if (-not $dir) { continue }
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
       $lnk = $shell.CreateShortcut((Join-Path $dir 'OmniBase.lnk'))
-      $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-      $lnk.Arguments = "//B `"$vbs`""
-      $lnk.WorkingDirectory = $InstallDir
+      $lnk.TargetPath = $runtimeNode
+      $lnk.Arguments = "--no-warnings `"$launcherJs`""
+      $lnk.WorkingDirectory = $appDir
+      $lnk.WindowStyle = 7
       $lnk.IconLocation = "$icon,0"
       $lnk.Description = 'OmniBase'
       $lnk.Save()
@@ -150,7 +151,8 @@ function Install-OmniBase {
 
     if (-not $env:OMNIBASE_NO_LAUNCH) {
       Say 'Opening OmniBase...' 'OmniBase aciliyor...'
-      Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "//B `"$vbs`""
+      $env:OMNIBASE_DATA_HOME = $DataHome
+      & $runtimeNode --no-warnings $launcherJs
     }
   } finally {
     if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue }

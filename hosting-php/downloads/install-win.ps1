@@ -12,7 +12,7 @@ function Install-OmniBase {
   $ProgressPreference = 'SilentlyContinue'
 
   $AppVersion = '1.0.0'
-  $ZipSha256 = '31f96ce6e85042dc766b881a0bb754479813d6e91c826481e2e9dd70ebd098b8'
+  $ZipSha256 = 'b0f0f7acbe5a7736537c8b199fe9ea19f32b5ec04805ed89a1ce82c9e04dfbd8'
   $NodeVersion = 'v24.24.0'
   $NodeSha256 = @{
     'x64'   = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
@@ -109,17 +109,18 @@ function Install-OmniBase {
       Say 'Node.js verified (SHA-256).' 'Node.js dogrulandi (SHA-256).'
     }
 
-    # 5. Start Menu & Desktop shortcuts + Settings > Apps entry
-    $vbs = Join-Path $InstallDir 'OmniBase.vbs'
+    # 5. Start Menu & Desktop shortcuts pointing directly to Microsoft-signed node.exe (never blocked by Smart App Control!)
+    $launcherJs = Join-Path $appDir 'desktop\launch-app.js'
     $icon = Join-Path $InstallDir 'OmniBase.ico'
     $shell = New-Object -ComObject WScript.Shell
     foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
       if (-not $dir) { continue }
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
       $lnk = $shell.CreateShortcut((Join-Path $dir 'OmniBase.lnk'))
-      $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-      $lnk.Arguments = "//B `"$vbs`""
-      $lnk.WorkingDirectory = $InstallDir
+      $lnk.TargetPath = $runtimeNode
+      $lnk.Arguments = "--no-warnings `"$launcherJs`""
+      $lnk.WorkingDirectory = $appDir
+      $lnk.WindowStyle = 7
       $lnk.IconLocation = "$icon,0"
       $lnk.Description = 'OmniBase'
       $lnk.Save()
@@ -150,7 +151,8 @@ function Install-OmniBase {
 
     if (-not $env:OMNIBASE_NO_LAUNCH) {
       Say 'Opening OmniBase...' 'OmniBase aciliyor...'
-      Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "//B `"$vbs`""
+      $env:OMNIBASE_DATA_HOME = $DataHome
+      & $runtimeNode --no-warnings $launcherJs
     }
   } finally {
     if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue }
