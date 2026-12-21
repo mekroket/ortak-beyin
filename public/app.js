@@ -728,8 +728,19 @@
         ? T('{n} own chats indexed', { n: st.totalOwnConversations })
         : T('Own chats only');
     }
-    if (hintEl && !st.configured) {
-      hintEl.textContent = T('Assistant service is not configured yet.');
+    if (hintEl) {
+      if (!st.configured) {
+        hintEl.innerHTML = `${escapeHtml(T('Assistant service is not configured yet.'))} <button type="button" class="hint-link-btn" data-open-ai-settings="1">${escapeHtml(T('Add API Key'))}</button>`;
+        const linkBtn = hintEl.querySelector('[data-open-ai-settings]');
+        if (linkBtn) {
+          linkBtn.onclick = () => {
+            switchView('connect');
+            if (state.switchSettingsTab) state.switchSettingsTab('developer');
+          };
+        }
+      } else {
+        hintEl.textContent = T('This assistant only reads your own conversation history and has no external connections.');
+      }
     }
   }
 
@@ -2972,7 +2983,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), generateContextPack(), checkAppUpdate(false)]);
+    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), loadAssistantProviderConfig(), generateContextPack(), checkAppUpdate(false)]);
   }
 
   async function generateContextPack() {
@@ -4430,6 +4441,146 @@
     }
   }
 
+  let assistantProviderPresets = null;
+
+  function applyAssistantPresetFields(providerId, { overwriteValues = true } = {}) {
+    if (!assistantProviderPresets || !assistantProviderPresets[providerId]) return;
+    const preset = assistantProviderPresets[providerId];
+    const urlEl = document.getElementById('ai-cfg-url');
+    const modelEl = document.getElementById('ai-cfg-model');
+    const keyEl = document.getElementById('ai-cfg-key');
+    if (urlEl) {
+      urlEl.placeholder = preset.baseUrl || 'https://api.example.com/v1';
+      if (overwriteValues && preset.baseUrl) urlEl.value = preset.baseUrl;
+    }
+    if (modelEl) {
+      modelEl.placeholder = preset.defaultModel || 'model-name';
+      if (overwriteValues && preset.defaultModel) modelEl.value = preset.defaultModel;
+    }
+    if (keyEl) {
+      keyEl.placeholder = preset.requiresKey
+        ? T('Paste your API key (leave blank to keep saved)')
+        : T('Optional for local Ollama');
+    }
+  }
+
+  function renderAssistantProviderConfig(cfg) {
+    if (!cfg) return;
+    if (cfg.presets) assistantProviderPresets = cfg.presets;
+    const badge = document.getElementById('ai-cfg-badge');
+    const providerEl = document.getElementById('ai-cfg-provider');
+    const modelEl = document.getElementById('ai-cfg-model');
+    const urlEl = document.getElementById('ai-cfg-url');
+    const keyEl = document.getElementById('ai-cfg-key');
+    const limitEl = document.getElementById('ai-cfg-limit');
+    const clearBtn = document.getElementById('btn-ai-cfg-clear');
+
+    if (providerEl && cfg.provider) providerEl.value = cfg.provider;
+    if (modelEl) modelEl.value = cfg.model || '';
+    if (urlEl) urlEl.value = cfg.baseUrl || '';
+    if (keyEl) keyEl.value = '';
+    if (limitEl) limitEl.value = String(cfg.dailyRequestLimit || 100);
+    applyAssistantPresetFields(cfg.provider || 'openai', { overwriteValues: false });
+
+    if (badge) {
+      if (cfg.configured && cfg.source === 'local') {
+        const keyNote = cfg.apiKeyPreview ? ` · ${cfg.apiKeyPreview}` : '';
+        badge.textContent = `${T('Active')} · ${cfg.model || cfg.provider}${keyNote}`;
+      } else if (cfg.configured) {
+        badge.textContent = T('Active');
+      } else {
+        badge.textContent = T('Not set up');
+      }
+    }
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', cfg.source !== 'local');
+    }
+  }
+
+  async function loadAssistantProviderConfig() {
+    try {
+      const res = await api('/api/assistant/config');
+      if (res && res.config) renderAssistantProviderConfig(res.config);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function saveAssistantProviderConfig() {
+    const saveBtn = document.getElementById('btn-ai-cfg-save');
+    const statusEl = document.getElementById('ai-cfg-status');
+    const provider = document.getElementById('ai-cfg-provider').value;
+    const model = document.getElementById('ai-cfg-model').value.trim();
+    const baseUrl = document.getElementById('ai-cfg-url').value.trim();
+    const apiKey = document.getElementById('ai-cfg-key').value.trim();
+    const dailyRequestLimit = Number(document.getElementById('ai-cfg-limit').value) || 100;
+
+    if (saveBtn) saveBtn.disabled = true;
+    if (statusEl) statusEl.textContent = '';
+    try {
+      const res = await api('/api/assistant/config', {
+        method: 'POST',
+        body: { provider, model, baseUrl, apiKey, dailyRequestLimit },
+      });
+      if (res && res.config) renderAssistantProviderConfig(res.config);
+      if (res && res.status) {
+        state.assistantStatus = res.status;
+        renderAssistantStatus();
+      }
+      if (statusEl) statusEl.textContent = T('AI provider saved locally. Chat is ready to use.');
+      showToast(T('AI provider settings saved'));
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message || T('Could not save settings');
+      showToast(T('Error: {error}', { error: err.message }));
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function testAssistantProviderConfig() {
+    const testBtn = document.getElementById('btn-ai-cfg-test');
+    const statusEl = document.getElementById('ai-cfg-status');
+    const provider = document.getElementById('ai-cfg-provider').value;
+    const model = document.getElementById('ai-cfg-model').value.trim();
+    const baseUrl = document.getElementById('ai-cfg-url').value.trim();
+    const apiKey = document.getElementById('ai-cfg-key').value.trim();
+
+    if (testBtn) testBtn.disabled = true;
+    if (statusEl) statusEl.textContent = T('Testing connection...');
+    try {
+      const res = await api('/api/assistant/test', {
+        method: 'POST',
+        body: { provider, model, baseUrl, apiKey },
+      });
+      const msg = T('Connection successful ({model} · {ms} ms)', { model: res.model || model, ms: res.latencyMs || 0 });
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg);
+    } catch (err) {
+      const errMsg = err.message || T('Connection failed');
+      if (statusEl) statusEl.textContent = errMsg;
+      showToast(T('Error: {error}', { error: errMsg }));
+    } finally {
+      if (testBtn) testBtn.disabled = false;
+    }
+  }
+
+  async function clearAssistantProviderConfig() {
+    if (!confirm(T('Remove the saved local AI API key from this computer?'))) return;
+    const statusEl = document.getElementById('ai-cfg-status');
+    try {
+      const res = await api('/api/assistant/config', { method: 'DELETE' });
+      if (res && res.config) renderAssistantProviderConfig(res.config);
+      if (res && res.status) {
+        state.assistantStatus = res.status;
+        renderAssistantStatus();
+      }
+      if (statusEl) statusEl.textContent = T('Saved API key removed.');
+      showToast(T('Saved API key removed.'));
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
   async function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -4470,6 +4621,10 @@
     document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
     document.getElementById('btn-install-pwa').onclick = () => handleInstallPwaClick();
     document.getElementById('btn-toggle-autostart').onclick = () => toggleAutostart();
+    document.getElementById('ai-cfg-provider').onchange = (e) => applyAssistantPresetFields(e.target.value, { overwriteValues: true });
+    document.getElementById('btn-ai-cfg-save').onclick = () => saveAssistantProviderConfig();
+    document.getElementById('btn-ai-cfg-test').onclick = () => testAssistantProviderConfig();
+    document.getElementById('btn-ai-cfg-clear').onclick = () => clearAssistantProviderConfig();
     document.getElementById('pwa-modal-close').onclick = () => closePwaInstallModal();
     document.getElementById('btn-pwa-modal-cancel').onclick = () => closePwaInstallModal();
     document.getElementById('btn-pwa-modal-install').onclick = () => triggerNativePwaPrompt();

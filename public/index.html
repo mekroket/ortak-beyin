@@ -1000,7 +1000,52 @@
               <div id="settings-panel-developer" class="settings-panel">
                 <div class="settings-panel-head">
                   <h1 data-i18n>AI &amp; Developer</h1>
-                  <p class="muted" data-i18n>Context packs, local meaning-based search (Ollama), MCP server, and system instructions.</p>
+                  <p class="muted" data-i18n>Assistant API keys, context packs, local meaning-based search (Ollama), MCP server, and system instructions.</p>
+                </div>
+
+                <div class="settings-section">
+                  <div class="section-head-row">
+                    <div>
+                      <h2 data-i18n>Assistant Chat Model &amp; API Key</h2>
+                      <p class="muted" data-i18n>Connect your own OpenAI, Google Gemini, Anthropic Claude, OpenRouter, local Ollama, or any OpenAI-compatible endpoint to power the Chat screen. Your key is stored only on this computer and is never synced to the cloud.</p>
+                    </div>
+                    <span id="ai-cfg-badge" class="muted-xs" data-i18n>Not set up</span>
+                  </div>
+                  <div class="ai-cfg-grid">
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>Provider</span>
+                      <select id="ai-cfg-provider" class="styled-select">
+                        <option value="openai">OpenAI (ChatGPT)</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="anthropic">Anthropic Claude</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="ollama">Ollama (Local / Free)</option>
+                        <option value="custom" data-i18n>Custom (OpenAI-Compatible)</option>
+                      </select>
+                    </label>
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>Model</span>
+                      <input id="ai-cfg-model" type="text" placeholder="gpt-4o-mini" />
+                    </label>
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>API Key</span>
+                      <input id="ai-cfg-key" type="password" autocomplete="new-password" placeholder="Paste your API key (leave blank to keep saved)" data-i18n-attr="placeholder" />
+                    </label>
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>API Base URL</span>
+                      <input id="ai-cfg-url" type="url" placeholder="https://api.openai.com/v1" />
+                    </label>
+                  </div>
+                  <div class="inline-row">
+                    <label class="inline-check">
+                      <span class="muted-xs" data-i18n>Daily request limit</span>
+                      <input id="ai-cfg-limit" type="number" min="1" max="5000" value="100" class="ai-cfg-limit-input" />
+                    </label>
+                    <button class="btn btn-primary btn-sm" id="btn-ai-cfg-save" type="button" data-i18n>Save</button>
+                    <button class="btn btn-sm" id="btn-ai-cfg-test" type="button" data-i18n>Test Connection</button>
+                    <button class="btn btn-sm danger-btn hidden" id="btn-ai-cfg-clear" type="button" data-i18n>Clear Key</button>
+                  </div>
+                  <div id="ai-cfg-status" class="status-text"></div>
                 </div>
 
                 <div class="settings-section">

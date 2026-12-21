@@ -8,11 +8,87 @@
  * - Enforces daily request/token quotas and records local usage/cost logs in SQLite.
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 const DEFAULT_DAILY_REQUEST_LIMIT = 100;
 const DEFAULT_DAILY_TOKEN_LIMIT = 200000;
 const MAX_HISTORY_TURNS = 12;
 const MAX_USER_MESSAGE_CHARS = 8000;
 const REQUEST_TIMEOUT_MS = 45000;
+
+const PROVIDER_PRESETS = {
+  openai: {
+    id: 'openai',
+    label: 'OpenAI (ChatGPT)',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    protocol: 'openai',
+    requiresKey: true,
+  },
+  gemini: {
+    id: 'gemini',
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    protocol: 'openai',
+    requiresKey: true,
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-5',
+    protocol: 'anthropic',
+    requiresKey: true,
+  },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'anthropic/claude-sonnet-4',
+    protocol: 'openai',
+    requiresKey: true,
+  },
+  ollama: {
+    id: 'ollama',
+    label: 'Ollama (Local / Free)',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'llama3.1',
+    protocol: 'openai',
+    requiresKey: false,
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom (OpenAI-Compatible)',
+    baseUrl: '',
+    defaultModel: '',
+    protocol: 'openai',
+    requiresKey: true,
+  },
+};
+
+function maskApiKey(key) {
+  const clean = String(key || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return '****';
+  return `${clean.slice(0, 4)}...${clean.slice(-4)}`;
+}
+
+function normalizeBaseUrl(url) {
+  const clean = String(url || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  let parsed;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error('Geçersiz API adresi (Base URL). https:// veya http:// ile başlamalıdır.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('API adresi yalnızca http:// veya https:// olabilir.');
+  }
+  return clean;
+}
 
 // Approximate per-token cost rates for local budget tracking (USD per 1M tokens)
 const INPUT_COST_PER_MILLION = 0.27;
@@ -69,9 +145,152 @@ class AssistantChatService {
     this.brain = brain;
     this.env = env || process.env;
     this.fetchImpl = fetchImpl || globalThis.fetch.bind(globalThis);
+    this.configFile = this.brain && this.brain.dataDir
+      ? path.join(this.brain.dataDir, 'assistant-config.json')
+      : null;
   }
 
-  _getConfig() {
+  _readLocalConfig() {
+    if (!this.configFile) return null;
+    try {
+      if (!fs.existsSync(this.configFile)) return null;
+      const raw = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+      if (!raw || typeof raw !== 'object') return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  saveLocalConfig(input = {}) {
+    if (!this.configFile) throw new Error('Yapılandırma dizini bulunamadı.');
+    const existing = this._readLocalConfig() || {};
+    const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, input.provider)
+      ? input.provider
+      : (existing.provider && Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, existing.provider) ? existing.provider : 'openai');
+    const preset = PROVIDER_PRESETS[providerId];
+
+    const rawBaseUrl = input.baseUrl !== undefined ? String(input.baseUrl).trim() : (existing.baseUrl || preset.baseUrl);
+    const baseUrl = normalizeBaseUrl(rawBaseUrl || preset.baseUrl);
+    if (!baseUrl) {
+      throw new Error('API Base URL boş bırakılamaz.');
+    }
+
+    const model = String(input.model !== undefined ? input.model : (existing.model || preset.defaultModel)).trim();
+    if (!model) {
+      throw new Error('Model adı boş bırakılamaz.');
+    }
+
+    let apiKey = String(existing.apiKey || '').trim();
+    if (input.clearApiKey === true) {
+      apiKey = '';
+    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+      apiKey = input.apiKey.trim();
+    }
+
+    if (preset.requiresKey && !apiKey) {
+      throw new Error('Bu sağlayıcı için API anahtarı gereklidir.');
+    }
+
+    const dailyRequestLimit = Math.max(
+      1,
+      Math.min(5000, Number(input.dailyRequestLimit || existing.dailyRequestLimit || DEFAULT_DAILY_REQUEST_LIMIT))
+    );
+
+    const payload = {
+      provider: providerId,
+      protocol: preset.protocol,
+      baseUrl,
+      model,
+      apiKey,
+      dailyRequestLimit,
+      updatedAt: new Date().toISOString(),
+    };
+
+    fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
+    fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    return this.getPublicConfig();
+  }
+
+  clearLocalConfig() {
+    if (this.configFile && fs.existsSync(this.configFile)) {
+      fs.rmSync(this.configFile, { force: true });
+    }
+    return this.getPublicConfig();
+  }
+
+  getPublicConfig() {
+    const local = this._readLocalConfig();
+    if (local && (local.apiKey || local.provider === 'ollama')) {
+      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, local.provider) ? local.provider : 'custom';
+      return {
+        configured: true,
+        source: 'local',
+        provider: providerId,
+        baseUrl: String(local.baseUrl || PROVIDER_PRESETS[providerId].baseUrl || ''),
+        model: String(local.model || PROVIDER_PRESETS[providerId].defaultModel || ''),
+        hasApiKey: Boolean(local.apiKey),
+        apiKeyPreview: maskApiKey(local.apiKey),
+        dailyRequestLimit: Number(local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT,
+        presets: PROVIDER_PRESETS,
+      };
+    }
+
+    const envKey = String(this.env.ASSISTANT_API_KEY || '').trim();
+    return {
+      configured: Boolean(envKey),
+      source: envKey ? 'env' : 'none',
+      provider: 'openai',
+      baseUrl: PROVIDER_PRESETS.openai.baseUrl,
+      model: PROVIDER_PRESETS.openai.defaultModel,
+      hasApiKey: Boolean(envKey),
+      apiKeyPreview: envKey ? 'env' : '',
+      dailyRequestLimit: Math.max(1, Number(this.env.ASSISTANT_DAILY_REQUEST_LIMIT) || DEFAULT_DAILY_REQUEST_LIMIT),
+      presets: PROVIDER_PRESETS,
+    };
+  }
+
+  _getConfig(overrideInput = null) {
+    const local = this._readLocalConfig();
+    if (overrideInput && typeof overrideInput === 'object') {
+      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, overrideInput.provider)
+        ? overrideInput.provider
+        : ((local && local.provider) || 'openai');
+      const preset = PROVIDER_PRESETS[providerId];
+      const baseUrl = normalizeBaseUrl(overrideInput.baseUrl || (local && local.baseUrl) || preset.baseUrl);
+      const model = String(overrideInput.model || (local && local.model) || preset.defaultModel).trim();
+      const apiKey = String(overrideInput.apiKey || (local && local.apiKey) || '').trim();
+      const configured = Boolean(baseUrl && model && (apiKey || !preset.requiresKey));
+      return {
+        configured,
+        provider: providerId,
+        protocol: preset.protocol,
+        apiKey,
+        baseUrl,
+        model,
+        dailyRequestLimit: Math.max(1, Number(overrideInput.dailyRequestLimit || (local && local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT)),
+        dailyTokenLimit: Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT),
+      };
+    }
+
+    if (local && (local.apiKey || local.provider === 'ollama')) {
+      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, local.provider) ? local.provider : 'custom';
+      const preset = PROVIDER_PRESETS[providerId];
+      const baseUrl = String(local.baseUrl || preset.baseUrl || '').trim().replace(/\/+$/, '');
+      const model = String(local.model || preset.defaultModel || '').trim();
+      const apiKey = String(local.apiKey || '').trim();
+      return {
+        configured: Boolean(baseUrl && model && (apiKey || !preset.requiresKey)),
+        provider: providerId,
+        protocol: local.protocol || preset.protocol || 'openai',
+        apiKey,
+        baseUrl,
+        model,
+        dailyRequestLimit: Math.max(1, Number(local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT),
+        dailyTokenLimit: Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT),
+      };
+    }
+
     const apiKey = String(this.env.ASSISTANT_API_KEY || '').trim();
     const baseUrl = String(this.env.ASSISTANT_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
     const model = String(this.env.ASSISTANT_MODEL || 'deepseek-chat').trim();
@@ -79,12 +298,153 @@ class AssistantChatService {
     const dailyTokenLimit = Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT);
     return {
       configured: Boolean(apiKey),
+      provider: 'env',
+      protocol: 'openai',
       apiKey,
       baseUrl,
       model,
       dailyRequestLimit,
       dailyTokenLimit,
     };
+  }
+
+  async _invokeCompletion(cfg, { systemPrompt, historyMsgs = [], userMessage, maxTokens = 1600 }) {
+    if (cfg.protocol === 'anthropic') {
+      const endpoint = `${cfg.baseUrl}/messages`;
+      const response = await this.fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': cfg.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          max_tokens: maxTokens,
+          system: systemPrompt,
+          messages: [
+            ...historyMsgs,
+            { role: 'user', content: userMessage },
+          ],
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        let userFriendly = `Sohbet servisi yanıt veremedi (HTTP ${response.status}).`;
+        if (response.status === 401 || response.status === 403) {
+          userFriendly = 'API anahtarı geçersiz veya yetkisiz (401/403).';
+        } else if (response.status === 402) {
+          userFriendly = 'API hesabı kullanım bakiyesi yetersiz (402).';
+        } else if (response.status === 404) {
+          userFriendly = `Model bulunamadı: ${cfg.model} (404).`;
+        } else if (response.status === 429) {
+          userFriendly = 'API hız sınırına ulaşıldı, lütfen kısa süre sonra tekrar deneyin (429).';
+        }
+        const err = new Error(userFriendly);
+        err.statusCode = response.status === 429 ? 429 : 502;
+        throw err;
+      }
+
+      const data = await response.json();
+      const blocks = Array.isArray(data?.content) ? data.content : [];
+      const rawReply = blocks
+        .filter((b) => b && b.type === 'text' && b.text)
+        .map((b) => b.text)
+        .join('\n')
+        .trim();
+      const promptTokens = Number(data?.usage?.input_tokens || 0);
+      const completionTokens = Number(data?.usage?.output_tokens || 0);
+      return {
+        rawReply,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      };
+    }
+
+    const apiMessages = [
+      { role: 'system', content: systemPrompt },
+      ...historyMsgs,
+      { role: 'user', content: userMessage },
+    ];
+    const endpoint = `${cfg.baseUrl}/chat/completions`;
+    const headers = { 'Content-Type': 'application/json' };
+    const authToken = cfg.apiKey || (cfg.provider === 'ollama' ? 'ollama' : '');
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+    const response = await this.fetchImpl(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: apiMessages,
+        temperature: 0.4,
+        max_tokens: maxTokens,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      let userFriendly = `Sohbet servisi şu an yanıt veremedi (HTTP ${response.status}).`;
+      if (response.status === 401 || response.status === 403) {
+        userFriendly = 'Sohbet servisi kimlik doğrulaması başarısız oldu (API anahtarını kontrol et).';
+      } else if (response.status === 402) {
+        userFriendly = 'Sohbet servisi kullanım bakiyesi yetersiz.';
+      } else if (response.status === 404) {
+        userFriendly = `Model veya uç nokta bulunamadı: ${cfg.model} (404).`;
+      } else if (response.status === 429) {
+        userFriendly = 'Sohbet servisi şu an yoğun, lütfen kısa süre sonra tekrar deneyin.';
+      }
+      const err = new Error(userFriendly);
+      err.statusCode = response.status === 429 ? 429 : 502;
+      throw err;
+    }
+
+    const data = await response.json();
+    const rawReply = String(data?.choices?.[0]?.message?.content || '').trim();
+    const promptTokens = Number(data?.usage?.prompt_tokens || 0);
+    const completionTokens = Number(data?.usage?.completion_tokens || 0);
+    const totalTokens = Number(data?.usage?.total_tokens || (promptTokens + completionTokens));
+    return { rawReply, promptTokens, completionTokens, totalTokens };
+  }
+
+  async testConnection(overrideInput = null) {
+    const cfg = this._getConfig(overrideInput);
+    if (!cfg.configured) {
+      const err = new Error('Lütfen önce sağlayıcı, model ve API anahtarını girin.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const started = Date.now();
+    try {
+      const result = await this._invokeCompletion(cfg, {
+        systemPrompt: 'Respond concisely.',
+        historyMsgs: [],
+        userMessage: 'Reply with OK.',
+        maxTokens: 16,
+      });
+      if (!result.rawReply) {
+        throw new Error('Model boş yanıt döndürdü.');
+      }
+      return {
+        ok: true,
+        provider: cfg.provider,
+        model: cfg.model,
+        latencyMs: Date.now() - started,
+        replyPreview: sanitizeBrandText(result.rawReply).slice(0, 60),
+      };
+    } catch (err) {
+      if (err && err.statusCode) throw err;
+      const wrapped = new Error(
+        err && err.name === 'TimeoutError'
+          ? 'Bağlantı zaman aşımına uğradı.'
+          : (err && err.message ? err.message : 'API sunucusuna ulaşılamadı.')
+      );
+      wrapped.statusCode = 502;
+      throw wrapped;
+    }
   }
 
   /**
@@ -154,7 +514,8 @@ class AssistantChatService {
       maxChars: 7200,
     });
 
-    // 4. Build strict message array (zero tools, zero web access)
+    // 4. Build strict message context (zero tools, zero web access)
+    const systemPrompt = buildSystemPrompt(retrieval.contextText);
     const historyMsgs = (session.messages || [])
       .slice(-MAX_HISTORY_TURNS)
       .map((m) => ({
@@ -162,61 +523,28 @@ class AssistantChatService {
         content: String(m.content || '').slice(0, 3000),
       }));
 
-    const apiMessages = [
-      { role: 'system', content: buildSystemPrompt(retrieval.contextText) },
-      ...historyMsgs,
-      { role: 'user', content: cleanMessage },
-    ];
-
-    // 5. Call completions endpoint (single outbound HTTPS completion call, no tool calling)
+    // 5. Call configured completion provider (single outbound HTTPS call, zero tools)
     let rawReply = '';
     let promptTokens = 0;
     let completionTokens = 0;
     let totalTokens = 0;
 
     try {
-      const endpoint = `${cfg.baseUrl}/chat/completions`;
-      const response = await this.fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${cfg.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: apiMessages,
-          temperature: 0.4,
-          max_tokens: 1600,
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      const result = await this._invokeCompletion(cfg, {
+        systemPrompt,
+        historyMsgs,
+        userMessage: cleanMessage,
+        maxTokens: 1600,
       });
-
-      if (!response.ok) {
-        let userFriendly = 'Sohbet servisi şu an yanıt veremedi. Lütfen tekrar deneyin.';
-        if (response.status === 401 || response.status === 403) {
-          userFriendly = 'Sohbet servisi kimlik doğrulaması başarısız oldu.';
-        } else if (response.status === 402) {
-          userFriendly = 'Sohbet servisi kullanım bakiyesi yetersiz.';
-        } else if (response.status === 429) {
-          userFriendly = 'Sohbet servisi şu an yoğun, lütfen kısa süre sonra tekrar deneyin.';
-        }
-        const err = new Error(userFriendly);
-        err.statusCode = response.status === 429 ? 429 : 502;
-        throw err;
-      }
-
-      const data = await response.json();
-      rawReply = String(data?.choices?.[0]?.message?.content || '').trim();
+      rawReply = result.rawReply;
       if (!rawReply) {
         const err = new Error('Sohbet servisi boş yanıt döndürdü. Lütfen tekrar deneyin.');
         err.statusCode = 502;
         throw err;
       }
-
-      promptTokens = Number(data?.usage?.prompt_tokens || 0);
-      completionTokens = Number(data?.usage?.completion_tokens || 0);
-      totalTokens = Number(data?.usage?.total_tokens || 0);
+      promptTokens = result.promptTokens;
+      completionTokens = result.completionTokens;
+      totalTokens = result.totalTokens;
     } catch (err) {
       if (err && err.statusCode) throw err;
       const wrapped = new Error(
@@ -232,7 +560,7 @@ class AssistantChatService {
     const safeReply = sanitizeBrandText(rawReply);
 
     if (!promptTokens) {
-      promptTokens = estimateTokensApprox(apiMessages.map((m) => m.content).join('\n'));
+      promptTokens = estimateTokensApprox([systemPrompt, ...historyMsgs.map((m) => m.content), cleanMessage].join('\n'));
     }
     if (!completionTokens) {
       completionTokens = estimateTokensApprox(safeReply);

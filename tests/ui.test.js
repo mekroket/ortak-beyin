@@ -449,6 +449,41 @@ test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label h
       body: JSON.stringify({ sessionId: chatJson.session.id, message: 'İkinci mesaj' }),
     });
     assert.equal(quotaRes.status, 429);
+
+    // Local BYOK provider config: save, verify raw API key is never returned in GET, test connection, then clear
+    const saveCfgRes = await fetch(`${base}/api/assistant/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-byok-secret-9876543210',
+        dailyRequestLimit: 50,
+      }),
+    });
+    assert.equal(saveCfgRes.status, 200);
+    const saveCfgText = await saveCfgRes.text();
+    assert.equal(saveCfgText.includes('sk-byok-secret-9876543210'), false, 'saved config response must never leak raw key');
+    const saveCfgJson = JSON.parse(saveCfgText);
+    assert.equal(saveCfgJson.config.source, 'local');
+    assert.equal(saveCfgJson.config.model, 'gpt-4o-mini');
+    assert.equal(saveCfgJson.config.hasApiKey, true);
+
+    const testCfgRes = await fetch(`${base}/api/assistant/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(testCfgRes.status, 200);
+    const testCfgJson = await testCfgRes.json();
+    assert.equal(testCfgJson.ok, true);
+    assert.equal(testCfgJson.model, 'gpt-4o-mini');
+
+    const delCfgRes = await fetch(`${base}/api/assistant/config`, { method: 'DELETE' });
+    assert.equal(delCfgRes.status, 200);
+    const delCfgJson = await delCfgRes.json();
+    assert.equal(delCfgJson.config.source, 'env');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();

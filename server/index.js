@@ -1540,6 +1540,56 @@ function createBrainServer(brain, options = {}) {
           return sendJson(res, 200, assistantChat.getStatus(), origin, null, reqHost);
         }
 
+        if (req.method === 'GET' && pathname === '/api/assistant/config') {
+          if (!isLocalhostRequest(req)) {
+            return sendJson(res, 403, { error: 'AI sağlayıcı ayarları yalnızca yerel bilgisayardan görüntülenebilir' }, origin, null, reqHost);
+          }
+          return sendJson(res, 200, { ok: true, config: assistantChat.getPublicConfig() }, origin, null, reqHost);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/assistant/config') {
+          if (!isLocalhostRequest(req)) {
+            return sendJson(res, 403, { error: 'AI sağlayıcı ayarları yalnızca yerel bilgisayardan değiştirilebilir' }, origin, null, reqHost);
+          }
+          const body = await readJsonBody(req);
+          try {
+            const config = assistantChat.saveLocalConfig({
+              provider: body.provider,
+              apiKey: body.apiKey,
+              baseUrl: body.baseUrl,
+              model: body.model,
+              dailyRequestLimit: body.dailyRequestLimit,
+              clearApiKey: Boolean(body.clearApiKey),
+            });
+            return sendJson(res, 200, { ok: true, config, status: assistantChat.getStatus() }, origin, null, reqHost);
+          } catch (cfgErr) {
+            return sendJson(res, 400, { error: cfgErr && cfgErr.message ? cfgErr.message : 'Ayarlar kaydedilemedi' }, origin, null, reqHost);
+          }
+        }
+
+        if (req.method === 'DELETE' && pathname === '/api/assistant/config') {
+          if (!isLocalhostRequest(req)) {
+            return sendJson(res, 403, { error: 'AI sağlayıcı ayarları yalnızca yerel bilgisayardan sıfırlanabilir' }, origin, null, reqHost);
+          }
+          const config = assistantChat.clearLocalConfig();
+          return sendJson(res, 200, { ok: true, config, status: assistantChat.getStatus() }, origin, null, reqHost);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/assistant/test') {
+          if (!isLocalhostRequest(req)) {
+            return sendJson(res, 403, { error: 'Bağlantı testi yalnızca yerel bilgisayardan çalıştırılabilir' }, origin, null, reqHost);
+          }
+          const body = await readJsonBody(req);
+          try {
+            const hasOverride = body && (body.provider || body.baseUrl || body.model || body.apiKey);
+            const result = await assistantChat.testConnection(hasOverride ? body : null);
+            return sendJson(res, 200, result, origin, null, reqHost);
+          } catch (testErr) {
+            const statusCode = Number(testErr?.statusCode) || 502;
+            return sendJson(res, statusCode, { error: testErr?.message || 'Bağlantı testi başarısız' }, origin, null, reqHost);
+          }
+        }
+
         if (req.method === 'GET' && pathname === '/api/assistant/sessions') {
           const limit = Number(url.searchParams.get('limit') || 50);
           return sendJson(res, 200, { sessions: brain.listAssistantSessions(limit) }, origin, null, reqHost);
