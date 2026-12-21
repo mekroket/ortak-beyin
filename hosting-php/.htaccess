@@ -34,9 +34,10 @@ ServerSignature Off
   RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-  # Clean legal routes for Google OAuth branding
+  # Clean legal & info routes
   RewriteRule ^(gizlilik|privacy)/?$ gizlilik.html [L,NC]
   RewriteRule ^(kosullar|terms)/?$ kosullar.html [L,NC]
+  RewriteRule ^(hakkimizda|about)/?$ hakkimizda.html [L,NC]
 
   # OS-specific desktop installer downloads
   RewriteRule ^indir/windows/?$ api.php?route=download&platform=windows [L,NC,QSA]
