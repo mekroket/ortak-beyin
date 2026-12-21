@@ -350,9 +350,11 @@ test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label h
   assert.ok(html.includes('id="app-shell" data-view="assistant"'), 'default shell view must be assistant');
   assert.ok(html.includes('id="view-assistant" class="view active"'), 'assistant view must be active on startup');
   assert.ok(html.includes('data-view="editor"') && html.includes('id="vault-tree"'), 'Notes view & vault tree must remain in sidebar');
-  assert.equal(/deep\s*seek/i.test(html), false, 'index.html must not expose provider name');
-  assert.equal(/deep\s*seek/i.test(appJs), false, 'app.js must not expose provider name');
-  assert.equal(/deep\s*seek/i.test(i18nJs), false, 'i18n.js must not expose provider name');
+  assert.ok(html.includes('<option value="deepseek">DeepSeek</option>'), 'BYOK provider dropdown must include DeepSeek');
+  const assistantSectionMatch = html.match(/<section id="view-assistant"[\s\S]*?<\/section>/);
+  assert.ok(assistantSectionMatch, 'view-assistant section must exist');
+  assert.equal(/deep\s*seek/i.test(assistantSectionMatch[0]), false, 'assistant chat view must not expose provider name');
+  assert.equal(/deep\s*seek/i.test(appJs), false, 'app.js must not hardcode provider name');
   assert.equal(/deep\s*seek/i.test(css), false, 'styles.css must not expose provider name');
 
   // 2. Live HTTP & isolation test with mocked completion fetch

@@ -610,7 +610,7 @@
     "~{tokens} tokens": "~{tokens} token",
     "Assistant API keys, context packs, local meaning-based search (Ollama), MCP server, and system instructions.": "Sohbet API anahtarları, bağlam paketleri, yerel anlamsal arama (Ollama), MCP sunucusu ve sistem talimatları.",
     "Assistant Chat Model &amp; API Key": "Sohbet Asistanı & API Anahtarı",
-    "Connect your own OpenAI, Google Gemini, Anthropic Claude, OpenRouter, local Ollama, or any OpenAI-compatible endpoint to power the Chat screen. Your key is stored only on this computer and is never synced to the cloud.": "Sohbet ekranını çalıştırmak için kendi OpenAI, Google Gemini, Anthropic Claude, OpenRouter, yerel Ollama veya OpenAI uyumlu API anahtarını bağla. Anahtarın yalnızca bu bilgisayarda saklanır, buluta yüklenmez.",
+    "Connect your own OpenAI, Google Gemini, Anthropic Claude, DeepSeek, OpenRouter, local Ollama, or any OpenAI-compatible endpoint to power the Chat screen. Your key is stored only on this computer and is never synced to the cloud.": "Sohbet ekranını çalıştırmak için kendi OpenAI, Google Gemini, Anthropic Claude, DeepSeek, OpenRouter, yerel Ollama veya OpenAI uyumlu API anahtarını bağla. Anahtarın yalnızca bu bilgisayarda saklanır, buluta yüklenmez.",
     "Provider": "Sağlayıcı",
     "Model": "Model",
     "API Key": "API Anahtarı",

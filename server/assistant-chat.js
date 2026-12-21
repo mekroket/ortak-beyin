@@ -42,6 +42,14 @@ const PROVIDER_PRESETS = {
     protocol: 'anthropic',
     requiresKey: true,
   },
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    protocol: 'openai',
+    requiresKey: true,
+  },
   openrouter: {
     id: 'openrouter',
     label: 'OpenRouter',
