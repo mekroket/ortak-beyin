@@ -38,6 +38,7 @@ ServerSignature Off
   RewriteRule ^(gizlilik|privacy)/?$ gizlilik.html [L,NC]
   RewriteRule ^(kosullar|terms)/?$ kosullar.html [L,NC]
   RewriteRule ^(hakkimizda|about)/?$ hakkimizda.html [L,NC]
+  RewriteRule ^(guide|docs|rehber|nasil-kullanilir)/?$ guide.html [L,NC]
 
   # OS-specific desktop installer downloads
   RewriteRule ^indir/windows/?$ api.php?route=download&platform=windows [L,NC,QSA]

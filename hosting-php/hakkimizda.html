@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hakkımızda — OmniBase</title>
-  <meta name="description" content="OmniBase geliştirici ekibi: Oğuz Kaan Ekin ve Şeyma Nur Kanat. Yerel öncelikli, gizlilik odaklı çapraz yapay zeka hafıza sistemi." />
+  <title data-i18n="about.metaTitle">About — OmniBase</title>
+  <meta name="description" data-i18n-attr="content:about.metaDesc" content="Meet the creators behind OmniBase: Oğuz Kaan Ekin and Şeyma Nur Kanat. A local-first, privacy-focused cross-AI memory system." />
   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/landing.css" />
@@ -15,31 +15,32 @@
       <img src="/icon.svg" alt="OmniBase" width="24" height="24" />
       <span>OmniBase</span>
     </a>
-    <nav class="nav-links" aria-label="Üst Menü">
-      <a href="/">Ana Sayfa</a>
-      <a href="/hakkimizda">Hakkımızda</a>
-      <a href="/gizlilik">Gizlilik Politikası</a>
-      <a href="/kosullar">Kullanım Koşulları</a>
+    <nav class="nav-links" aria-label="Main menu" data-i18n-attr="aria-label:nav.aria">
+      <a href="/" data-i18n="nav.home">Home</a>
+      <a href="/guide" data-i18n="nav.guide">Guide</a>
+      <a href="/about" class="nav-active" data-i18n="nav.about">About</a>
+      <a href="/gizlilik" data-i18n="footer.privacy">Privacy Policy</a>
     </nav>
     <div class="nav-actions">
-      <a href="/app.html" class="nav-cta">Uygulamaya Git</a>
+      <button id="btn-lang" class="nav-lang" type="button" lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+      <a href="/app.html" class="nav-cta" data-i18n="nav.openApp">Open Vault</a>
     </div>
   </header>
 
   <main class="container legal-page about-page">
-    <div class="eyebrow">HAKKIMIZDA · OMNIBASE</div>
-    <h1 class="serif-title left">Tüm Yapay Zekalar İçin<br />Tek, Özgür ve Yerel Bir Hafıza.</h1>
-    <p class="legal-lead">OmniBase; ChatGPT, Gemini, Claude, DeepSeek, Claude Code ve Antigravity arasında parçalanan bilgi ve sohbet geçmişini tek bir yerel, Obsidian uyumlu ve uçtan uca şifrelenebilir kasada birleştirmek amacıyla geliştirildi. Amacımız; verinin tam sahipliğini kullanıcıda tutarken tüm yapay zeka araçlarının aynı ortak hafızayla çalışmasını sağlamak.</p>
+    <div class="eyebrow" data-i18n="about.eyebrow">ABOUT · OMNIBASE</div>
+    <h1 class="serif-title left" data-i18n="about.title">One Open, Local-First Brain<br />for Every AI You Use.</h1>
+    <p class="legal-lead" data-i18n="about.lead">OmniBase was built to unify fragmented knowledge and conversation history across ChatGPT, Gemini, Claude, DeepSeek, Claude Code, and Antigravity into a single local, Obsidian-compatible, end-to-end encrypted vault. Our goal is simple: keep full ownership of your data on your own computer while giving every AI tool one shared memory.</p>
 
     <section class="legal-section">
-      <h2>Geliştirici Ekip</h2>
+      <h2 data-i18n="about.teamTitle">Founders &amp; Builders</h2>
       <div class="about-team-grid">
         <article class="team-card">
           <div class="team-card-head">
             <div class="team-avatar" aria-hidden="true">OK</div>
             <div>
               <h3 class="team-name">Oğuz Kaan Ekin</h3>
-              <div class="team-role">Kurucu &amp; Geliştirici</div>
+              <div class="team-role" data-i18n="about.role">Co-Founder &amp; Developer</div>
             </div>
           </div>
           <div class="team-links">
@@ -63,7 +64,7 @@
             <div class="team-avatar" aria-hidden="true">ŞK</div>
             <div>
               <h3 class="team-name">Şeyma Nur Kanat</h3>
-              <div class="team-role">Kurucu &amp; Geliştirici</div>
+              <div class="team-role" data-i18n="about.role">Co-Founder &amp; Developer</div>
             </div>
           </div>
           <div class="team-links">
@@ -85,19 +86,19 @@
     </section>
 
     <section class="legal-section">
-      <h2>Temel İlkelerimiz</h2>
+      <h2 data-i18n="about.principles">Core Principles</h2>
       <div class="about-values-grid">
         <div class="about-value-card">
-          <h3>Yerel Öncelikli</h3>
-          <p>Notların, projelerin ve sohbet arşivlerin standart Markdown dosyaları olarak kendi bilgisayarında tutulur.</p>
+          <h3 data-i18n="about.v1t">Local-First</h3>
+          <p data-i18n="about.v1d">Your notes, projects, and chat archives remain on your own disk as standard Markdown files.</p>
         </div>
         <div class="about-value-card">
-          <h3>Gizlilik &amp; Şifreleme</h3>
-          <p>İsteğe bağlı AES-256-GCM uçtan uca şifreleme ve kullanıcıya özel izole bulut kasası ile verilerin yalnız sana aittir.</p>
+          <h3 data-i18n="about.v2t">Privacy &amp; Encryption</h3>
+          <p data-i18n="about.v2d">Optional AES-256-GCM end-to-end encryption and isolated per-account cloud vaults ensure your data stays yours.</p>
         </div>
         <div class="about-value-card">
-          <h3>Sağlayıcıdan Bağımsız</h3>
-          <p>Tek bir yapay zeka ekosistemine kilitlenmeden ChatGPT, Claude, Gemini, DeepSeek ve yerel Ollama ile birlikte çalışır.</p>
+          <h3 data-i18n="about.v3t">Provider-Independent</h3>
+          <p data-i18n="about.v3d">No lock-in to a single AI ecosystem — works across ChatGPT, Claude, Gemini, DeepSeek, and local Ollama.</p>
         </div>
       </div>
     </section>
@@ -110,12 +111,15 @@
         <span>OmniBase</span>
       </div>
       <div class="footer-links">
-        <a href="/">Ana Sayfa</a>
-        <a href="/hakkimizda">Hakkımızda</a>
-        <a href="/gizlilik">Gizlilik Politikası</a>
-        <a href="/kosullar">Kullanım Koşulları</a>
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/guide" data-i18n="nav.guide">Guide</a>
+        <a href="/about" data-i18n="nav.about">About</a>
+        <a href="/gizlilik" data-i18n="footer.privacy">Privacy Policy</a>
+        <a href="/kosullar" data-i18n="footer.terms">Terms of Use</a>
       </div>
     </div>
   </footer>
+
+  <script src="/pages.js"></script>
 </body>
 </html>

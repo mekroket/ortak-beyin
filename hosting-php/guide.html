@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title data-i18n="guide.metaTitle">How OmniBase Works — Interactive Guide</title>
+  <meta name="description" data-i18n-attr="content:guide.metaDesc" content="Visual walkthrough of OmniBase: what it does, how to install on Windows & macOS, connect ChatGPT/Gemini/Claude, add your own AI API key, and sync privately." />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <meta name="theme-color" content="#070708" />
+  <link rel="stylesheet" href="/landing.css" />
+</head>
+<body class="guide-body">
+  <header class="nav">
+    <a href="/" class="nav-brand">
+      <img src="/icon.svg" alt="OmniBase" width="24" height="24" />
+      <span>OmniBase</span>
+    </a>
+    <nav class="nav-links" aria-label="Main menu" data-i18n-attr="aria-label:nav.aria">
+      <a href="/" data-i18n="nav.home">Home</a>
+      <a href="/guide" class="nav-active" data-i18n="nav.guide">Guide</a>
+      <a href="/#indir" data-i18n="nav.download">Download</a>
+      <a href="/about" data-i18n="nav.about">About</a>
+    </nav>
+    <div class="nav-actions">
+      <button id="btn-lang" class="nav-lang" type="button" lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+      <a href="/app.html" class="nav-cta" data-i18n="nav.openApp">Open Vault</a>
+    </div>
+  </header>
+
+  <main class="container guide-wrap">
+    <div class="guide-intro">
+      <div class="eyebrow" data-i18n="guide.eyebrow">INTERACTIVE PRODUCT GUIDE</div>
+      <h1 class="serif-title left" data-i18n="guide.title">What OmniBase Does &amp;<br />How to Use It</h1>
+      <p class="section-sub left" data-i18n="guide.sub">Explore every part of OmniBase inside an interactive workspace preview — from 1-command installation to cross-AI sync, private chat with your own API key, and encrypted mobile access.</p>
+    </div>
+
+    <!-- App-Like Embedded Studio Window -->
+    <section class="guide-window" aria-label="OmniBase Interactive Workspace Guide">
+      <div class="guide-chrome">
+        <div class="guide-chrome-dots" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="guide-chrome-addr">
+          <img src="/icon.svg" alt="" width="14" height="14" />
+          <span id="guide-window-path">omnibase.local / guide / overview</span>
+        </div>
+        <a href="/#indir" class="guide-chrome-cta" data-i18n="guide.getDesktop">Get Desktop App</a>
+      </div>
+
+      <div class="guide-shell">
+        <aside class="guide-sidebar" role="tablist" aria-label="Guide sections">
+          <div class="guide-sidebar-label" data-i18n="guide.navStart">GETTING STARTED</div>
+          <button type="button" class="guide-nav-btn active" role="tab" aria-selected="true" data-guide-tab="overview">
+            <span class="guide-step-badge">01</span>
+            <span data-i18n="guide.tab.overview">What is OmniBase?</span>
+          </button>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="install">
+            <span class="guide-step-badge">02</span>
+            <span data-i18n="guide.tab.install">Install &amp; Pin App Icon</span>
+          </button>
+
+          <div class="guide-sidebar-label" data-i18n="guide.navCore">CORE WORKFLOWS</div>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="sync">
+            <span class="guide-step-badge">03</span>
+            <span data-i18n="guide.tab.sync">Cross-AI Sync &amp; Clipper</span>
+          </button>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="chat">
+            <span class="guide-step-badge">04</span>
+            <span data-i18n="guide.tab.chat">Private Chat (Own API Key)</span>
+          </button>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="code">
+            <span class="guide-step-badge">05</span>
+            <span data-i18n="guide.tab.code">Code Projects (MCP)</span>
+          </button>
+
+          <div class="guide-sidebar-label" data-i18n="guide.navPower">KNOWLEDGE &amp; SECURITY</div>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="knowledge">
+            <span class="guide-step-badge">06</span>
+            <span data-i18n="guide.tab.knowledge">Daily Radar, Docs &amp; Data</span>
+          </button>
+          <button type="button" class="guide-nav-btn" role="tab" aria-selected="false" data-guide-tab="cloud">
+            <span class="guide-step-badge">07</span>
+            <span data-i18n="guide.tab.cloud">Cloud, E2E &amp; Mobile PWA</span>
+          </button>
+        </aside>
+
+        <div class="guide-stage">
+          <!-- Panel 1: Overview -->
+          <article id="guide-panel-overview" class="guide-panel active" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/hero-landscape.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g1.kicker">01 · OVERVIEW</span>
+                <h2 data-i18n="g1.title">One Persistent Brain Across Every AI You Use</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g1.lead">Every time you switch between ChatGPT, Gemini, Claude, Claude Code, or Antigravity, you normally start from zero. OmniBase fixes that by running a fast, local-first Obsidian-compatible vault on your computer and synchronizing it cleanly across your tools and phone.</p>
+
+            <div class="guide-cards-3">
+              <div class="guide-mini-card">
+                <strong data-i18n="g1.c1t">Local-First Ownership</strong>
+                <p data-i18n="g1.c1d">All notes, chats, and decisions live as plain Markdown files plus a fast local SQLite FTS5 index on your own disk.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g1.c2t">Shared Across All AIs</strong>
+                <p data-i18n="g1.c2d">What you teach one assistant is automatically indexed and available to every other AI via the extension or MCP.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g1.c3t">Encrypted Mobile Access</strong>
+                <p data-i18n="g1.c3d">Pair with your private omnibase.com.tr cloud vault in one click to read and edit notes from iOS or Android.</p>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 2: Install & Pin -->
+          <article id="guide-panel-install" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/bento-layers.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g2.kicker">02 · INSTALL &amp; DESKTOP ICON</span>
+                <h2 data-i18n="g2.title">Zero-Warning Install on Windows &amp; macOS</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g2.lead">OmniBase installs with a single verified command — no administrator password, no SmartScreen warnings, and zero manual Node.js setup. Updates happen right inside the app with SHA-256 verification.</p>
+
+            <div class="guide-steps-list">
+              <div class="guide-step-item">
+                <span class="guide-num">1</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g2.s1t">Windows (PowerShell)</strong>
+                  <p data-i18n="g2.s1d">Open PowerShell and run the 1-line installer. It downloads the official Microsoft-signed Node.js runtime and sets up automatic background startup.</p>
+                  <div class="cmd-box">
+                    <code>irm https://omnibase.com.tr/install-win.ps1 | iex</code>
+                    <button type="button" class="cmd-copy" data-copy="irm https://omnibase.com.tr/install-win.ps1 | iex" data-i18n="guide.copy">Copy</button>
+                  </div>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">2</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g2.s2t">macOS (Terminal)</strong>
+                  <p data-i18n="g2.s2d">Open Terminal and run the command below to install OmniBase into Applications and pin it to your Dock cleanly.</p>
+                  <div class="cmd-box">
+                    <code>curl -fsSL https://omnibase.com.tr/install-mac.sh | bash</code>
+                    <button type="button" class="cmd-copy" data-copy="curl -fsSL https://omnibase.com.tr/install-mac.sh | bash" data-i18n="guide.copy">Copy</button>
+                  </div>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">3</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g2.s3t">Own Start Menu &amp; Taskbar Icon (Windows)</strong>
+                  <p data-i18n="g2.s3d">Open <strong>Settings &rarr; General &rarr; Install App Icon</strong> to install OmniBase with its own Windows icon and silent background server startup — future updates refresh the open window in place.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 3: Cross-AI Sync & Clipper -->
+          <article id="guide-panel-sync" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/bento-layers.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g3.kicker">03 · BROWSER EXTENSION &amp; WEB CLIPPER</span>
+                <h2 data-i18n="g3.title">Automatic Sync for ChatGPT, Gemini &amp; Claude</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g3.lead">The OmniBase browser extension runs locally in Chrome or Edge. It captures your AI chats, matches them to projects, enriches new prompts with relevant memory, and lets you clip any web page into Markdown.</p>
+
+            <div class="guide-steps-list">
+              <div class="guide-step-item">
+                <span class="guide-num">1</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g3.s1t">Guided 1-Click Extension Setup</strong>
+                  <p data-i18n="g3.s1d">In OmniBase, open <strong>Settings &rarr; Connections</strong> and click <strong>Install Extension</strong>. It opens the extension folder automatically so you can drop it into <code>chrome://extensions</code>.</p>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">2</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g3.s2t">Auto-Capture &amp; Memory Enrichment</strong>
+                  <p data-i18n="g3.s2d">Keep your normal ChatGPT, Claude, or Gemini tabs open. OmniBase silently syncs conversations into your local vault and optionally injects relevant context (with secrets filtered out).</p>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">3</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g3.s3t">One-Click Web Clipper</strong>
+                  <p data-i18n="g3.s3d">Click the extension icon on any article or right-click &rarr; <strong>Save Page to OmniBase</strong> to save clean Markdown directly into your Knowledge Base.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 4: Private Chat (BYOK) -->
+          <article id="guide-panel-chat" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/bento-chat.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g4.kicker">04 · PRIVATE AI CHAT (BYOK)</span>
+                <h2 data-i18n="g4.title">Chat Over Your Own History with Your Own API Key</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g4.lead">OmniBase includes a clean, isolated Chat view that searches strictly across your own saved conversations — never touching external web tools or leaking private keys.</p>
+
+            <div class="guide-provider-row">
+              <span class="guide-pill">OpenAI (ChatGPT)</span>
+              <span class="guide-pill">Google Gemini</span>
+              <span class="guide-pill">Anthropic Claude</span>
+              <span class="guide-pill">DeepSeek</span>
+              <span class="guide-pill">OpenRouter</span>
+              <span class="guide-pill">Ollama (Free / Local)</span>
+            </div>
+
+            <div class="guide-steps-list">
+              <div class="guide-step-item">
+                <span class="guide-num">1</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g4.s1t">Pick Your Provider &amp; Paste Your Key</strong>
+                  <p data-i18n="g4.s1d">Go to <strong>Settings &rarr; AI &amp; Developer</strong>, choose a preset (OpenAI, Gemini, Claude, DeepSeek, Ollama, or Custom OpenAI-compatible URL), enter your API key, and click <strong>Test Connection</strong>.</p>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">2</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g4.s2t">100% Local Key Storage</strong>
+                  <p data-i18n="g4.s2d">Your API key is saved only inside your local computer's data directory. It is never uploaded to omnibase.com.tr or shared with any third party.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 5: Code Projects (MCP) -->
+          <article id="guide-panel-code" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/bento-chat.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g5.kicker">05 · CLAUDE CODE &amp; ANTIGRAVITY</span>
+                <h2 data-i18n="g5.title">Shared Low-Token Code Memory via MCP</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g5.lead">Stop wasting tokens re-explaining your repository after every context compaction. OmniBase indexes your codebase into a 3-layer symbol map and shares decisions, checkpoints, and line pointers between Claude Code and Antigravity.</p>
+
+            <div class="guide-cards-3">
+              <div class="guide-mini-card">
+                <strong data-i18n="g5.c1t">1-Click Project Setup</strong>
+                <p data-i18n="g5.c1d">Add any local repo under <strong>Code Projects</strong> and install MCP, PreCompact hooks, and skills in one click.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g5.c2t">Exact Line Slices</strong>
+                <p data-i18n="g5.c2d">Agents fetch compact briefs and read only the exact line ranges they need via <code>code_read_slice</code>.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g5.c3t">Measured Token Telemetry</strong>
+                <p data-i18n="g5.c3d">Tracks real saved tokens from actual MCP and hook calls — never inflated vanity estimates.</p>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 6: Daily Radar, Docs & Data Hub -->
+          <article id="guide-panel-knowledge" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/bento-vault.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g6.kicker">06 · DAILY DIGEST, DOCUMENTS &amp; DATA HUB</span>
+                <h2 data-i18n="g6.title">Tasks, PDF/Word Docs, Semantic Search &amp; Exports</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g6.lead">Beyond notes and chats, OmniBase turns your vault into an actionable daily workspace and structured personal data hub.</p>
+
+            <div class="guide-cards-3">
+              <div class="guide-mini-card">
+                <strong data-i18n="g6.c1t">Daily Digest &amp; Task Radar</strong>
+                <p data-i18n="g6.c1d">See every open <code>- [ ]</code> task across all notes and toggle them done directly from the Daily view.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g6.c2t">PDF, Word &amp; Ollama Search</strong>
+                <p data-i18n="g6.c2d">Drop <code>.pdf</code> or <code>.docx</code> files to index full text, and enable local Ollama embeddings to search by meaning.</p>
+              </div>
+              <div class="guide-mini-card">
+                <strong data-i18n="g6.c3t">Dataset Hub Exports</strong>
+                <p data-i18n="g6.c3d">Filter notes, chats, or custom CSV/JSON datasets with secret masking and export to Excel, CSV, or SQL.</p>
+              </div>
+            </div>
+          </article>
+
+          <!-- Panel 7: Cloud, E2E & Mobile PWA -->
+          <article id="guide-panel-cloud" class="guide-panel" role="tabpanel">
+            <div class="guide-hero-card">
+              <img src="/footer-dome.jpg" alt="" />
+              <div class="guide-hero-overlay"></div>
+              <div class="guide-hero-caption">
+                <span class="guide-kicker" data-i18n="g7.kicker">07 · CLOUD SYNC, E2E ENCRYPTION &amp; MOBILE PWA</span>
+                <h2 data-i18n="g7.title">Private Cloud Backup &amp; Phone Access</h2>
+              </div>
+            </div>
+
+            <p class="guide-lead" data-i18n="g7.lead">Stay local-first on desktop while keeping an encrypted, isolated backup at omnibase.com.tr so your vault is always in your pocket.</p>
+
+            <div class="guide-steps-list">
+              <div class="guide-step-item">
+                <span class="guide-num">1</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g7.s1t">One-Click Google Pairing</strong>
+                  <p data-i18n="g7.s1d">Open <strong>Settings &rarr; Account &amp; Cloud</strong> and click <strong>Connect Your Google Account</strong>. Your desktop app pairs securely via a one-time OAuth nonce.</p>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">2</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g7.s2t">Optional Zero-Knowledge Encryption</strong>
+                  <p data-i18n="g7.s2d">Turn on <strong>End-to-End Encryption</strong> in the same tab. Notes, chats, and facts are encrypted locally with <code>AES-256-GCM</code> before upload — not even the server can read them.</p>
+                </div>
+              </div>
+              <div class="guide-step-item">
+                <span class="guide-num">3</span>
+                <div class="guide-step-body">
+                  <strong data-i18n="g7.s3t">Add to Phone Home Screen (PWA)</strong>
+                  <p data-i18n="g7.s3d">Sign in to <code>omnibase.com.tr</code> on Safari (iOS) or Chrome (Android) and choose <strong>Add to Home Screen</strong> for an app-like mobile vault.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <div class="guide-stage-footer">
+            <button type="button" id="btn-guide-prev" class="cta-outline guide-step-btn" disabled data-i18n="guide.prev">&larr; Previous</button>
+            <span id="guide-progress-text" class="muted-xs">1 / 7</span>
+            <button type="button" id="btn-guide-next" class="cta-light guide-step-btn" data-i18n="guide.next">Next &rarr;</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="nav-brand">
+        <img src="/icon.svg" alt="" width="18" height="18" />
+        <span>OmniBase</span>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/guide" data-i18n="nav.guide">Guide</a>
+        <a href="/about" data-i18n="nav.about">About</a>
+        <a href="/gizlilik" data-i18n="footer.privacy">Privacy Policy</a>
+        <a href="/kosullar" data-i18n="footer.terms">Terms of Use</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/pages.js"></script>
+</body>
+</html>
