@@ -314,6 +314,12 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       assert.ok(installSh.includes('persistent-apps -array-add'));
       assert.ok(installSh.includes('OMNIBASE_NO_DOCK'));
       assert.equal(manifest.platforms.mac.installCommand, 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash');
+      // Windows 1-line PowerShell installer avoids Chrome Safe Browsing / SmartScreen unsigned .exe blocks
+      assert.equal(manifest.platforms.windows.installCommand, 'irm https://omnibase.com.tr/install-win.ps1 | iex');
+      assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-Windows-App.zip')).subarray(0, 4).toString('hex'), '504b0304');
+      const installPs1 = fs.readFileSync(path.join(tmpOut, 'install-win.ps1'), 'utf8');
+      assert.ok(installPs1.includes(manifest.platforms.windows.appZipSha256));
+      assert.equal(/__[A-Z0-9_]+__/.test(installPs1), false);
     }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });

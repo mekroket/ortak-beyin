@@ -272,6 +272,25 @@ function buildMacEntries(rootDir, appFiles, pin, appVersion) {
 }
 
 /**
+ * Builds OmniBase-Windows-App.zip (pure app files, zero unsigned .exe) for the PowerShell 1-line installer.
+ */
+function buildWindowsAppZip(rootDir, appFiles, pin, appVersion) {
+  const values = {
+    APP_VERSION: appVersion,
+    NODE_VERSION: pin.version,
+    SHA_WIN_X64: pin.sha256['win-x64.zip'],
+    SHA_WIN_ARM64: pin.sha256['win-arm64.zip'],
+  };
+  const now = new Date();
+  const payload = appFiles.map((f) => ({ name: f.rel, data: f.data, mode: f.mode, mtime: f.mtime }));
+  payload.push(
+    { name: 'packaging-windows/OmniBase.vbs', data: readTemplate(rootDir, 'packaging/windows/OmniBase.vbs', values, { crlf: true }), mode: 0o100644, mtime: now },
+    { name: 'packaging-windows/uninstall.ps1', data: readTemplate(rootDir, 'packaging/windows/uninstall.ps1', values, { crlf: true }), mode: 0o100644, mtime: now },
+  );
+  return createZipBuffer(payload);
+}
+
+/**
  * Builds OmniBase-Setup.exe with IExpress (C:\Windows\System32\iexpress.exe).
  * The exe unpacks install.ps1 + app.zip to a temp folder and runs the installer.
  */
@@ -397,19 +416,41 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   });
   fs.writeFileSync(path.join(outputDir, 'install-mac.sh'), installer);
 
+  const winAppZipBuf = buildWindowsAppZip(rootDir, appFiles, pin, appVersion);
+  fs.writeFileSync(path.join(outputDir, 'OmniBase-Windows-App.zip'), winAppZipBuf);
+  const winAppZipSha = crypto.createHash('sha256').update(winAppZipBuf).digest('hex');
+  const winPsInstaller = readTemplate(rootDir, 'packaging/windows/install-win.ps1', {
+    APP_VERSION: appVersion,
+    ZIP_SHA256: winAppZipSha,
+    NODE_VERSION: pin.version,
+    SHA_WIN_X64: pin.sha256['win-x64.zip'],
+    SHA_WIN_ARM64: pin.sha256['win-arm64.zip'],
+  }, { crlf: true });
+  fs.writeFileSync(path.join(outputDir, 'install-win.ps1'), winPsInstaller);
+
   const exePath = path.join(outputDir, 'OmniBase-Setup.exe');
   const exeBuf = buildWindowsSetup(rootDir, appFiles, pin, appVersion, exePath);
   if (exeBuf) {
-    manifest.platforms.windows = describe(exeBuf, 'OmniBase-Setup.exe', '/indir/windows', { kind: 'installer' });
+    manifest.platforms.windows = describe(exeBuf, 'OmniBase-Setup.exe', '/indir/windows', {
+      kind: 'installer',
+      installCommand: 'irm https://omnibase.com.tr/install-win.ps1 | iex',
+      appZipFilename: 'OmniBase-Windows-App.zip',
+      appZipSha256: winAppZipSha,
+    });
   } else if (previous && previous.platforms && previous.platforms.windows && fs.existsSync(exePath)) {
     // Not on Windows: keep the installer that is already there.
-    manifest.platforms.windows = previous.platforms.windows;
+    manifest.platforms.windows = {
+      ...previous.platforms.windows,
+      installCommand: 'irm https://omnibase.com.tr/install-win.ps1 | iex',
+      appZipFilename: 'OmniBase-Windows-App.zip',
+      appZipSha256: winAppZipSha,
+    };
     process.stderr.write('Windows kurulum dosyasi yalnizca Windows uzerinde derlenebilir; mevcut OmniBase-Setup.exe korundu.\n');
   } else {
     throw new Error('OmniBase-Setup.exe yalnizca Windows uzerinde (IExpress ile) derlenebilir.');
   }
 
-  // Old portable zip is replaced by the installer.
+  // Old portable zip is replaced by the installer + clean app zip.
   fs.rmSync(path.join(outputDir, 'OmniBase-Windows.zip'), { force: true });
 
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
