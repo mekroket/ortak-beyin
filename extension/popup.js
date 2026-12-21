@@ -236,6 +236,23 @@ document.getElementById('btn-tab-save').addEventListener('click', async () => {
   }
 });
 
+document.getElementById('btn-clip-page').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-clip-page');
+  btn.disabled = true;
+  setMsg('Sayfa içeriği OmniBase kasasına kaydediliyor...');
+  try {
+    const res = await sendBg({ type: 'CLIP_ACTIVE_TAB' });
+    if (res && res.ok) {
+      setMsg(`Kaydedildi: ${res.title || res.path} (${res.project || 'genel'})`);
+      await loadStats();
+    } else {
+      setMsg((res && res.error) || 'Sayfa kaydedilemedi', true);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 document.getElementById('btn-copy-ctx').addEventListener('click', async () => {
   const res = await sendApi('/api/context-pack', 'GET');
   if (res.ok && res.data && res.data.text) {

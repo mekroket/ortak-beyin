@@ -4490,6 +4490,205 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     };
   }
 
+  /**
+   * Saves a clipped web page (article, docs, blog) into 04-Bilgi-Bankasi/Web-Kayitlari/
+   * as an Obsidian-compatible Markdown note with frontmatter and full FTS/project indexing.
+   */
+  clipWebPage({ url = '', title = '', text = '', markdown = '', project = '', tags = [], siteName = '' } = {}) {
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      throw new Error('Geçerli bir http/https sayfa adresi gerekli');
+    }
+    let parsedHost = '';
+    try { parsedHost = new URL(cleanUrl).hostname.replace(/^www\./i, ''); } catch { parsedHost = ''; }
+
+    const cleanTitle = String(title || parsedHost || 'Web Kaydı').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const bodyText = String(markdown || text || '').trim();
+    if (!bodyText) {
+      throw new Error('Sayfa içeriği boş');
+    }
+
+    const projectSlug = project && project !== 'auto'
+      ? slugify(project)
+      : classifyProject(this.listProjects(), `${cleanTitle} ${bodyText.slice(0, 1000)}`);
+
+    const safeSlug = slugify(cleanTitle).slice(0, 72) || `web-${Date.now()}`;
+    const notePath = `04-Bilgi-Bankasi/Web-Kayitlari/${safeSlug}.md`;
+    const nowIso = new Date().toISOString();
+    const cleanTags = Array.from(new Set([
+      'web-clip',
+      ...(parsedHost ? [slugify(parsedHost.split('.')[0])] : []),
+      ...(Array.isArray(tags) ? tags.map((t) => slugify(String(t))) : []),
+    ].filter(Boolean)));
+
+    const fm = {
+      title: cleanTitle,
+      type: 'web-clip',
+      source_url: cleanUrl,
+      site: String(siteName || parsedHost || '').trim(),
+      project: projectSlug || 'genel',
+      tags: cleanTags,
+      clipped_at: nowIso,
+    };
+
+    const clippedBody = [
+      `# ${cleanTitle}`,
+      '',
+      `> **Kaynak:** [${cleanUrl}](${cleanUrl})`,
+      `> **Kaydedilme:** ${formatLocalDate(nowIso)} · **Proje:** [[${projectSlug || 'genel'}]]`,
+      '',
+      bodyText.slice(0, 60000),
+      '',
+    ].join('\n');
+
+    const fullContent = serializeFrontmatter(fm, clippedBody);
+    const saved = this.saveNote({
+      notePath,
+      content: fullContent,
+      title: cleanTitle,
+      project: projectSlug || 'genel',
+      tags: cleanTags,
+    });
+    this.events.emit('change', { type: 'web-clip', path: saved.path, title: cleanTitle, project: projectSlug || 'genel' });
+    return {
+      ok: true,
+      path: saved.path,
+      title: cleanTitle,
+      project: projectSlug || 'genel',
+      url: cleanUrl,
+      tags: cleanTags,
+    };
+  }
+
+  /**
+   * Toggles a Markdown checkbox task (- [ ] <-> - [x]) inside a Vault note and re-indexes it.
+   */
+  toggleNoteTask(notePath, taskText, done) {
+    const rel = normalizeRelPath(notePath);
+    const existing = this.readNote(rel);
+    if (!existing) throw new Error('Not bulunamadı');
+    const targetText = String(taskText || '').trim();
+    if (!targetText) throw new Error('Görev metni gerekli');
+
+    const lines = String(existing.content || '').split(/\r?\n/);
+    let matched = false;
+    const nextMark = done ? 'x' : ' ';
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(\s*[-*]\s+)\[([ xX])\](\s+)(.*)$/);
+      if (m && m[4].trim() === targetText) {
+        lines[i] = `${m[1]}[${nextMark}]${m[3]}${m[4]}`;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) throw new Error('Not içinde eşleşen görev bulunamadı');
+
+    this.saveNote({ notePath: rel, content: lines.join('\n') });
+    return { ok: true, path: rel, text: targetText, done: Boolean(done) };
+  }
+
+  /**
+   * Builds a Daily Digest & Open Tasks Radar across notes, conversations, facts, and code decisions.
+   */
+  getDailyDigest({ days = 7, project = 'all' } = {}) {
+    const safeDays = Math.max(1, Math.min(90, Number(days) || 7));
+    const cutoffIso = new Date(Date.now() - safeDays * 86400 * 1000).toISOString();
+    const filterProj = project && project !== 'all' ? slugify(project) : null;
+
+    const noteRows = filterProj
+      ? this.db.prepare('SELECT path, title, project_slug, tasks_json, updated_at FROM notes WHERE project_slug = ? ORDER BY updated_at DESC').all(filterProj)
+      : this.db.prepare('SELECT path, title, project_slug, tasks_json, updated_at FROM notes ORDER BY updated_at DESC').all();
+
+    const openTasks = [];
+    let completedTasksCount = 0;
+    const recentNotes = [];
+    const pulseMap = new Map();
+    const ensurePulse = (slug) => {
+      const key = slug || 'genel';
+      if (!pulseMap.has(key)) {
+        pulseMap.set(key, { slug: key, notes: 0, recentChats: 0, openTasks: 0, lastActivity: '' });
+      }
+      return pulseMap.get(key);
+    };
+
+    for (const row of noteRows) {
+      const p = ensurePulse(row.project_slug);
+      p.notes += 1;
+      if (row.updated_at > p.lastActivity) p.lastActivity = row.updated_at;
+      if (row.updated_at >= cutoffIso && recentNotes.length < 15) {
+        recentNotes.push({
+          path: row.path,
+          title: row.title,
+          project: row.project_slug || 'genel',
+          updatedAt: row.updated_at,
+          isWebClip: row.path.startsWith('04-Bilgi-Bankasi/Web-Kayitlari/'),
+        });
+      }
+      let tasks = [];
+      try { tasks = JSON.parse(row.tasks_json || '[]'); } catch { tasks = []; }
+      for (const t of tasks) {
+        if (!t || !t.text) continue;
+        if (t.done) {
+          completedTasksCount += 1;
+        } else {
+          p.openTasks += 1;
+          openTasks.push({
+            path: row.path,
+            noteTitle: row.title,
+            project: row.project_slug || 'genel',
+            text: String(t.text),
+            done: false,
+            updatedAt: row.updated_at,
+          });
+        }
+      }
+    }
+
+    const recentConversations = (filterProj
+      ? this.db.prepare('SELECT id, source, title, project_slug, summary, message_count, updated_at FROM conversations WHERE project_slug = ? AND updated_at >= ? ORDER BY updated_at DESC LIMIT 15').all(filterProj, cutoffIso)
+      : this.db.prepare('SELECT id, source, title, project_slug, summary, message_count, updated_at FROM conversations WHERE updated_at >= ? ORDER BY updated_at DESC LIMIT 15').all(cutoffIso));
+
+    for (const c of recentConversations) {
+      const p = ensurePulse(c.project_slug);
+      p.recentChats += 1;
+      if (c.updated_at > p.lastActivity) p.lastActivity = c.updated_at;
+    }
+
+    const recentFacts = (filterProj
+      ? this.db.prepare("SELECT id, category, fact_key, fact_value, source_ai, project_slug, updated_at FROM user_facts WHERE status = 'active' AND project_slug = ? AND updated_at >= ? ORDER BY updated_at DESC LIMIT 12").all(filterProj, cutoffIso)
+      : this.db.prepare("SELECT id, category, fact_key, fact_value, source_ai, project_slug, updated_at FROM user_facts WHERE status = 'active' AND updated_at >= ? ORDER BY updated_at DESC LIMIT 12").all(cutoffIso));
+
+    const recentDecisions = (filterProj
+      ? this.db.prepare("SELECT id, project_slug, kind, title, rationale, source_tool, updated_at FROM code_decisions WHERE status = 'active' AND project_slug = ? ORDER BY updated_at DESC LIMIT 10").all(filterProj)
+      : this.db.prepare("SELECT id, project_slug, kind, title, rationale, source_tool, updated_at FROM code_decisions WHERE status = 'active' ORDER BY updated_at DESC LIMIT 10").all());
+
+    const projectNames = new Map(this.listProjects().map((pr) => [pr.slug, pr.name]));
+    const projectPulse = Array.from(pulseMap.values())
+      .map((item) => ({ ...item, name: projectNames.get(item.slug) || item.slug }))
+      .sort((a, b) => (b.openTasks - a.openTasks) || (b.recentChats - a.recentChats) || b.lastActivity.localeCompare(a.lastActivity))
+      .slice(0, 10);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      days: safeDays,
+      project: filterProj || 'all',
+      summary: {
+        openTasksCount: openTasks.length,
+        completedTasksCount,
+        recentChatsCount: recentConversations.length,
+        recentNotesCount: recentNotes.length,
+        recentFactsCount: recentFacts.length,
+        recentDecisionsCount: recentDecisions.length,
+      },
+      openTasks: openTasks.slice(0, 60),
+      recentConversations,
+      recentFacts,
+      recentDecisions,
+      recentNotes,
+      projectPulse,
+    };
+  }
+
   getStats() {
     const notesCount = this.db.prepare('SELECT COUNT(*) AS cnt FROM notes').get().cnt;
     const projectsCount = this.db.prepare('SELECT COUNT(*) AS cnt FROM projects').get().cnt;

@@ -8,6 +8,7 @@
   const VIEW_TITLES = {
     assistant: T('Assistant Chat'),
     editor: T('Notes'),
+    digest: T('Daily Digest'),
     chats: T('Chats'),
     memory: T('Learned Memory'),
     graph: T('Knowledge Graph'),
@@ -331,6 +332,7 @@
     if (viewName === 'editor' && !state.currentNoteRaw && state.currentNotePath) {
       openNote(state.currentNotePath).catch(() => {});
     }
+    if (viewName === 'digest') loadDigestView();
     if (viewName === 'chats') loadChats();
     if (viewName === 'memory') loadFacts();
     if (viewName === 'code') loadCodeProjects();
@@ -349,6 +351,8 @@
     state.notes = treeRes.notes || [];
 
     document.getElementById('nav-badge-notes').textContent = statsRes.notesCount || 0;
+    const tasksBadge = document.getElementById('nav-badge-tasks');
+    if (tasksBadge) tasksBadge.textContent = statsRes.openTasksCount || 0;
     document.getElementById('nav-badge-chats').textContent = statsRes.conversationsCount || 0;
     document.getElementById('nav-badge-facts').textContent = statsRes.activeFactsCount || 0;
     const codeBadge = document.getElementById('nav-badge-code');
@@ -2740,6 +2744,133 @@
     }
   }
 
+  async function loadDigestView() {
+    try {
+      const days = Number(document.getElementById('digest-days-select').value || 7);
+      const data = await api(`/api/digest?days=${days}&project=${encodeURIComponent(state.activeProject || 'all')}`);
+      const s = data.summary || {};
+      document.getElementById('digest-kpi-tasks').textContent = String(s.openTasksCount || 0);
+      document.getElementById('digest-kpi-chats').textContent = String(s.recentChatsCount || 0);
+      document.getElementById('digest-kpi-decisions').textContent = String(s.recentDecisionsCount || 0);
+      document.getElementById('digest-kpi-notes').textContent = String(s.recentNotesCount || 0);
+
+      const tasksEl = document.getElementById('digest-tasks-list');
+      const tasks = data.openTasks || [];
+      tasksEl.innerHTML = '';
+      if (!tasks.length) {
+        tasksEl.innerHTML = `<div class="muted-xs">${escapeHtml(T('No open tasks found. Add - [ ] items in any note to track them here.'))}</div>`;
+      } else {
+        for (const task of tasks) {
+          const row = document.createElement('div');
+          row.className = 'digest-row';
+          row.innerHTML = `
+            <label class="digest-task-label">
+              <input type="checkbox" />
+              <span>${escapeHtml(task.text)}</span>
+            </label>
+            <button type="button" class="digest-row-link">${escapeHtml(task.noteTitle || task.path)}</button>
+          `;
+          row.querySelector('input').onchange = async (e) => {
+            try {
+              await api('/api/digest/toggle-task', {
+                method: 'POST',
+                body: { path: task.path, text: task.text, done: Boolean(e.target.checked) },
+              });
+              showToast(T('Task updated'));
+              await Promise.all([loadDigestView(), refreshAllSidebarData()]);
+            } catch (err) {
+              showToast(T('Error: {msg}', { msg: err.message }));
+            }
+          };
+          row.querySelector('.digest-row-link').onclick = () => {
+            switchView('editor');
+            openNote(task.path);
+          };
+          tasksEl.appendChild(row);
+        }
+      }
+
+      const pulseEl = document.getElementById('digest-pulse-list');
+      const pulse = data.projectPulse || [];
+      pulseEl.innerHTML = pulse.length
+        ? pulse.map((p) => `<div class="digest-row"><strong>${escapeHtml(p.name)}</strong><span class="muted-xs">${p.openTasks} ${escapeHtml(T('open tasks'))} · ${p.recentChats} ${escapeHtml(T('chats'))} · ${p.notes} ${escapeHtml(T('notes'))}</span></div>`).join('')
+        : `<div class="muted-xs">${escapeHtml(T('No project activity yet.'))}</div>`;
+
+      const decEl = document.getElementById('digest-decisions-list');
+      const combined = [
+        ...(data.recentDecisions || []).map((d) => ({ tag: d.kind || 'karar', text: d.title, sub: d.rationale || d.project_slug })),
+        ...(data.recentFacts || []).map((f) => ({ tag: f.category || 'hafiza', text: f.fact_value, sub: f.source_ai || '' })),
+      ];
+      decEl.innerHTML = combined.length
+        ? combined.slice(0, 12).map((item) => `<div class="digest-row"><div><strong>${escapeHtml(item.text)}</strong><div class="muted-xs">${escapeHtml(item.sub)}</div></div><span class="muted-xs">${escapeHtml(item.tag)}</span></div>`).join('')
+        : `<div class="muted-xs">${escapeHtml(T('No recent decisions or facts.'))}</div>`;
+
+      const notesEl = document.getElementById('digest-notes-list');
+      const notes = data.recentNotes || [];
+      notesEl.innerHTML = '';
+      if (!notes.length) {
+        notesEl.innerHTML = `<div class="muted-xs">${escapeHtml(T('No recently updated notes.'))}</div>`;
+      } else {
+        for (const n of notes) {
+          const row = document.createElement('div');
+          row.className = 'digest-row';
+          row.innerHTML = `<div><strong>${escapeHtml(n.title)}</strong><div class="muted-xs">${escapeHtml(n.isWebClip ? 'Web Clipper' : n.project)}</div></div><button type="button" class="digest-row-link">${escapeHtml(T('Open'))}</button>`;
+          row.querySelector('.digest-row-link').onclick = () => {
+            switchView('editor');
+            openNote(n.path);
+          };
+          notesEl.appendChild(row);
+        }
+      }
+    } catch (err) {
+      showToast(T('Error: {msg}', { msg: err.message }));
+    }
+  }
+
+  async function checkAppUpdate(force = false) {
+    const statusEl = document.getElementById('update-status-text');
+    const applyBtn = document.getElementById('btn-apply-update');
+    const bannerBtn = document.getElementById('update-banner-btn');
+    const bannerTxt = document.getElementById('update-banner-text');
+    try {
+      const res = await api(`/api/app/update-check${force ? '?force=1' : ''}`);
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = T('Could not check updates');
+        return;
+      }
+      if (res.available) {
+        if (statusEl) statusEl.textContent = T('New version ready ({ver})', { ver: res.latestVersion });
+        if (applyBtn) applyBtn.classList.toggle('hidden', !res.canAutoApply);
+        if (bannerBtn) {
+          bannerBtn.classList.remove('hidden');
+          if (bannerTxt) bannerTxt.textContent = T('Update available ({ver})', { ver: res.latestVersion });
+        }
+      } else {
+        if (statusEl) statusEl.textContent = T('Up to date (v{ver})', { ver: res.currentVersion });
+        if (applyBtn) applyBtn.classList.add('hidden');
+        if (bannerBtn) bannerBtn.classList.add('hidden');
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = T('Could not check updates');
+    }
+  }
+
+  async function applyAppUpdate() {
+    const applyBtn = document.getElementById('btn-apply-update');
+    if (applyBtn) applyBtn.disabled = true;
+    showToast(T('Downloading and verifying update (SHA-256)...'));
+    try {
+      const res = await api('/api/app/update-apply', { method: 'POST' });
+      if (res.ok) {
+        showToast(T('Update installed! Restarting OmniBase...'));
+        setTimeout(() => window.location.reload(), 3500);
+      }
+    } catch (err) {
+      showToast(T('Error: {msg}', { msg: err.message }));
+      if (applyBtn) applyBtn.disabled = false;
+    }
+  }
+
   async function loadConnectTab() {
     const info = await api('/api/setup-info');
     document.getElementById('setup-ext-path').textContent = info.extensionDir;
@@ -2747,7 +2878,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), generateContextPack()]);
+    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), generateContextPack(), checkAppUpdate(false)]);
   }
 
   async function generateContextPack() {
@@ -4032,6 +4163,13 @@
     if (accountChip) accountChip.onclick = () => switchView('connect');
     switchView('assistant');
     connectLiveEvents();
+
+    document.getElementById('btn-digest-refresh').onclick = () => loadDigestView();
+    document.getElementById('digest-days-select').onchange = () => loadDigestView();
+    document.getElementById('btn-check-update').onclick = () => checkAppUpdate(true).then(() => showToast(T('Update check complete')));
+    document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
+    document.getElementById('update-banner-btn').onclick = () => switchView('connect');
+    setTimeout(() => checkAppUpdate(false).catch(() => {}), 4000);
 
     const refreshSyncBtn = document.getElementById('btn-refresh-sync-sources');
     if (refreshSyncBtn) {

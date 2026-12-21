@@ -42,6 +42,11 @@
           <span class="nav-label" data-i18n>Notes</span>
           <span class="nav-count" id="nav-badge-notes">0</span>
         </button>
+        <button class="nav-item" data-view="digest">
+          <span data-icon="check-square" data-size="15"></span>
+          <span class="nav-label" data-i18n>Daily Digest</span>
+          <span class="nav-count" id="nav-badge-tasks">0</span>
+        </button>
         <button class="nav-item" data-view="chats">
           <span data-icon="messages" data-size="15"></span>
           <span class="nav-label" data-i18n>Chats</span>
@@ -86,6 +91,10 @@
         </div>
       </div>
 
+      <button type="button" class="update-banner-btn hidden" id="update-banner-btn">
+        <span data-icon="bolt" data-size="13"></span>
+        <span id="update-banner-text" data-i18n>Update available</span>
+      </button>
       <button type="button" class="sidebar-account" id="sidebar-account" title="Open connection settings" data-i18n-attr="title">
         <span class="account-avatar" id="sidebar-account-avatar" aria-hidden="true"></span>
         <span class="sidebar-account-text">
@@ -938,7 +947,59 @@
                 <code id="setup-db-path">-</code>
               </div>
               <div class="inline-row" style="margin-top:6px;">
+                <span id="update-status-text" class="muted-xs" data-i18n>Checking version...</span>
+                <button class="btn btn-sm" id="btn-check-update" data-i18n>Check for Updates</button>
+                <button class="btn btn-primary btn-sm hidden" id="btn-apply-update" data-i18n>Install Update</button>
                 <button class="btn btn-sm danger-btn" id="btn-shutdown-server" data-i18n>Stop Background Server</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 8: Daily Digest & Open Tasks Radar -->
+        <section id="view-digest" class="view">
+          <div class="settings-scroll">
+            <div class="page-head">
+              <div>
+                <h1 data-i18n>Daily Digest &amp; Open Tasks</h1>
+                <p class="muted" data-i18n>Open tasks, recent decisions, web clips, and project activity across your entire brain.</p>
+              </div>
+              <div class="inline-row">
+                <select id="digest-days-select" class="styled-select">
+                  <option value="1" data-i18n>Last 24 hours</option>
+                  <option value="7" selected data-i18n>Last 7 days</option>
+                  <option value="30" data-i18n>Last 30 days</option>
+                </select>
+                <button class="btn btn-sm" id="btn-digest-refresh" data-i18n>Refresh</button>
+              </div>
+            </div>
+
+            <div class="digest-kpis">
+              <div class="digest-kpi"><span class="muted-xs" data-i18n>Open Tasks</span><strong id="digest-kpi-tasks">0</strong></div>
+              <div class="digest-kpi"><span class="muted-xs" data-i18n>Recent Chats</span><strong id="digest-kpi-chats">0</strong></div>
+              <div class="digest-kpi"><span class="muted-xs" data-i18n>Code Decisions</span><strong id="digest-kpi-decisions">0</strong></div>
+              <div class="digest-kpi"><span class="muted-xs" data-i18n>Updated Notes</span><strong id="digest-kpi-notes">0</strong></div>
+            </div>
+
+            <div class="digest-grid">
+              <div class="settings-section">
+                <h2 data-i18n>Open Tasks Radar</h2>
+                <div id="digest-tasks-list" class="digest-list"></div>
+              </div>
+
+              <div class="settings-section">
+                <h2 data-i18n>Project Pulse</h2>
+                <div id="digest-pulse-list" class="digest-list"></div>
+              </div>
+
+              <div class="settings-section">
+                <h2 data-i18n>Recent Decisions &amp; Learned Facts</h2>
+                <div id="digest-decisions-list" class="digest-list"></div>
+              </div>
+
+              <div class="settings-section">
+                <h2 data-i18n>Recent Notes &amp; Web Clips</h2>
+                <div id="digest-notes-list" class="digest-list"></div>
               </div>
             </div>
           </div>

@@ -1862,3 +1862,91 @@ test('19. Connected account shows the Google name and picture, cached locally; a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('20. Web Clipper, Daily Digest & Open Tasks toggle, and In-App Auto-Updater check', async () => {
+  const { AppUpdater } = require('../server/updater');
+  const tmpDir = createTempDir();
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+
+  const mockManifestFetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        version: '1.2.0',
+        builtAt: new Date(Date.now() + 60000).toISOString(),
+        platforms: {
+          windows: {
+            filename: 'OmniBase-Setup.exe',
+            appZipFilename: 'OmniBase-Windows-App.zip',
+            appZipSha256: 'a'.repeat(64),
+            installCommand: 'irm https://omnibase.com.tr/install-win.ps1 | iex',
+          },
+          mac: {
+            filename: 'OmniBase-macOS.zip',
+            sha256: 'b'.repeat(64),
+            installCommand: 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash',
+          },
+        },
+      };
+    },
+  });
+
+  const updater = new AppUpdater({
+    rootDir: tmpDir,
+    manifestUrl: 'https://omnibase.com.tr/downloads/manifest.json',
+    fetchImpl: mockManifestFetch,
+  });
+
+  const server = createBrainServer(brain, { updater });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const clipRes = await fetch(`${base}/api/clip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://example.com/ai-memory-guide',
+        title: 'AI Memory Architecture Guide',
+        text: 'Long-term memory keeps context concise.\n\n- [ ] Test web clipper digest integration',
+        siteName: 'Example Docs',
+      }),
+    });
+    assert.equal(clipRes.status, 200);
+    const clipped = await clipRes.json();
+    assert.equal(clipped.ok, true);
+    assert.ok(clipped.path.startsWith('04-Bilgi-Bankasi/Web-Kayitlari/'));
+
+    const digRes = await fetch(`${base}/api/digest?days=7`);
+    assert.equal(digRes.status, 200);
+    const digest = await digRes.json();
+    assert.ok(digest.openTasks.some((t) => t.text === 'Test web clipper digest integration'));
+    assert.ok(digest.recentNotes.some((n) => n.path === clipped.path && n.isWebClip === true));
+
+    const togRes = await fetch(`${base}/api/digest/toggle-task`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: clipped.path,
+        text: 'Test web clipper digest integration',
+        done: true,
+      }),
+    });
+    assert.equal(togRes.status, 200);
+    const updatedNote = brain.readNote(clipped.path);
+    assert.ok(updatedNote.content.includes('- [x] Test web clipper digest integration'));
+
+    const updRes = await fetch(`${base}/api/app/update-check?force=1`);
+    assert.equal(updRes.status, 200);
+    const upd = await updRes.json();
+    assert.equal(upd.ok, true);
+    assert.equal(upd.available, true);
+    assert.equal(upd.latestVersion, '1.2.0');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

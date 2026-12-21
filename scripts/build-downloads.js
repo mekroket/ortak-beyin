@@ -275,7 +275,7 @@ function buildMacEntries(rootDir, appFiles, pin, appVersion) {
 /**
  * Builds OmniBase-Windows-App.zip (pure app files, zero unsigned .exe) for the PowerShell 1-line installer.
  */
-function buildWindowsAppZip(rootDir, appFiles, pin, appVersion) {
+function buildWindowsAppZip(rootDir, appFiles, pin, appVersion, builtAt) {
   const values = {
     APP_VERSION: appVersion,
     NODE_VERSION: pin.version,
@@ -287,6 +287,7 @@ function buildWindowsAppZip(rootDir, appFiles, pin, appVersion) {
   payload.push(
     { name: 'packaging-windows/OmniBase.vbs', data: readTemplate(rootDir, 'packaging/windows/OmniBase.vbs', values, { crlf: true }), mode: 0o100644, mtime: now },
     { name: 'packaging-windows/uninstall.ps1', data: readTemplate(rootDir, 'packaging/windows/uninstall.ps1', values, { crlf: true }), mode: 0o100644, mtime: now },
+    { name: '.omnibase-build.json', data: Buffer.from(JSON.stringify({ version: appVersion, builtAt }, null, 2) + '\n', 'utf8'), mode: 0o100644, mtime: now },
   );
   return createZipBuffer(payload);
 }
@@ -401,7 +402,14 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
     platforms: {},
   };
 
-  const macBuf = createZipBuffer(buildMacEntries(rootDir, appFiles, pin, appVersion));
+  const macEntries = buildMacEntries(rootDir, appFiles, pin, appVersion);
+  macEntries.push({
+    name: 'OmniBase.app/Contents/Resources/app/.omnibase-build.json',
+    data: Buffer.from(JSON.stringify({ version: appVersion, builtAt: manifest.builtAt }, null, 2) + '\n', 'utf8'),
+    mode: 0o100644,
+    mtime: new Date(),
+  });
+  const macBuf = createZipBuffer(macEntries);
   fs.writeFileSync(path.join(outputDir, 'OmniBase-macOS.zip'), macBuf);
   manifest.platforms.mac = describe(macBuf, 'OmniBase-macOS.zip', '/indir/mac', {
     kind: 'app',
@@ -428,7 +436,7 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   });
   fs.writeFileSync(path.join(outputDir, 'install-mac.sh'), installer);
 
-  const winAppZipBuf = buildWindowsAppZip(rootDir, appFiles, pin, appVersion);
+  const winAppZipBuf = buildWindowsAppZip(rootDir, appFiles, pin, appVersion, manifest.builtAt);
   fs.writeFileSync(path.join(outputDir, 'OmniBase-Windows-App.zip'), winAppZipBuf);
   const winAppZipSha = crypto.createHash('sha256').update(winAppZipBuf).digest('hex');
   const winPsInstaller = readTemplate(rootDir, 'packaging/windows/install-win.ps1', {

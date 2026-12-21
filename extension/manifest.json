@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "OmniBase — ChatGPT, Gemini, Claude Auto-Sync Bridge",
-  "version": "2.1.0",
-  "description": "Automatically syncs full conversation history and live chats from ChatGPT, Gemini, and Claude into your OmniBase memory hub.",
+  "version": "2.2.0",
+  "description": "Automatically syncs ChatGPT, Gemini, and Claude chats and clips web pages into your OmniBase memory hub.",
   "icons": {
     "32": "icons/icon-32.png",
     "128": "icons/icon-128.png"
@@ -11,6 +11,8 @@
     "storage",
     "scripting",
     "tabs",
+    "activeTab",
+    "contextMenus",
     "alarms"
   ],
   "host_permissions": [

@@ -532,5 +532,96 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'CLIP_ACTIVE_TAB') {
+    clipTabToOmniBase(message.tabId).then(sendResponse);
+    return true;
+  }
+
   return false;
 });
+
+function extractClippedPageContent() {
+  const pickRoot = () => (
+    document.querySelector('article') ||
+    document.querySelector('main') ||
+    document.querySelector('[role="main"]') ||
+    document.body
+  );
+  const root = pickRoot();
+  const title = (document.querySelector('meta[property="og:title"]')?.content || document.title || location.hostname).trim();
+  const siteName = (document.querySelector('meta[property="og:site_name"]')?.content || location.hostname.replace(/^www\./i, '')).trim();
+  const desc = (document.querySelector('meta[name="description"]')?.content || document.querySelector('meta[property="og:description"]')?.content || '').trim();
+  const selected = String(window.getSelection ? window.getSelection().toString() : '').trim();
+
+  let bodyText = selected;
+  if (!bodyText && root) {
+    const clone = root.cloneNode(true);
+    clone.querySelectorAll('script, style, noscript, svg, nav, footer, aside, iframe').forEach((n) => n.remove());
+    bodyText = String(clone.innerText || clone.textContent || '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 50000);
+  }
+  const markdown = desc && !bodyText.startsWith(desc) ? `_${desc}_\n\n${bodyText}` : bodyText;
+  return {
+    url: location.href,
+    title,
+    siteName,
+    text: bodyText,
+    markdown,
+  };
+}
+
+async function clipTabToOmniBase(tabIdInput) {
+  try {
+    let tab = null;
+    if (tabIdInput) {
+      tab = await chrome.tabs.get(tabIdInput);
+    } else {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      tab = active || null;
+    }
+    if (!tab || !tab.id || !/^https?:\/\//i.test(tab.url || '')) {
+      return { ok: false, error: 'Yalnızca http/https web sayfaları kaydedilebilir.' };
+    }
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: extractClippedPageContent,
+    });
+    const payload = injected && injected[0] && injected[0].result;
+    if (!payload || !payload.text) {
+      return { ok: false, error: 'Sayfadan okunabilir metin alınamadı.' };
+    }
+    const apiRes = await callBrainApi({
+      path: '/api/clip',
+      method: 'POST',
+      body: payload,
+    });
+    if (!apiRes.ok) {
+      return { ok: false, error: apiRes.error || 'OmniBase yerel sunucusu kapalı.' };
+    }
+    return { ok: true, ...(apiRes.data || {}) };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+try {
+  chrome.runtime.onInstalled.addListener(() => {
+    try {
+      chrome.contextMenus.removeAll(() => {
+        chrome.contextMenus.create({
+          id: 'omnibase-clip-page',
+          title: "Sayfayı OmniBase'e Kaydet",
+          contexts: ['page', 'selection'],
+        });
+      });
+    } catch { /* ignore */ }
+  });
+
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId === 'omnibase-clip-page' && tab && tab.id) {
+      clipTabToOmniBase(tab.id).catch(() => {});
+    }
+  });
+} catch { /* ignore */ }

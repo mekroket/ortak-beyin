@@ -24,6 +24,7 @@ const {
 const { MySqlSyncStore } = require('./mysql-store');
 const { CloudSyncClient } = require('./cloud-sync');
 const { AssistantChatService } = require('./assistant-chat');
+const { AppUpdater } = require('./updater');
 const {
   listAllDatasets,
   queryDatasetRows,
@@ -208,6 +209,7 @@ function createBrainServer(brain, options = {}) {
   const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
   const assistantChat = options.assistantChat || new AssistantChatService(brain, { env: process.env });
+  const updater = options.updater || new AppUpdater({ rootDir: brain.rootDir });
   let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
 
   const onBrainChange = (evt) => {
@@ -488,7 +490,59 @@ function createBrainServer(brain, options = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/stats') {
-        return sendJson(res, 200, brain.getStats(), origin);
+        const stats = brain.getStats();
+        const digest = brain.getDailyDigest({ days: 7 });
+        return sendJson(res, 200, { ...stats, openTasksCount: digest.summary.openTasksCount }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // In-App Auto-Updater
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/app/update-check') {
+        const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
+        const result = await updater.checkForUpdate({ force });
+        return sendJson(res, 200, result, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/update-apply') {
+        const result = await updater.applyUpdate({
+          onRestart: () => {
+            server.close(() => {
+              brain.stop();
+              process.exit(0);
+            });
+          },
+        });
+        return sendJson(res, 200, result, origin, null, reqHost);
+      }
+
+      // -----------------------------------------------------------------------
+      // Web Clipper & Daily Digest / Open Tasks Radar
+      // -----------------------------------------------------------------------
+      if (req.method === 'POST' && pathname === '/api/clip') {
+        const body = await readJsonBody(req);
+        const clipped = brain.clipWebPage({
+          url: body.url,
+          title: body.title,
+          text: body.text,
+          markdown: body.markdown,
+          project: body.project,
+          tags: body.tags,
+          siteName: body.siteName,
+        });
+        return sendJson(res, 200, clipped, origin, null, reqHost);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/digest') {
+        const days = Number(url.searchParams.get('days') || 7);
+        const project = url.searchParams.get('project') || 'all';
+        return sendJson(res, 200, brain.getDailyDigest({ days, project }), origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/digest/toggle-task') {
+        const body = await readJsonBody(req);
+        const result = brain.toggleNoteTask(body.path, body.text, Boolean(body.done));
+        return sendJson(res, 200, result, origin, null, reqHost);
       }
 
       if (req.method === 'POST' && pathname === '/api/extension/open-installer') {
