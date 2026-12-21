@@ -768,6 +768,8 @@
       const res = await api(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`);
       state.assistantActiveSessionId = res.session.id;
       state.assistantActiveSession = res.session;
+      const pop = document.getElementById('assistant-history-popover');
+      if (pop) pop.classList.add('hidden');
       renderAssistantSessions();
       renderAssistantMessages();
     } catch (err) {
@@ -778,6 +780,8 @@
   function startNewAssistantChat() {
     state.assistantActiveSessionId = null;
     state.assistantActiveSession = null;
+    const pop = document.getElementById('assistant-history-popover');
+    if (pop) pop.classList.add('hidden');
     renderAssistantSessions();
     renderAssistantMessages();
     const input = document.getElementById('assistant-input');
@@ -799,44 +803,82 @@
     }
   }
 
+  function getTimeGreeting() {
+    const hour = new Date().getHours();
+    const rawName = (document.getElementById('sidebar-account-name')?.textContent || '').trim();
+    const isConnected = document.getElementById('sidebar-account')?.classList.contains('connected');
+    const firstName = isConnected && rawName ? rawName.split(/\s+/)[0] : '';
+    const isTr = i18n.lang === 'tr';
+    if (isTr) {
+      const base = hour < 12 ? 'Günaydın' : hour < 18 ? 'İyi günler' : 'İyi akşamlar';
+      return firstName ? `${base}, ${firstName}` : `${base}`;
+    }
+    const base = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    return firstName ? `${base}, ${firstName}` : base;
+  }
+
+  function renderAnimatedOmniBaseLogo() {
+    return `
+      <svg class="ob-logo-anim" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.25"/>
+        <g fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path class="ob-edge ob-edge-1" d="M29.6 22.9 21.4 37.1"/>
+          <path class="ob-edge ob-edge-2" d="M34.4 22.9 42.6 37.1"/>
+          <path class="ob-edge ob-edge-3" d="M23.5 41h17"/>
+          <circle class="ob-node ob-node-1" cx="32" cy="19" r="4.5"/>
+          <circle class="ob-node ob-node-2" cx="19" cy="41" r="4.5"/>
+          <circle class="ob-node ob-node-3" cx="45" cy="41" r="4.5"/>
+        </g>
+      </svg>
+    `;
+  }
+
   function renderAssistantMessages(pendingUserText = '') {
     const feed = document.getElementById('assistant-messages');
+    const mainCol = document.getElementById('assistant-main-col');
+    const startersWrap = document.getElementById('assistant-welcome-starters');
     const titleEl = document.getElementById('assistant-session-title');
     const delBtn = document.getElementById('btn-assistant-delete-session');
     if (!feed) return;
 
     const sess = state.assistantActiveSession;
     const msgs = sess && Array.isArray(sess.messages) ? sess.messages.slice() : [];
+    const isWelcome = msgs.length === 0 && !pendingUserText;
+    if (mainCol) mainCol.classList.toggle('is-welcome', isWelcome);
     if (titleEl) titleEl.textContent = sess ? sess.title : T('New Chat');
     if (delBtn) delBtn.classList.toggle('hidden', !sess);
 
-    if (msgs.length === 0 && !pendingUserText) {
+    if (isWelcome) {
       const starters = [
         T('Summarize my recent conversations'),
         T('What topics have I discussed so far?'),
         T('Find key points from my previous chats'),
       ];
       feed.innerHTML = `
-        <div class="assistant-welcome">
-          <div class="assistant-welcome-icon">${icon('sparkles', 20)}</div>
-          <h3>${escapeHtml(T('Private Chat Over Your Own Conversations'))}</h3>
-          <p>${escapeHtml(T('Ask anything about your saved conversations. Notes, code projects, files, and external websites are completely isolated.'))}</p>
-          <div class="assistant-starters">
-            ${starters.map((q) => `<button type="button" class="assistant-starter-btn" data-starter="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}
-          </div>
+        <div class="ob-welcome-hero">
+          ${renderAnimatedOmniBaseLogo()}
+          <h3 class="ob-welcome-greeting">${escapeHtml(getTimeGreeting())}</h3>
+          <p class="ob-welcome-sub">${escapeHtml(T('Ask anything about your saved conversations. Only your own chats are used — external access is off.'))}</p>
         </div>
       `;
-      feed.querySelectorAll('.assistant-starter-btn').forEach((btn) => {
-        btn.onclick = () => {
-          const inp = document.getElementById('assistant-input');
-          if (inp) {
-            inp.value = btn.dataset.starter || '';
-            sendAssistantMessage();
-          }
-        };
-      });
+      if (startersWrap) {
+        startersWrap.innerHTML = starters
+          .map((q) => `<button type="button" class="assistant-starter-btn" data-starter="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
+          .join('');
+        startersWrap.querySelectorAll('.assistant-starter-btn').forEach((btn) => {
+          btn.onclick = () => {
+            const inp = document.getElementById('assistant-input');
+            if (inp) {
+              inp.value = btn.dataset.starter || '';
+              sendAssistantMessage();
+            }
+          };
+        });
+      }
       return;
     }
+
+    if (startersWrap) startersWrap.innerHTML = '';
 
     const parts = msgs.map((m) => {
       const isUser = m.role === 'user';
@@ -4185,6 +4227,20 @@
     }
     switchView('assistant');
     connectLiveEvents();
+
+    const histBtn = document.getElementById('btn-assistant-history');
+    const histPop = document.getElementById('assistant-history-popover');
+    if (histBtn && histPop) {
+      histBtn.onclick = (e) => {
+        e.stopPropagation();
+        histPop.classList.toggle('hidden');
+      };
+      document.addEventListener('click', (e) => {
+        if (!histPop.classList.contains('hidden') && !histPop.contains(e.target) && e.target !== histBtn && !histBtn.contains(e.target)) {
+          histPop.classList.add('hidden');
+        }
+      });
+    }
 
     document.getElementById('btn-digest-refresh').onclick = () => loadDigestView();
     document.getElementById('digest-days-select').onchange = () => loadDigestView();
