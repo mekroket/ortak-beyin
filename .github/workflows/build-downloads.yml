@@ -47,6 +47,8 @@ jobs:
           name: omnibase-installers
           path: |
             hosting-php/downloads/OmniBase-Setup.exe
+            hosting-php/downloads/OmniBase-Windows-App.zip
+            hosting-php/downloads/install-win.ps1
             hosting-php/downloads/OmniBase-macOS.zip
             hosting-php/downloads/install-mac.sh
             hosting-php/downloads/manifest.json
@@ -56,7 +58,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add hosting-php/downloads/OmniBase-Setup.exe hosting-php/downloads/OmniBase-macOS.zip hosting-php/downloads/install-mac.sh hosting-php/downloads/manifest.json
+          git add hosting-php/downloads/OmniBase-Setup.exe hosting-php/downloads/OmniBase-Windows-App.zip hosting-php/downloads/install-win.ps1 hosting-php/downloads/OmniBase-macOS.zip hosting-php/downloads/install-mac.sh hosting-php/downloads/manifest.json
           $diff = git diff --cached --name-only
           if ($diff) {
             git commit -m "Rebuild desktop installers with latest app [skip ci]"

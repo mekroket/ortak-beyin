@@ -321,6 +321,9 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       const installPs1 = fs.readFileSync(path.join(tmpOut, 'install-win.ps1'), 'utf8');
       assert.ok(installPs1.includes(manifest.platforms.windows.appZipSha256));
       assert.equal(/__[A-Z0-9_]+__/.test(installPs1), false);
+      const wfRaw = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-downloads.yml'), 'utf8');
+      assert.ok(wfRaw.includes('OmniBase-Windows-App.zip'), 'CI workflow must commit OmniBase-Windows-App.zip with manifest.json');
+      assert.ok(wfRaw.includes('install-win.ps1'), 'CI workflow must commit install-win.ps1 with manifest.json');
     }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
