@@ -136,6 +136,7 @@ const SHARED_FILES = [
   '.env.example',
   'README.md',
   'HOSTING.md',
+  'packaging/extension-store.json',
 ];
 
 const SHARED_DIRS = [
@@ -406,10 +407,21 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
     kind: 'app',
     installCommand: 'curl -fsSL https://omnibase.com.tr/install-mac.sh | bash',
   });
+  let chromeExtId = '';
+  try {
+    const extStore = JSON.parse(fs.readFileSync(path.join(rootDir, 'packaging', 'extension-store.json'), 'utf8'));
+    if (/^[a-p]{32}$/.test(String(extStore.chromeWebStoreId || '').trim())) {
+      chromeExtId = String(extStore.chromeWebStoreId).trim();
+    }
+  } catch {
+    chromeExtId = '';
+  }
+
   // Files curl downloads carry no quarantine flag, so this path opens without the Gatekeeper prompt
   const installer = readTemplate(rootDir, 'packaging/macos/install-mac.sh', {
     APP_VERSION: appVersion,
     ZIP_SHA256: manifest.platforms.mac.sha256,
+    CHROME_EXT_ID: chromeExtId,
     NODE_VERSION: pin.version,
     SHA_DARWIN_ARM64: pin.sha256['darwin-arm64.tar.gz'],
     SHA_DARWIN_X64: pin.sha256['darwin-x64.tar.gz'],
@@ -422,6 +434,7 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   const winPsInstaller = readTemplate(rootDir, 'packaging/windows/install-win.ps1', {
     APP_VERSION: appVersion,
     ZIP_SHA256: winAppZipSha,
+    CHROME_EXT_ID: chromeExtId,
     NODE_VERSION: pin.version,
     SHA_WIN_X64: pin.sha256['win-x64.zip'],
     SHA_WIN_ARM64: pin.sha256['win-arm64.zip'],

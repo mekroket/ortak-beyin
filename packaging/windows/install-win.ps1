@@ -13,6 +13,7 @@ function Install-OmniBase {
 
   $AppVersion = '__APP_VERSION__'
   $ZipSha256 = '__ZIP_SHA256__'
+  $ChromeExtId = '__CHROME_EXT_ID__'
   $NodeVersion = '__NODE_VERSION__'
   $NodeSha256 = @{
     'x64'   = '__SHA_WIN_X64__'
@@ -146,6 +147,22 @@ function Install-OmniBase {
     Set-ItemProperty -Path $key -Name EstimatedSize -Value $sizeKb -Type DWord
 
     New-Item -ItemType Directory -Force -Path $DataHome | Out-Null
+
+    # 6. Auto-register Chrome/Edge official External Extension when Chrome Web Store ID is published
+    if ($ChromeExtId -and ($ChromeExtId -match '^[a-p]{32}$')) {
+      $cwsUrl = 'https://clients2.google.com/service/update2/crx'
+      foreach ($regBase in @('HKCU:\Software\Google\Chrome\Extensions', 'HKCU:\Software\Microsoft\Edge\Extensions')) {
+        try {
+          $extKey = Join-Path $regBase $ChromeExtId
+          New-Item -Path $extKey -Force | Out-Null
+          Set-ItemProperty -Path $extKey -Name 'update_url' -Value $cwsUrl
+        } catch {
+          # non-fatal
+        }
+      }
+      Say 'Browser extension registered for Chrome/Edge.' 'Tarayici eklentisi Chrome/Edge icin otomatik kaydedildi.'
+    }
+
     Write-Host ''
     Say "Installed! Notes stay in $DataHome" "Kuruldu! Notlarin su klasorde: $DataHome"
 

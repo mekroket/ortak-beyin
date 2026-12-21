@@ -898,8 +898,13 @@
             </div>
 
             <div class="settings-section">
-              <h2 data-i18n>Browser Extension (ChatGPT, Gemini, Claude Web)</h2>
-              <p class="muted" data-i18n>In Chrome or Edge, open <code>chrome://extensions</code>, turn on Developer mode and pick this folder with <b>Load unpacked</b>:</p>
+              <div class="section-head-row">
+                <div>
+                  <h2 data-i18n>Browser Extension (ChatGPT, Gemini, Claude Web)</h2>
+                  <p class="muted" data-i18n>Install the extension with one click using the guided helper, or load this folder manually in <code>chrome://extensions</code>:</p>
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-install-extension" data-i18n>Install Extension</button>
+              </div>
               <div class="code-row">
                 <code id="setup-ext-path" data-i18n>Loading...</code>
                 <button class="btn btn-sm copy-code-btn" data-target="setup-ext-path" data-i18n>Copy</button>

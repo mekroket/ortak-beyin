@@ -13,6 +13,7 @@ main() {
 
   local APP_VERSION="__APP_VERSION__"
   local ZIP_SHA256="__ZIP_SHA256__"
+  local CHROME_EXT_ID="__CHROME_EXT_ID__"
   local NODE_VERSION="__NODE_VERSION__"
   local SHA_ARM64="__SHA_DARWIN_ARM64__"
   local SHA_X64="__SHA_DARWIN_X64__"
@@ -125,6 +126,14 @@ main() {
       say "Node.js could not be downloaded now; the app will try again when it opens."
       say "Node.js şu an indirilemedi; uygulama açılırken tekrar deneyecek."
     fi
+  fi
+
+  # Auto-register official Chrome External Extension JSON when Chrome Web Store ID is published
+  if [ -n "$CHROME_EXT_ID" ] && printf '%s' "$CHROME_EXT_ID" | grep -Eq '^[a-p]{32}$'; then
+    local ext_dir="$HOME/Library/Application Support/Google/Chrome/External Extensions"
+    mkdir -p "$ext_dir"
+    printf '{"external_update_url":"https://clients2.google.com/service/update2/crx"}\n' > "$ext_dir/$CHROME_EXT_ID.json"
+    say "Browser extension registered for Chrome. / Tarayıcı eklentisi Chrome için otomatik kaydedildi."
   fi
 
   if [ -n "${OMNIBASE_NO_OPEN:-}" ] || ! command -v open >/dev/null 2>&1; then

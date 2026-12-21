@@ -491,6 +491,62 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, brain.getStats(), origin);
       }
 
+      if (req.method === 'POST' && pathname === '/api/extension/open-installer') {
+        const extensionDir = path.join(brain.rootDir, 'extension');
+        let chromeWebStoreId = '';
+        try {
+          const storeFile = path.join(brain.rootDir, 'packaging', 'extension-store.json');
+          if (fs.existsSync(storeFile)) {
+            const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+            if (/^[a-p]{32}$/.test(String(parsed.chromeWebStoreId || '').trim())) {
+              chromeWebStoreId = String(parsed.chromeWebStoreId).trim();
+            }
+          }
+        } catch {
+          chromeWebStoreId = '';
+        }
+
+        const { spawn } = require('node:child_process');
+        if (chromeWebStoreId) {
+          const storeUrl = `https://chromewebstore.google.com/detail/${chromeWebStoreId}`;
+          try {
+            if (process.platform === 'win32') {
+              spawn('cmd.exe', ['/c', 'start', '', storeUrl], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+            } else if (process.platform === 'darwin') {
+              spawn('open', [storeUrl], { detached: true, stdio: 'ignore' }).unref();
+            } else {
+              spawn('xdg-open', [storeUrl], { detached: true, stdio: 'ignore' }).unref();
+            }
+          } catch { /* non-fatal */ }
+          return sendJson(res, 200, { ok: true, mode: 'store', storeUrl, extensionDir }, origin, null, reqHost);
+        }
+
+        // Open the local extension folder in Explorer / Finder so non-technical users can drag & drop it directly
+        let openedFolder = false;
+        try {
+          if (fs.existsSync(extensionDir)) {
+            if (process.platform === 'win32') {
+              spawn('explorer.exe', [extensionDir], { detached: true, stdio: 'ignore' }).unref();
+              openedFolder = true;
+            } else if (process.platform === 'darwin') {
+              spawn('open', [extensionDir], { detached: true, stdio: 'ignore' }).unref();
+              openedFolder = true;
+            } else {
+              spawn('xdg-open', [extensionDir], { detached: true, stdio: 'ignore' }).unref();
+              openedFolder = true;
+            }
+          }
+        } catch { /* non-fatal */ }
+
+        return sendJson(res, 200, {
+          ok: true,
+          mode: 'unpacked',
+          openedFolder,
+          extensionDir,
+          extensionsUrl: 'chrome://extensions',
+        }, origin, null, reqHost);
+      }
+
       if (req.method === 'GET' && pathname === '/api/setup-info') {
         const rootDir = brain.rootDir;
         const mcpScriptPath = path.join(rootDir, 'server', 'mcp-server.js');

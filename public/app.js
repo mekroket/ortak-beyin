@@ -3839,6 +3839,47 @@
       }
     };
 
+    const extInstallBtn = document.getElementById('btn-install-extension');
+    if (extInstallBtn) {
+      extInstallBtn.onclick = async () => {
+        try {
+          const res = await api('/api/extension/open-installer', { method: 'POST' });
+          if (res.mode === 'store') {
+            showToast('Chrome Web Mağazası açıldı — Chrome’a Ekle butonuna tıkla');
+            return;
+          }
+          try { await navigator.clipboard.writeText(res.extensionDir || ''); } catch { /* ignore */ }
+          openDialog(
+            'Tarayıcı Eklentisini Kur (30 Saniye)',
+            `<div class="form-stack">
+              <p class="muted">Eklenti klasörü bilgisayarında otomatik açıldı ve klasör yolu panona kopyalandı. Chrome güvenlik politikası gereği eklentiyi şu 3 kısa adımda ekle:</p>
+              <ol class="muted" style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin:4px 0;">
+                <li>Chrome veya Edge adres çubuğuna <code>chrome://extensions</code> yapıştırıp Enter’a bas.</li>
+                <li>Sağ üstteki <b>Geliştirici modu (Developer mode)</b> anahtarını aç.</li>
+                <li>Açılan <b>extension</b> klasörünü doğrudan o sayfaya <b>sürükleyip bırak</b> (veya <b>Paketlenmemiş öğe yükle</b> → Ctrl+V).</li>
+              </ol>
+              <div class="code-row">
+                <code id="dlg-ext-url">chrome://extensions</code>
+                <button type="button" class="btn btn-sm" id="dlg-copy-ext-url">Adresi Kopyala</button>
+              </div>
+              <div class="code-row">
+                <code id="dlg-ext-dir">${escapeHtml(res.extensionDir || '')}</code>
+                <button type="button" class="btn btn-sm" id="dlg-copy-ext-dir">Klasör Yolunu Kopyala</button>
+              </div>
+            </div>`,
+            () => {
+              const bUrl = document.getElementById('dlg-copy-ext-url');
+              if (bUrl) bUrl.onclick = () => copyText('chrome://extensions', 'chrome://extensions kopyalandı');
+              const bDir = document.getElementById('dlg-copy-ext-dir');
+              if (bDir) bDir.onclick = () => copyText(res.extensionDir || '', 'Klasör yolu kopyalandı');
+            }
+          );
+        } catch (err) {
+          showToast(T('Error: {msg}', { msg: err.message }));
+        }
+      };
+    }
+
     document.getElementById('btn-cloud-save').onclick = async () => {
       try {
         const url = document.getElementById('cloud-sync-url').value.trim();

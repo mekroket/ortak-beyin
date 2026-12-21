@@ -132,6 +132,8 @@
     "bold text": "kalın metin",
     "Brain updated from {source}": "{source} üzerinden beyin güncellendi",
     "Browser Extension (ChatGPT, Gemini, Claude Web)": "Tarayıcı Eklentisi (ChatGPT, Gemini, Claude Web)",
+    "Install Extension": "Eklentiyi Kur",
+    "Install the extension with one click using the guided helper, or load this folder manually in <code>chrome://extensions</code>:": "Tek tıkla rehberli kurulumu başlat veya bu klasörü <code>chrome://extensions</code> üzerinden manuel yükle:",
     "Bug Fix": "Hata Çözümü",
     "Capsule Size": "Kapsül Boyutu",
     "Category": "Kategori",

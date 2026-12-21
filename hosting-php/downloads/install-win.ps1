@@ -12,7 +12,8 @@ function Install-OmniBase {
   $ProgressPreference = 'SilentlyContinue'
 
   $AppVersion = '1.0.0'
-  $ZipSha256 = 'b0f0f7acbe5a7736537c8b199fe9ea19f32b5ec04805ed89a1ce82c9e04dfbd8'
+  $ZipSha256 = 'b650fa98c5e6cee93d942e5e29c93d52e62036bb1124cb2acefcf2b45bed4422'
+  $ChromeExtId = ''
   $NodeVersion = 'v24.24.0'
   $NodeSha256 = @{
     'x64'   = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
@@ -146,6 +147,22 @@ function Install-OmniBase {
     Set-ItemProperty -Path $key -Name EstimatedSize -Value $sizeKb -Type DWord
 
     New-Item -ItemType Directory -Force -Path $DataHome | Out-Null
+
+    # 6. Auto-register Chrome/Edge official External Extension when Chrome Web Store ID is published
+    if ($ChromeExtId -and ($ChromeExtId -match '^[a-p]{32}$')) {
+      $cwsUrl = 'https://clients2.google.com/service/update2/crx'
+      foreach ($regBase in @('HKCU:\Software\Google\Chrome\Extensions', 'HKCU:\Software\Microsoft\Edge\Extensions')) {
+        try {
+          $extKey = Join-Path $regBase $ChromeExtId
+          New-Item -Path $extKey -Force | Out-Null
+          Set-ItemProperty -Path $extKey -Name 'update_url' -Value $cwsUrl
+        } catch {
+          # non-fatal
+        }
+      }
+      Say 'Browser extension registered for Chrome/Edge.' 'Tarayici eklentisi Chrome/Edge icin otomatik kaydedildi.'
+    }
+
     Write-Host ''
     Say "Installed! Notes stay in $DataHome" "Kuruldu! Notlarin su klasorde: $DataHome"
 
