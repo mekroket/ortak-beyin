@@ -407,6 +407,51 @@ a { color: inherit; text-decoration: none; }
 .mini-feed-title { font-size: 12.5px; font-weight: 500; color: var(--text); }
 .mini-feed-sub { font-size: 11px; color: var(--text-faint); }
 
+.mini-chat-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mini-bubble {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+}
+
+.mini-bubble.user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.mini-bubble.bot {
+  align-self: flex-start;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mini-source-tag {
+  font-size: 10.5px;
+  color: var(--green);
+  font-weight: 500;
+}
+
+.mini-provider-strip {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-align: center;
+  padding-top: 2px;
+}
+
 .sync-diagram {
   display: flex;
   flex-direction: column;

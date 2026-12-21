@@ -34,7 +34,7 @@
     </header>
 
     <div class="hero-content">
-      <div class="hero-pill" data-i18n="hero.pill">OmniBase 2.0 · Local &amp; Cloud Shared Memory &rarr;</div>
+      <div class="hero-pill" data-i18n="hero.pill">OmniBase 2.2 · Private AI Chat, Web Clipper &amp; Shared Memory &rarr;</div>
       <h1 class="hero-title" data-i18n="hero.title">One Persistent Brain<br />for All Your AIs</h1>
       <p class="hero-sub" data-i18n="hero.sub">Keep everything ChatGPT, Gemini, Claude and your code editors learn on your own computer, and reach it from your phone anywhere with an encrypted cloud backup.</p>
       <div class="hero-ctas">
@@ -103,9 +103,9 @@
                 <div class="mini-kpi-tag blue" data-i18n="kpi.sources">3 AI Sources</div>
               </div>
               <div class="mini-kpi">
-                <div class="mini-kpi-label" data-i18n="kpi.context">Context Saved</div>
-                <div class="mini-kpi-val">94.8%</div>
-                <div class="mini-kpi-tag green" data-i18n="kpi.lowToken">Low Token</div>
+                <div class="mini-kpi-label" data-i18n="kpi.context">Cloud Encryption</div>
+                <div class="mini-kpi-val">AES-256</div>
+                <div class="mini-kpi-tag green" data-i18n="kpi.lowToken">End-to-End</div>
               </div>
               <div class="mini-kpi">
                 <div class="mini-kpi-label" data-i18n="kpi.sync">Sync Speed</div>
@@ -123,7 +123,7 @@
             <div class="mini-chart">
               <div class="mini-chart-head">
                 <span class="mini-chip" data-i18n="chip.code">Code Memory</span>
-                <span class="mini-val-sm" data-i18n="chip.tokens">-95% Tokens</span>
+                <span class="mini-val-sm" data-i18n="chip.tokens">Measured Savings</span>
               </div>
               <svg viewBox="0 0 260 92" class="mini-svg" aria-hidden="true">
                 <defs>
@@ -173,6 +173,66 @@
         </article>
       </div>
 
+      <!-- Second 3-Column Bento Row: Private BYOK Chat, Daily Digest & Clipper, Docs & Data Hub -->
+      <div class="bento-grid-3">
+        <article class="bento-card">
+          <div class="bento-visual">
+            <div class="mini-chat-preview">
+              <div class="mini-bubble user" data-i18n="chatPreview.q">What did we decide on session auth?</div>
+              <div class="mini-bubble bot">
+                <div data-i18n="chatPreview.a">HttpOnly cookies with CSRF rotation, logged from your Claude chat.</div>
+                <span class="mini-source-tag" data-i18n="chatPreview.src">Own chats only · Local API key</span>
+              </div>
+              <div class="mini-provider-strip">OpenAI · Gemini · Claude · DeepSeek · Ollama</div>
+            </div>
+          </div>
+          <h3 data-i18n="card6.title">Private Chat with Your Own AI Key</h3>
+          <p data-i18n="card6.desc">Connect your own OpenAI, Gemini, Claude, DeepSeek, OpenRouter, or local Ollama key to chat over your saved history — keys never leave your computer.</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-visual">
+            <div class="mini-feed">
+              <div class="mini-feed-row">
+                <span class="dot green"></span>
+                <div>
+                  <div class="mini-feed-title" data-i18n="digest1.title">Open Tasks Radar</div>
+                  <div class="mini-feed-sub" data-i18n="digest1.sub">4 open - [ ] items across 3 notes</div>
+                </div>
+              </div>
+              <div class="mini-feed-row">
+                <span class="dot blue"></span>
+                <div>
+                  <div class="mini-feed-title" data-i18n="digest2.title">One-Click Web Clipper</div>
+                  <div class="mini-feed-sub" data-i18n="digest2.sub">Page saved to Knowledge Base (.md)</div>
+                </div>
+              </div>
+              <div class="mini-feed-row">
+                <span class="dot amber"></span>
+                <div>
+                  <div class="mini-feed-title" data-i18n="digest3.title">In-App Auto-Updater</div>
+                  <div class="mini-feed-sub" data-i18n="digest3.sub">SHA-256 verified · updates in place</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <h3 data-i18n="card7.title">Daily Digest &amp; Web Clipper</h3>
+          <p data-i18n="card7.desc">Track open tasks and recent decisions in one daily view, clip any web page into Markdown from Chrome or Edge, and stay updated in one click.</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-visual">
+            <div class="sec-grid-preview">
+              <div class="sec-pill-row"><span data-i18n="data1.label">PDF &amp; Word (.docx)</span><strong data-i18n="data1.val">Auto Markdown</strong></div>
+              <div class="sec-pill-row"><span data-i18n="data2.label">Meaning-Based Search</span><strong data-i18n="data2.val">Local Ollama</strong></div>
+              <div class="sec-pill-row"><span data-i18n="data3.label">Dataset Hub Export</span><strong>Excel · CSV · SQL</strong></div>
+            </div>
+          </div>
+          <h3 data-i18n="card8.title">Documents, Semantic Search &amp; Data Hub</h3>
+          <p data-i18n="card8.desc">Drop PDF or Word files straight into your vault, search notes by meaning locally with Ollama, and export structured tables to Excel, CSV, or SQL.</p>
+        </article>
+      </div>
+
       <!-- Bottom 2-Column Wide Bento Grid -->
       <div id="guvenlik" class="bento-grid-2">
         <article class="bento-card wide">
@@ -202,9 +262,9 @@
           <div class="bento-visual tall">
             <div class="sec-grid-preview">
               <div class="sec-pill-row"><span>Google OAuth 2.0</span><strong data-i18n="sec.active">Active</strong></div>
+              <div class="sec-pill-row"><span data-i18n="sec.e2e">End-to-End Encryption</span><strong>AES-256-GCM</strong></div>
               <div class="sec-pill-row"><span data-i18n="sec.isolation">User Isolation</span><strong data-i18n="sec.private">100% Private Vault</strong></div>
-              <div class="sec-pill-row"><span data-i18n="sec.session">Session Security</span><strong data-i18n="sec.sessionVal">HttpOnly · CSRF · Revocation</strong></div>
-              <div class="sec-pill-row"><span data-i18n="sec.brute">Brute-Force Protection</span><strong data-i18n="sec.bruteVal">5 Failures / 15 min Lockout</strong></div>
+              <div class="sec-pill-row"><span data-i18n="sec.session">Session &amp; Brute-Force</span><strong data-i18n="sec.sessionVal">HttpOnly · CSRF · Lockout</strong></div>
             </div>
           </div>
           <h3 data-i18n="card5.title">Enterprise-Grade Security &amp; Private Account Isolation</h3>
@@ -270,8 +330,8 @@
           <div class="step-row">
             <span class="step-num">03</span>
             <div>
-              <strong id="step-3-title">Pair with One Click via Google</strong>
-              <p id="step-3-desc">In the app, open the <strong>Connect</strong> tab and click <strong>Connect Your Google Account</strong>.</p>
+              <strong id="step-3-title">Pair with Google &amp; Connect Your AI</strong>
+              <p id="step-3-desc">In the app, open <strong>Settings &rarr; Account &amp; Cloud</strong> to pair with Google, or add your own API key under <strong>Settings &rarr; AI &amp; Developer</strong>.</p>
             </div>
           </div>
         </div>
@@ -305,6 +365,7 @@
           <div class="footer-col">
             <h4 data-i18n="footer.product">Product</h4>
             <a href="#ozellikler" data-i18n="footer.crossAi">Cross-AI Memory</a>
+            <a href="#ozellikler" data-i18n="footer.privateChat">Private AI Chat</a>
             <a href="#ozellikler" data-i18n="footer.codeMem">Code Project Memory</a>
             <a href="#indir" data-i18n="footer.desktop">Desktop App</a>
             <a href="/app.html" data-i18n="footer.pwa">Web &amp; Mobile PWA</a>
