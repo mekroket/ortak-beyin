@@ -1943,6 +1943,10 @@
       const qBadge = p.openQuestionsCount > 0
         ? `<span class="code-q-dot">${T('{n} questions', { n: p.openQuestionsCount })}</span>`
         : '';
+      const telemetry = p.tokenTelemetry || {};
+      const thirdMeta = telemetry.totalCalls > 0
+        ? T('{pct}% measured', { pct: telemetry.measuredSavedPct || 0 })
+        : T('{n} symbols', { n: p.symbolCount || 0 });
       btn.innerHTML = `
         <div class="code-proj-item-top">
           <span class="code-proj-item-name">${escapeHtml(p.name)}</span>
@@ -1951,7 +1955,7 @@
         <div class="code-proj-item-meta">
           <span>${escapeHtml(stackText)}</span>
           <span>${T('{n} files', { n: p.fileCount })}</span>
-          <span>${T('{pct}% saved', { pct: p.savedPctEstimate || 0 })}</span>
+          <span>${escapeHtml(thirdMeta)}</span>
         </div>
       `;
       btn.onclick = () => openCodeProjectDetail(p.slug);
@@ -2029,9 +2033,25 @@
 
   function renderCodeBriefPanel(brief, project) {
     const b = brief || { approxTokens: 0, rawRepoTokens: project.rawTokensEstimate || 0, savedPct: 0, text: '' };
+    const telemetry = (b && b.tokenTelemetry) || (project && project.tokenTelemetry) || { totalCalls: 0, savedTokens: 0, measuredSavedPct: null };
     document.getElementById('code-m-capsule').textContent = `~${formatTokenCount(b.approxTokens)} token`;
     document.getElementById('code-m-raw').textContent = `~${formatTokenCount(b.rawRepoTokens)} token`;
-    document.getElementById('code-m-saved').textContent = T('{pct}%', { pct: b.savedPct || 0 });
+
+    const savedValEl = document.getElementById('code-m-saved');
+    const savedSubEl = document.getElementById('code-m-saved-sub');
+    if (telemetry.totalCalls > 0 && telemetry.measuredSavedPct != null) {
+      savedValEl.textContent = T('{pct}%', { pct: telemetry.measuredSavedPct });
+      savedValEl.classList.add('accent-green');
+      savedSubEl.textContent = T('{saved} tokens saved · {calls} calls', {
+        saved: formatTokenCount(telemetry.savedTokens || 0),
+        calls: telemetry.totalCalls,
+      });
+    } else {
+      savedValEl.textContent = '—';
+      savedValEl.classList.remove('accent-green');
+      savedSubEl.textContent = T('Measured from real MCP / hook calls');
+    }
+
     document.getElementById('code-m-index').textContent = T('{files} files · {symbols} symbols', { files: project.fileCount, symbols: project.symbolCount });
     document.getElementById('code-brief-badge').textContent = T('~{tokens} tokens · {chars} characters', { tokens: b.approxTokens, chars: (b.text || '').length });
     document.getElementById('code-brief-output').value = b.text || '';
@@ -3825,7 +3845,16 @@
           }),
         ]);
         document.getElementById('code-analyze-output').value = res.compactContext || (created.question && created.question.retrievedContext) || '';
-        document.getElementById('code-analyze-stats').textContent = T('~{tokens} tokens ({pct}% saved vs. the raw repo)', { tokens: res.approxTokens, pct: res.savedPct });
+        const matchedCount = Array.isArray(res.matchedFiles) ? res.matchedFiles.length : 0;
+        const baseTokensText = formatTokenCount(res.matchedBaselineTokens || res.approxTokens || 0);
+        document.getElementById('code-analyze-stats').textContent = matchedCount > 0
+          ? T('~{tokens} tokens ({pct}% saved vs. {n} matched files ~{base})', {
+              tokens: res.approxTokens,
+              pct: res.savedPct,
+              n: matchedCount,
+              base: baseTokensText,
+            })
+          : T('~{tokens} tokens', { tokens: res.approxTokens });
         document.getElementById('code-analyze-result').classList.remove('hidden');
         inp.value = '';
         await refreshAllSidebarData();

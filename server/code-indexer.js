@@ -490,12 +490,19 @@ function readCodeFileSlice(rootPath, relPath, startLine = 1, endLine = 60) {
   const e = Math.max(s, Math.min(maxEnd, Number(endLine) || (s + 59)));
   const sliceLines = lines.slice(s - 1, e).map((l, idx) => `${s + idx}: ${l}`);
   const text = sliceLines.join('\n');
+  const approxTokens = estimateTokens(text.length);
+  const fullFileTokens = Math.max(approxTokens, estimateTokens(content.length));
+  const savedTokens = Math.max(0, fullFileTokens - approxTokens);
+  const savedPct = fullFileTokens > 0 ? Math.min(99, Math.round((savedTokens / fullFileTokens) * 100)) : 0;
   return {
     relPath: path.relative(resolvedRoot, target).replace(/\\/g, '/'),
     startLine: s,
     endLine: e,
     totalLines: lines.length,
-    approxTokens: estimateTokens(text.length),
+    approxTokens,
+    fullFileTokens,
+    savedTokens,
+    savedPct,
     content: text,
   };
 }

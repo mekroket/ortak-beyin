@@ -3832,3 +3832,10 @@ textarea {
   gap: 8px;
   margin-top: 4px;
 }
+
+.code-metric-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+}

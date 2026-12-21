@@ -423,6 +423,8 @@ function handleMcpJsonRpc(brain, req) {
           mode: args.mode || 'session',
           refresh: Boolean(args.refresh),
           autoRefresh: true,
+          recordUsage: true,
+          sourceTool: 'mcp',
         });
         if (!brief) {
           const all = brain.listCodeProjects().map((p) => `${p.slug} (${p.rootPath})`);
@@ -446,7 +448,7 @@ function handleMcpJsonRpc(brain, req) {
           result: {
             content: [{
               type: 'text',
-              text: `${brief.text}\n\n[Token Bütçesi: ~${brief.approxTokens} token | Ham depo: ~${brief.rawRepoTokens} token | Tasarruf: %${brief.savedPct}]`,
+              text: `${brief.text}\n\n[Kapsül: ~${brief.approxTokens} token | Eşleşen ${brief.matchedFiles.length} dosya baz: ~${brief.matchedBaselineTokens} token | Bu çağrı: %${brief.savedPct}]`,
             }],
           },
         };
@@ -465,10 +467,23 @@ function handleMcpJsonRpc(brain, req) {
           summary: f.summary,
           symbols: f.symbols.slice(0, 10).map((s) => `${s.name}:L${s.line}`),
         }));
+        const outJson = JSON.stringify(compact, null, 2);
+        const proj = brain.resolveCodeProject(key);
+        if (proj && hits.length > 0) {
+          const deliveredTokens = Math.max(1, Math.ceil(outJson.length / 4));
+          const baselineTokens = hits.slice(0, 4).reduce((sum, f) => sum + Math.min(Number(f.approxTokens) || 0, 4000), 0);
+          brain.recordCodeTokenEvent(proj.slug, {
+            eventKind: 'search',
+            sourceTool: 'mcp',
+            deliveredTokens,
+            baselineTokens: Math.max(deliveredTokens, baselineTokens),
+            detail: String(args.query || 'symbols').slice(0, 60),
+          });
+        }
         return {
           jsonrpc: '2.0',
           id,
-          result: { content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }] },
+          result: { content: [{ type: 'text', text: outJson }] },
         };
       }
 
@@ -493,14 +508,17 @@ function handleMcpJsonRpc(brain, req) {
 
       if (toolName === 'code_read_slice') {
         const key = args.project || args.cwd || process.cwd();
-        const slice = brain.readCodeSlice(key, args.relPath, args.startLine || 1, args.endLine || 60);
+        const slice = brain.readCodeSlice(key, args.relPath, args.startLine || 1, args.endLine || 60, {
+          recordUsage: true,
+          sourceTool: 'mcp',
+        });
         return {
           jsonrpc: '2.0',
           id,
           result: {
             content: [{
               type: 'text',
-              text: `# ${slice.relPath} (L${slice.startLine}-L${slice.endLine} / ${slice.totalLines} satır, ~${slice.approxTokens} token)\n${slice.content}`,
+              text: `# ${slice.relPath} (L${slice.startLine}-L${slice.endLine} / ${slice.totalLines} satır, ~${slice.approxTokens} token · tam dosya ~${slice.fullFileTokens} token, %${slice.savedPct} tasarruf)\n${slice.content}`,
             }],
           },
         };
@@ -546,6 +564,8 @@ function handleMcpJsonRpc(brain, req) {
         const key = args.project || args.cwd || process.cwd();
         const analysis = brain.analyzeCodeQuestion(key, args.question || '', {
           maxTokens: args.maxTokens || 550,
+          recordUsage: true,
+          sourceTool: 'mcp',
         });
         return {
           jsonrpc: '2.0',
@@ -553,7 +573,7 @@ function handleMcpJsonRpc(brain, req) {
           result: {
             content: [{
               type: 'text',
-              text: `${analysis.compactContext}\n\n[Sorgu Paketi: ~${analysis.approxTokens} token | Ham depo: ~${analysis.rawRepoTokens} token | Tasarruf: %${analysis.savedPct}]`,
+              text: `${analysis.compactContext}\n\n[Sorgu Paketi: ~${analysis.approxTokens} token | Eşleşen ${analysis.matchedFiles.length} dosya baz: ~${analysis.matchedBaselineTokens} token | Bu çağrı: %${analysis.savedPct}]`,
             }],
           },
         };

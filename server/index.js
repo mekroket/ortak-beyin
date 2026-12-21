@@ -1338,7 +1338,15 @@ function createBrainServer(brain, options = {}) {
         const query = url.searchParams.get('query') || '';
         const mode = url.searchParams.get('mode') || 'session';
         const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
-        const brief = brain.buildCodeProjectBrief(key, { maxTokens, query, mode, refresh, autoRefresh: true });
+        const brief = brain.buildCodeProjectBrief(key, {
+          maxTokens,
+          query,
+          mode,
+          refresh,
+          autoRefresh: true,
+          recordUsage: true,
+          sourceTool: 'hook',
+        });
         if (!brief) return sendJson(res, 404, { matched: false }, origin);
         return sendJson(res, 200, { matched: true, ...brief }, origin);
       }
@@ -1379,6 +1387,8 @@ function createBrainServer(brain, options = {}) {
         const brief = brain.buildCodeProjectBrief(proj.slug, {
           maxTokens: Math.min(450, proj.tokenBudget),
           mode: 'compact',
+          recordUsage: true,
+          sourceTool: body.sourceTool || 'hook',
         });
         return sendJson(res, 200, { matched: true, checkpoint, brief }, origin);
       }
@@ -1453,7 +1463,10 @@ function createBrainServer(brain, options = {}) {
 
         if (sub === 'slice' && req.method === 'POST') {
           const body = await readJsonBody(req);
-          const slice = brain.readCodeSlice(slug, body.relPath, body.startLine, body.endLine);
+          const slice = brain.readCodeSlice(slug, body.relPath, body.startLine, body.endLine, {
+            recordUsage: Boolean(body.recordUsage),
+            sourceTool: body.sourceTool || 'ui',
+          });
           return sendJson(res, 200, slice, origin);
         }
 
@@ -1482,7 +1495,11 @@ function createBrainServer(brain, options = {}) {
 
         if (sub === 'analyze-question' && req.method === 'POST') {
           const body = await readJsonBody(req);
-          const analysis = brain.analyzeCodeQuestion(slug, body.question || '', { maxTokens: body.maxTokens || 550 });
+          const analysis = brain.analyzeCodeQuestion(slug, body.question || '', {
+            maxTokens: body.maxTokens || 550,
+            recordUsage: true,
+            sourceTool: body.sourceTool || 'ui',
+          });
           return sendJson(res, 200, analysis, origin);
         }
 

@@ -520,6 +520,11 @@ test('6. Code Projects memory: local indexing, token-budgeted brief, question br
     });
     assert.ok(decResp.result.content[0].text.includes('HttpOnly cookie'));
 
+    // Before any MCP/hook usage, measured telemetry must be empty (no inflated 99% vanity number)
+    const beforeTelemetry = brain.getCodeTokenTelemetry('sample-saas');
+    assert.equal(beforeTelemetry.totalCalls, 0);
+    assert.equal(beforeTelemetry.measuredSavedPct, null);
+
     // PreCompact hook HTTP endpoint
     const hookRes = await fetch(`${base}/api/code-projects/hook-checkpoint`, {
       method: 'POST',
@@ -563,6 +568,14 @@ test('6. Code Projects memory: local indexing, token-budgeted brief, question br
     assert.equal(httpSliceRes.status, 200);
     const httpSlice = await httpSliceRes.json();
     assert.ok(httpSlice.content.includes('verifyAccessToken'));
+    assert.ok(httpSlice.fullFileTokens >= httpSlice.approxTokens);
+
+    // Verify real cumulative token telemetry after hook + symbol search + slice read
+    const afterTelemetry = brain.getCodeTokenTelemetry('sample-saas');
+    assert.ok(afterTelemetry.totalCalls >= 3, `expected >= 3 measured calls, got ${afterTelemetry.totalCalls}`);
+    assert.equal(afterTelemetry.sliceCalls, 1);
+    assert.equal(afterTelemetry.savedTokens, afterTelemetry.baselineTokens - afterTelemetry.deliveredTokens);
+    assert.equal(typeof afterTelemetry.measuredSavedPct, 'number');
 
     assert.throws(() => brain.readCodeSlice('sample-saas', '../../secret.txt', 1, 10));
 

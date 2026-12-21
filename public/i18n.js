@@ -600,6 +600,13 @@
     "OmniBase desktop app icon installed": "OmniBase masaüstü uygulama ikonu kuruldu",
     "Use the App Install icon in the address bar to finish setup": "Kurulumu tamamlamak için adres çubuğundaki Uygulama Yükle simgesine tıkla",
     "Opened your browser for 1-click app icon installation": "Tek tık uygulama ikonu kurulumu için tarayıcı açıldı",
+    "Measured Token Savings": "Gerçek Token Tasarrufu",
+    "Measured from real MCP / hook calls": "Gerçek MCP / hook çağrılarıyla ölçülür",
+    "{saved} tokens saved · {calls} calls": "{saved} token kurtarıldı · {calls} çağrı",
+    "{pct}% measured": "%{pct} gerçek tasarruf",
+    "{n} symbols": "{n} sembol",
+    "~{tokens} tokens ({pct}% saved vs. {n} matched files ~{base})": "~{tokens} token (eşleşen {n} dosya ~{base} yerine %{pct} tasarruf)",
+    "~{tokens} tokens": "~{tokens} token",
   };
 
   function t(en, vars) {

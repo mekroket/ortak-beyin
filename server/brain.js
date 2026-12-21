@@ -373,6 +373,20 @@ class BrainEngine {
         answered_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS code_token_events (
+        id TEXT PRIMARY KEY,
+        project_slug TEXT NOT NULL,
+        event_kind TEXT NOT NULL,
+        source_tool TEXT DEFAULT 'mcp',
+        delivered_tokens INTEGER NOT NULL DEFAULT 0,
+        baseline_tokens INTEGER NOT NULL DEFAULT 0,
+        saved_tokens INTEGER NOT NULL DEFAULT 0,
+        detail TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_code_token_events_proj ON code_token_events(project_slug, created_at DESC);
+
       CREATE TABLE IF NOT EXISTS sync_sources (
         source TEXT PRIMARY KEY,
         account_email TEXT DEFAULT '',
@@ -3076,7 +3090,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
     const rawTokens = Number(row.raw_tokens_estimate || 0);
     const budget = Number(row.token_budget || 600);
-    const savedPct = rawTokens > budget ? Math.min(99, Math.round((1 - budget / rawTokens) * 100)) : 0;
+    const tokenTelemetry = this.getCodeTokenTelemetry(slug);
 
     return {
       slug: row.slug,
@@ -3090,7 +3104,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       fileCount: Number(row.file_count || 0),
       symbolCount: Number(row.symbol_count || 0),
       rawTokensEstimate: rawTokens,
-      savedPctEstimate: savedPct,
+      savedPctEstimate: tokenTelemetry.measuredSavedPct,
+      tokenTelemetry,
       lastIndexedAt: row.last_indexed_at || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -3220,6 +3235,91 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     return this.resolveCodeProject(cleanSlug);
   }
 
+  recordCodeTokenEvent(projectSlug, { eventKind = 'slice', sourceTool = 'mcp', deliveredTokens = 0, baselineTokens = 0, detail = '' } = {}) {
+    const slug = slugify(projectSlug);
+    if (!slug) return null;
+    const delivered = Math.max(0, Math.round(Number(deliveredTokens) || 0));
+    const baseline = Math.max(delivered, Math.round(Number(baselineTokens) || 0));
+    const saved = Math.max(0, baseline - delivered);
+    const id = `tok_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    try {
+      this.db.prepare(`
+        INSERT INTO code_token_events (id, project_slug, event_kind, source_tool, delivered_tokens, baseline_tokens, saved_tokens, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        toSqlVal(id),
+        toSqlVal(slug),
+        toSqlVal(String(eventKind || 'slice')),
+        toSqlVal(String(sourceTool || 'mcp')),
+        delivered,
+        baseline,
+        saved,
+        toSqlVal(String(detail || '').slice(0, 180)),
+        toSqlVal(now),
+      );
+      // Keep recent 500 events per project so SQLite remains lightweight
+      this.db.prepare(`
+        DELETE FROM code_token_events
+        WHERE project_slug = ? AND id NOT IN (
+          SELECT id FROM code_token_events WHERE project_slug = ? ORDER BY created_at DESC LIMIT 500
+        )
+      `).run(slug, slug);
+    } catch {
+      return null;
+    }
+    return { id, projectSlug: slug, eventKind, sourceTool, deliveredTokens: delivered, baselineTokens: baseline, savedTokens: saved, detail, createdAt: now };
+  }
+
+  getCodeTokenTelemetry(slugOrCwd) {
+    const slug = slugify(slugOrCwd);
+    const empty = {
+      totalCalls: 0,
+      sliceCalls: 0,
+      briefCalls: 0,
+      deliveredTokens: 0,
+      baselineTokens: 0,
+      savedTokens: 0,
+      measuredSavedPct: null,
+      lastEventAt: null,
+    };
+    if (!slug) return empty;
+    try {
+      const agg = this.db.prepare(`
+        SELECT
+          COUNT(*) AS total_calls,
+          SUM(CASE WHEN event_kind = 'slice' THEN 1 ELSE 0 END) AS slice_calls,
+          SUM(CASE WHEN event_kind != 'slice' THEN 1 ELSE 0 END) AS brief_calls,
+          COALESCE(SUM(delivered_tokens), 0) AS delivered_tokens,
+          COALESCE(SUM(baseline_tokens), 0) AS baseline_tokens,
+          COALESCE(SUM(saved_tokens), 0) AS saved_tokens,
+          MAX(created_at) AS last_event_at
+        FROM code_token_events
+        WHERE project_slug = ?
+      `).get(slug);
+      const totalCalls = Number(agg && agg.total_calls) || 0;
+      if (totalCalls === 0) return empty;
+      const deliveredTokens = Number(agg.delivered_tokens) || 0;
+      const baselineTokens = Number(agg.baseline_tokens) || 0;
+      const savedTokens = Number(agg.saved_tokens) || 0;
+      const measuredSavedPct = baselineTokens > 0
+        ? Math.min(99, Math.max(0, Math.round((savedTokens / baselineTokens) * 100)))
+        : 0;
+      return {
+        totalCalls,
+        sliceCalls: Number(agg.slice_calls) || 0,
+        briefCalls: Number(agg.brief_calls) || 0,
+        deliveredTokens,
+        baselineTokens,
+        savedTokens,
+        measuredSavedPct,
+        lastEventAt: agg.last_event_at || null,
+      };
+    } catch {
+      return empty;
+    }
+  }
+
   deleteCodeProject(slug) {
     const cleanSlug = slugify(slug);
     this._unwatchCodeProject(cleanSlug);
@@ -3229,6 +3329,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     this.db.prepare('DELETE FROM code_decisions WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_checkpoints WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_questions WHERE project_slug = ?').run(cleanSlug);
+    this.db.prepare('DELETE FROM code_token_events WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_projects WHERE slug = ?').run(cleanSlug);
     this.events.emit('change', { type: 'code-project', project: cleanSlug, at: new Date().toISOString() });
     return { deleted: true, slug: cleanSlug };
@@ -3457,10 +3558,20 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     return scored.slice(0, max);
   }
 
-  readCodeSlice(slugOrCwd, relPath, startLine = 1, endLine = 60) {
+  readCodeSlice(slugOrCwd, relPath, startLine = 1, endLine = 60, { recordUsage = false, sourceTool = 'mcp' } = {}) {
     const proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) throw new Error(`Kod projesi bulunamadı: ${slugOrCwd}`);
-    return readCodeFileSlice(proj.rootPath, relPath, startLine, endLine);
+    const slice = readCodeFileSlice(proj.rootPath, relPath, startLine, endLine);
+    if (recordUsage) {
+      this.recordCodeTokenEvent(proj.slug, {
+        eventKind: 'slice',
+        sourceTool,
+        deliveredTokens: slice.approxTokens,
+        baselineTokens: slice.fullFileTokens,
+        detail: `${slice.relPath}:L${slice.startLine}-L${slice.endLine}`,
+      });
+    }
+    return slice;
   }
 
   listCodeDecisions(slugOrCwd) {
@@ -3690,7 +3801,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
    * Builds a strictly token-budgeted Project Capsule for Claude Code / Antigravity.
    * Balances maximum clarity against minimal token expenditure (Tier 0 + Tier 1 pointers only).
    */
-  buildCodeProjectBrief(slugOrCwd, { maxTokens, query = '', mode = 'session', refresh = false, autoRefresh = true } = {}) {
+  buildCodeProjectBrief(slugOrCwd, { maxTokens, query = '', mode = 'session', refresh = false, autoRefresh = true, recordUsage = false, sourceTool = 'mcp' } = {}) {
     let proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) return null;
 
@@ -3799,16 +3910,38 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const text = lines.join('\n').trim();
     const approxTokens = estimateTokens(text.length);
     const rawRepoTokens = proj.rawTokensEstimate || 0;
-    const savedPct = rawRepoTokens > approxTokens ? Math.min(99, Math.round((1 - approxTokens / rawRepoTokens) * 100)) : 0;
+    // Honest per-call baseline: only the matched files referenced by this brief (capped conservatively at 6k tokens/file),
+    // NOT the entire repository (since AI never reads every file in a repo on a single turn).
+    const matchedBaselineTokens = matchedFiles.reduce(
+      (sum, f) => sum + Math.min(Number(f.approxTokens) || 0, 6000),
+      0
+    );
+    const effectiveBaseline = Math.max(approxTokens, matchedBaselineTokens);
+    const savedPct = effectiveBaseline > approxTokens
+      ? Math.min(99, Math.round((1 - approxTokens / effectiveBaseline) * 100))
+      : 0;
+
+    if (recordUsage && matchedFiles.length > 0) {
+      this.recordCodeTokenEvent(proj.slug, {
+        eventKind: mode === 'query' ? 'query' : 'brief',
+        sourceTool,
+        deliveredTokens: approxTokens,
+        baselineTokens: effectiveBaseline,
+        detail: `${mode} (${matchedFiles.length} files)`,
+      });
+    }
+    const tokenTelemetry = this.getCodeTokenTelemetry(proj.slug);
 
     return {
-      project: proj,
+      project: { ...proj, tokenTelemetry, savedPctEstimate: tokenTelemetry.measuredSavedPct },
       mode,
       text,
       approxTokens,
       targetTokens,
       rawRepoTokens,
+      matchedBaselineTokens: effectiveBaseline,
       savedPct,
+      tokenTelemetry,
       latestCheckpoint: checkpoints[0] || null,
       matchedDecisions: rankedDecisions.slice(0, 6),
       matchedQuestions: rankedQs,
@@ -3818,7 +3951,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     };
   }
 
-  analyzeCodeQuestion(slugOrCwd, question, { maxTokens = 550, refresh = false, autoRefresh = true } = {}) {
+  analyzeCodeQuestion(slugOrCwd, question, { maxTokens = 550, refresh = false, autoRefresh = true, recordUsage = false, sourceTool = 'ui' } = {}) {
     let proj = this.resolveCodeProject(slugOrCwd);
     if (!proj) throw new Error(`Kod projesi bulunamadı: ${slugOrCwd}`);
     const cleanQ = String(question || '').trim();
@@ -3828,6 +3961,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       mode: 'query',
       refresh,
       autoRefresh,
+      recordUsage: false,
     });
     if (brief && brief.project) proj = brief.project;
 
@@ -3845,17 +3979,31 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       ? `${brief.text}\n\n${extraLines.join('\n')}`
       : brief.text;
     const approxTokens = estimateTokens(compactContext.length);
-    const savedPct = proj.rawTokensEstimate > approxTokens
-      ? Math.min(99, Math.round((1 - approxTokens / proj.rawTokensEstimate) * 100))
+    const matchedBaselineTokens = Math.max(approxTokens, Number(brief.matchedBaselineTokens || 0));
+    const savedPct = matchedBaselineTokens > approxTokens
+      ? Math.min(99, Math.round((1 - approxTokens / matchedBaselineTokens) * 100))
       : 0;
 
+    if (recordUsage && brief.matchedFiles.length > 0) {
+      this.recordCodeTokenEvent(proj.slug, {
+        eventKind: 'query',
+        sourceTool,
+        deliveredTokens: approxTokens,
+        baselineTokens: matchedBaselineTokens,
+        detail: cleanQ.slice(0, 80) || 'query',
+      });
+    }
+    const tokenTelemetry = this.getCodeTokenTelemetry(proj.slug);
+
     return {
-      project: proj,
+      project: { ...proj, tokenTelemetry, savedPctEstimate: tokenTelemetry.measuredSavedPct },
       question: cleanQ,
       compactContext,
       approxTokens,
       rawRepoTokens: proj.rawTokensEstimate,
+      matchedBaselineTokens,
       savedPct,
+      tokenTelemetry,
       matchedDecisions: brief.matchedDecisions,
       matchedQuestions: brief.matchedQuestions,
       matchedFiles: brief.matchedFiles,
