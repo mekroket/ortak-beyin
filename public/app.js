@@ -14,7 +14,7 @@
     graph: T('Knowledge Graph'),
     code: T('Code Projects'),
     datasets: T('Datasets (Dataset Hub)'),
-    connect: T('AI Connection & App'),
+    connect: T('Settings'),
   };
 
   const CATEGORY_TITLES = {
@@ -121,7 +121,11 @@
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
     localStorage.setItem('cv_theme', state.theme);
-    document.getElementById('btn-theme-toggle').innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon', 14);
+    const themeBtn = document.getElementById('btn-theme-toggle');
+    if (themeBtn) {
+      const label = state.theme === 'dark' ? T('Switch to Light') : T('Switch to Dark');
+      themeBtn.innerHTML = `${icon(state.theme === 'dark' ? 'sun' : 'moon', 14)}<span>${escapeHtml(label)}</span>`;
+    }
     if (state.view === 'graph') {
       drawGraph();
       scheduleGraphFrame();
@@ -3172,7 +3176,7 @@
     document.getElementById('btn-toggle-right').onclick = () => shell.classList.toggle('right-collapsed');
     const langBtn = document.getElementById('btn-lang');
     if (langBtn) {
-      langBtn.textContent = T('TR');
+      langBtn.textContent = T('Türkçe (TR)');
       langBtn.title = T('Türkçe');
       langBtn.setAttribute('aria-label', T('Türkçe'));
       langBtn.onclick = async () => {
@@ -3182,6 +3186,19 @@
         i18n.toggle();
       };
     }
+
+    function switchSettingsTab(tabName) {
+      document.querySelectorAll('button[data-settings-tab]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.settingsTab === tabName);
+      });
+      document.querySelectorAll('.settings-panel').forEach((p) => {
+        p.classList.toggle('active', p.id === `settings-panel-${tabName}`);
+      });
+    }
+    state.switchSettingsTab = switchSettingsTab;
+    document.querySelectorAll('button[data-settings-tab]').forEach((b) => {
+      b.onclick = () => switchSettingsTab(b.dataset.settingsTab);
+    });
     document.getElementById('btn-theme-toggle').onclick = (e) => {
       applyTheme(state.theme === 'dark' ? 'light' : 'dark');
       e.currentTarget.blur();
@@ -4160,7 +4177,12 @@
     await refreshAllSidebarData();
     loadAccountChip();
     const accountChip = document.getElementById('sidebar-account');
-    if (accountChip) accountChip.onclick = () => switchView('connect');
+    if (accountChip) {
+      accountChip.onclick = () => {
+        switchView('connect');
+        if (state.switchSettingsTab) state.switchSettingsTab('account');
+      };
+    }
     switchView('assistant');
     connectLiveEvents();
 
@@ -4168,7 +4190,10 @@
     document.getElementById('digest-days-select').onchange = () => loadDigestView();
     document.getElementById('btn-check-update').onclick = () => checkAppUpdate(true).then(() => showToast(T('Update check complete')));
     document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
-    document.getElementById('update-banner-btn').onclick = () => switchView('connect');
+    document.getElementById('update-banner-btn').onclick = () => {
+      switchView('connect');
+      if (state.switchSettingsTab) state.switchSettingsTab('general');
+    };
     setTimeout(() => checkAppUpdate(false).catch(() => {}), 4000);
 
     const refreshSyncBtn = document.getElementById('btn-refresh-sync-sources');
