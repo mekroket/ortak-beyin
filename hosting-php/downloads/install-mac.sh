@@ -12,7 +12,7 @@ main() {
   set -euo pipefail
 
   local APP_VERSION="1.0.0"
-  local ZIP_SHA256="921bde8a5d829852d8475ceabc9a421ed10226f7fc38bb23170c3ef823ad0c80"
+  local ZIP_SHA256="f34b200577d1ca2d9a9cd054841b356f5f21a628b40ec1d7df7017b06ee9c49f"
   local NODE_VERSION="v24.24.0"
   local SHA_ARM64="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
   local SHA_X64="584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
