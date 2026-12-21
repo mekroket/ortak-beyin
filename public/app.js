@@ -76,6 +76,9 @@
     codeDetail: null,
     codeSelectedBudget: 700,
     setupInfoCache: null,
+    deferredPwaPrompt: null,
+    autostartSupported: false,
+    autostartEnabled: false,
     datasets: [],
     selectedDatasetId: 'conversations',
     dsOffset: 0,
@@ -4208,6 +4211,171 @@
     });
   }
 
+  window.addEventListener('beforeinstallprompt', (evt) => {
+    evt.preventDefault();
+    state.deferredPwaPrompt = evt;
+    refreshPwaInstallUi();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredPwaPrompt = null;
+    closePwaInstallModal();
+    const statusEl = document.getElementById('pwa-install-status');
+    if (statusEl) {
+      statusEl.textContent = T('OmniBase is installed with its own Start Menu and Taskbar icon.');
+    }
+    showToast(T('OmniBase desktop app icon installed'));
+  });
+
+  function refreshPwaInstallUi() {
+    const modalBtn = document.getElementById('btn-pwa-modal-install');
+    const fallbackEl = document.getElementById('pwa-modal-fallback');
+    if (state.deferredPwaPrompt) {
+      if (modalBtn) {
+        modalBtn.disabled = false;
+        modalBtn.textContent = T('Install OmniBase');
+      }
+      if (fallbackEl) fallbackEl.classList.add('hidden');
+    }
+  }
+
+  let pwaFallbackTimer = null;
+
+  function openPwaInstallModal() {
+    const modal = document.getElementById('pwa-install-modal');
+    const desc = document.getElementById('pwa-modal-desc');
+    const fallback = document.getElementById('pwa-modal-fallback');
+    const btn = document.getElementById('btn-pwa-modal-install');
+    if (!modal) return;
+
+    modal.classList.remove('hidden');
+    if (state.deferredPwaPrompt) {
+      if (desc) desc.textContent = T("Click Install below to open your browser's native install dialog, then check Pin to Start and Pin to Taskbar.");
+      if (fallback) fallback.classList.add('hidden');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = T('Install OmniBase');
+      }
+    } else {
+      if (desc) desc.textContent = T('Preparing native browser install prompt...');
+      if (fallback) fallback.classList.add('hidden');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = T('Install OmniBase');
+      }
+      if (pwaFallbackTimer) clearTimeout(pwaFallbackTimer);
+      pwaFallbackTimer = setTimeout(() => {
+        if (!state.deferredPwaPrompt) {
+          if (desc) desc.textContent = T("Click Install below to open your browser's native install dialog, then check Pin to Start and Pin to Taskbar.");
+          if (fallback) fallback.classList.remove('hidden');
+        }
+      }, 2200);
+    }
+  }
+
+  function closePwaInstallModal() {
+    if (pwaFallbackTimer) {
+      clearTimeout(pwaFallbackTimer);
+      pwaFallbackTimer = null;
+    }
+    const modal = document.getElementById('pwa-install-modal');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  async function triggerNativePwaPrompt() {
+    if (!state.deferredPwaPrompt) {
+      const fallback = document.getElementById('pwa-modal-fallback');
+      if (fallback) fallback.classList.remove('hidden');
+      showToast(T('Use the App Install icon in the address bar to finish setup'));
+      return false;
+    }
+    const promptEvt = state.deferredPwaPrompt;
+    state.deferredPwaPrompt = null;
+    try {
+      await promptEvt.prompt();
+      const choice = await promptEvt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        closePwaInstallModal();
+        showToast(T('OmniBase desktop app icon installed'));
+        return true;
+      }
+    } catch {
+      // ignore cancelled prompt
+    }
+    return false;
+  }
+
+  async function loadAutostartStatus() {
+    const row = document.getElementById('autostart-setting-row');
+    const btn = document.getElementById('btn-toggle-autostart');
+    const statusText = document.getElementById('autostart-status-text');
+    if (!row || !btn) return;
+    try {
+      const data = await api('/api/app/autostart');
+      state.autostartSupported = Boolean(data.supported);
+      state.autostartEnabled = Boolean(data.enabled);
+      if (!data.supported) {
+        row.classList.add('hidden');
+        return;
+      }
+      row.classList.remove('hidden');
+      btn.textContent = data.enabled ? T('Enabled (Turn Off)') : T('Enable');
+      btn.classList.toggle('btn-primary', !data.enabled);
+      if (statusText) {
+        statusText.textContent = data.enabled
+          ? T('Active — the local OmniBase server starts silently when you sign in to Windows.')
+          : T('Keep the local background server running after restart so pinned Start Menu icons open instantly.');
+      }
+    } catch {
+      row.classList.add('hidden');
+    }
+  }
+
+  async function toggleAutostart() {
+    const btn = document.getElementById('btn-toggle-autostart');
+    if (btn) btn.disabled = true;
+    try {
+      const next = !state.autostartEnabled;
+      const res = await api('/api/app/autostart', { method: 'POST', body: { enabled: next } });
+      state.autostartEnabled = Boolean(res.enabled);
+      await loadAutostartStatus();
+      showToast(res.enabled ? T('Background server will start automatically with Windows') : T('Automatic startup disabled'));
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function handleInstallPwaClick() {
+    if (state.autostartSupported && !state.autostartEnabled) {
+      try {
+        await api('/api/app/autostart', { method: 'POST', body: { enabled: true } });
+        await loadAutostartStatus();
+      } catch {
+        // non-fatal
+      }
+    }
+
+    if (state.deferredPwaPrompt) {
+      await triggerNativePwaPrompt();
+      return;
+    }
+
+    try {
+      const res = await api('/api/app/open-pwa-install', {
+        method: 'POST',
+        body: { enableAutostart: true },
+      });
+      if (res.autostart) {
+        await loadAutostartStatus();
+      }
+      showToast(T('Opened your browser for 1-click app icon installation'));
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
   async function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -4246,10 +4414,16 @@
     document.getElementById('digest-days-select').onchange = () => loadDigestView();
     document.getElementById('btn-check-update').onclick = () => checkAppUpdate(true).then(() => showToast(T('Update check complete')));
     document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
+    document.getElementById('btn-install-pwa').onclick = () => handleInstallPwaClick();
+    document.getElementById('btn-toggle-autostart').onclick = () => toggleAutostart();
+    document.getElementById('pwa-modal-close').onclick = () => closePwaInstallModal();
+    document.getElementById('btn-pwa-modal-cancel').onclick = () => closePwaInstallModal();
+    document.getElementById('btn-pwa-modal-install').onclick = () => triggerNativePwaPrompt();
     document.getElementById('update-banner-btn').onclick = () => {
       switchView('connect');
       if (state.switchSettingsTab) state.switchSettingsTab('general');
     };
+    loadAutostartStatus();
     setTimeout(() => checkAppUpdate(false).catch(() => {}), 4000);
 
     const refreshSyncBtn = document.getElementById('btn-refresh-sync-sources');
@@ -4329,6 +4503,9 @@
       switchView('connect');
       showToast(T('Google pairing check was invalid or expired, please try again'));
       history.replaceState({}, '', '/');
+    } else if (params.get('install-pwa') === '1') {
+      history.replaceState({}, '', '/');
+      openPwaInstallModal();
     }
   }
 

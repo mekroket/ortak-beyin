@@ -137,6 +137,18 @@ if (-not $NoShortcuts) {
     $lnk.Description = 'OmniBase'
     $lnk.Save()
   }
+  $startupDir = [Environment]::GetFolderPath('Startup')
+  if ($startupDir) {
+    New-Item -ItemType Directory -Force -Path $startupDir | Out-Null
+    $bgLnk = $shell.CreateShortcut((Join-Path $startupDir 'OmniBase-Server.lnk'))
+    $bgLnk.TargetPath = $runtimeNode
+    $bgLnk.Arguments = "--no-warnings `"$launcherJs`" --server-only"
+    $bgLnk.WorkingDirectory = $appDir
+    $bgLnk.WindowStyle = 7
+    $bgLnk.IconLocation = "$icon,0"
+    $bgLnk.Description = 'OmniBase Background Server'
+    $bgLnk.Save()
+  }
 }
 if (-not $NoRegistry) {
   $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OmniBase'
@@ -165,6 +177,6 @@ Say "Installed. Your notes are kept in $DataHome" "Kuruldu. Notlarin su klasorde
 
 if (-not $NoLaunch) {
   Say 'Opening OmniBase...' 'OmniBase aciliyor...'
-  Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "//B `"$vbs`""
-  Start-Sleep -Seconds 2
+  $env:OMNIBASE_DATA_HOME = $DataHome
+  & $runtimeNode --no-warnings $launcherJs
 }

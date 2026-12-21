@@ -821,6 +821,20 @@
                   </div>
                   <div class="setting-row">
                     <div>
+                      <div class="setting-row-title" data-i18n>Start Menu &amp; Taskbar Icon</div>
+                      <div id="pwa-install-status" class="muted-xs" data-i18n>Install OmniBase with its own Start Menu and Taskbar icon so Windows does not show the Edge logo.</div>
+                    </div>
+                    <button class="btn btn-primary btn-sm" id="btn-install-pwa" type="button" data-i18n>Install App Icon</button>
+                  </div>
+                  <div class="setting-row" id="autostart-setting-row">
+                    <div>
+                      <div class="setting-row-title" data-i18n>Start with Computer</div>
+                      <div id="autostart-status-text" class="muted-xs" data-i18n>Keep the local background server running after restart so pinned Start Menu icons open instantly.</div>
+                    </div>
+                    <button class="btn btn-sm" id="btn-toggle-autostart" type="button" data-i18n>Enable</button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
                       <div class="setting-row-title" data-i18n>App Updates</div>
                       <div id="update-status-text" class="muted-xs" data-i18n>Checking version...</div>
                     </div>
@@ -1145,6 +1159,25 @@
         <input id="palette-input" type="text" placeholder="Search notes, chats or memory... (↑ ↓ Enter · Esc)" data-i18n-attr="placeholder" />
       </div>
       <div id="palette-results" class="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- One-Click PWA App Icon Install Modal (shown on ?install-pwa=1) -->
+  <div id="pwa-install-modal" class="modal hidden">
+    <div class="modal-card pwa-install-card">
+      <div class="modal-header">
+        <div class="pwa-modal-brand">
+          <img src="/icon.svg" alt="" width="22" height="22" />
+          <h3 data-i18n>Install OmniBase with Its Own Icon</h3>
+        </div>
+        <button class="icon-btn" id="pwa-modal-close" type="button" data-icon="close" data-size="14"></button>
+      </div>
+      <p id="pwa-modal-desc" class="muted" data-i18n>Click Install below to open your browser's native install dialog, then check Pin to Start and Pin to Taskbar.</p>
+      <p id="pwa-modal-fallback" class="muted-xs pwa-fallback-hint hidden" data-i18n>If the native prompt does not open automatically (for example if OmniBase is already installed), click the App Install icon in the address bar or open ... → Apps → Install this site as an app.</p>
+      <div class="pwa-modal-actions">
+        <button class="btn btn-sm" id="btn-pwa-modal-cancel" type="button" data-i18n>Close</button>
+        <button class="btn btn-primary btn-sm" id="btn-pwa-modal-install" type="button" data-i18n>Install OmniBase</button>
+      </div>
     </div>
   </div>
 

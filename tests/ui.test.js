@@ -134,6 +134,11 @@ test('UI 4. Static HTTP serving of /, /styles.css, /icons.js, /app.js returns 20
       const buf = Buffer.from(await res.arrayBuffer());
       assert.ok(buf.length > 50, `${a.path} non-empty`);
     }
+    const autoRes = await fetch(`${base}/api/app/autostart`);
+    assert.equal(autoRes.status, 200);
+    const autoJson = await autoRes.json();
+    assert.equal(autoJson.ok, true);
+    assert.equal(typeof autoJson.enabled, 'boolean');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();
@@ -320,7 +325,12 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
       assert.equal(fs.readFileSync(path.join(tmpOut, 'OmniBase-Windows-App.zip')).subarray(0, 4).toString('hex'), '504b0304');
       const installPs1 = fs.readFileSync(path.join(tmpOut, 'install-win.ps1'), 'utf8');
       assert.ok(installPs1.includes(manifest.platforms.windows.appZipSha256));
+      assert.ok(installPs1.includes('OmniBase-Server.lnk'));
+      assert.ok(installPs1.includes('--server-only'));
+      assert.ok(installPs1.includes('OMNIBASE_NO_AUTOSTART'));
       assert.equal(/__[A-Z0-9_]+__/.test(installPs1), false);
+      const uninstallPs1 = fs.readFileSync(path.join(ROOT, 'packaging', 'windows', 'uninstall.ps1'), 'utf8');
+      assert.ok(uninstallPs1.includes('OmniBase-Server.lnk'));
       const wfRaw = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-downloads.yml'), 'utf8');
       assert.ok(wfRaw.includes('OmniBase-Windows-App.zip'), 'CI workflow must commit OmniBase-Windows-App.zip with manifest.json');
       assert.ok(wfRaw.includes('install-win.ps1'), 'CI workflow must commit install-win.ps1 with manifest.json');

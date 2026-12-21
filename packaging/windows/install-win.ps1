@@ -110,7 +110,7 @@ function Install-OmniBase {
       Say 'Node.js verified (SHA-256).' 'Node.js dogrulandi (SHA-256).'
     }
 
-    # 5. Start Menu & Desktop shortcuts pointing directly to Microsoft-signed node.exe (never blocked by Smart App Control!)
+    # 5. Start Menu, Desktop & Startup background server shortcuts pointing directly to Microsoft-signed node.exe (never blocked by Smart App Control!)
     $launcherJs = Join-Path $appDir 'desktop\launch-app.js'
     $icon = Join-Path $InstallDir 'OmniBase.ico'
     $shell = New-Object -ComObject WScript.Shell
@@ -125,6 +125,20 @@ function Install-OmniBase {
       $lnk.IconLocation = "$icon,0"
       $lnk.Description = 'OmniBase'
       $lnk.Save()
+    }
+    if (-not $env:OMNIBASE_NO_AUTOSTART) {
+      $startupDir = [Environment]::GetFolderPath('Startup')
+      if ($startupDir) {
+        New-Item -ItemType Directory -Force -Path $startupDir | Out-Null
+        $bgLnk = $shell.CreateShortcut((Join-Path $startupDir 'OmniBase-Server.lnk'))
+        $bgLnk.TargetPath = $runtimeNode
+        $bgLnk.Arguments = "--no-warnings `"$launcherJs`" --server-only"
+        $bgLnk.WorkingDirectory = $appDir
+        $bgLnk.WindowStyle = 7
+        $bgLnk.IconLocation = "$icon,0"
+        $bgLnk.Description = 'OmniBase Background Server'
+        $bgLnk.Save()
+      }
     }
 
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OmniBase'

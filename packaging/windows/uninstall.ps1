@@ -20,6 +20,10 @@ Get-Process node | Where-Object { $_.Path -eq $runtimeNode } | Stop-Process -For
 foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
   Remove-Item (Join-Path $dir 'OmniBase.lnk') -Force
 }
+$startupDir = [Environment]::GetFolderPath('Startup')
+if ($startupDir) {
+  Remove-Item (Join-Path $startupDir 'OmniBase-Server.lnk') -Force
+}
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OmniBase' -Recurse -Force
 
 # This script lives inside the folder being removed: finish from a separate process.

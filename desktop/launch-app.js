@@ -206,6 +206,8 @@ function openFallbackBrowser(url = APP_URL, platform = process.platform) {
 }
 
 async function main() {
+  const serverOnly = process.argv.includes('--server-only');
+
   // Auto-configure MCP plugin paths on first run in extracted release packages (outside git dev checkouts)
   if (!fs.existsSync(path.join(ROOT, '.git'))) {
     try {
@@ -219,12 +221,18 @@ async function main() {
   if (!ok) {
     const tail = tailFile(SERVER_LOG);
     process.stderr.write(`OmniBase server could not start. Log: ${SERVER_LOG}\n${tail}\n`);
-    showStartupError(
-      `OmniBase could not start. Details are in:\n${SERVER_LOG}\n\n`
-      + `OmniBase başlatılamadı. Ayrıntılar bu dosyada.`
-      + (tail ? `\n\n${tail.split('\n').slice(-4).join('\n').slice(0, 600)}` : ''),
-    );
+    if (!serverOnly) {
+      showStartupError(
+        `OmniBase could not start. Details are in:\n${SERVER_LOG}\n\n`
+        + `OmniBase başlatılamadı. Ayrıntılar bu dosyada.`
+        + (tail ? `\n\n${tail.split('\n').slice(-4).join('\n').slice(0, 600)}` : ''),
+      );
+    }
     process.exit(1);
+  }
+
+  if (serverOnly) {
+    return;
   }
 
   fs.mkdirSync(PROFILE_DIR, { recursive: true });

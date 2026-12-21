@@ -6,7 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 
 const { BrainEngine } = require('./brain');
 const { parseBrainUpdateBlocks, parseExportPayload } = require('./intelligence');
@@ -195,6 +195,151 @@ function pickNativeFolder() {
       resolve(normalizePicked(stdout));
     });
   });
+}
+
+function getWindowsStartupShortcutPath() {
+  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'OmniBase-Server.lnk');
+}
+
+function getMacLaunchAgentPath() {
+  return path.join(os.homedir(), 'Library', 'LaunchAgents', 'tr.com.omnibase.server.plist');
+}
+
+function getAutostartStatus() {
+  if (process.platform === 'win32') {
+    const shortcutPath = getWindowsStartupShortcutPath();
+    return { supported: true, platform: 'win32', enabled: fs.existsSync(shortcutPath), path: shortcutPath };
+  }
+  if (process.platform === 'darwin') {
+    const plistPath = getMacLaunchAgentPath();
+    return { supported: true, platform: 'darwin', enabled: fs.existsSync(plistPath), path: plistPath };
+  }
+  return { supported: false, platform: process.platform, enabled: false, path: '' };
+}
+
+function setAutostartEnabled(rootDir, enabled) {
+  return new Promise((resolve, reject) => {
+    const launcherJs = path.join(rootDir, 'desktop', 'launch-app.js');
+
+    if (process.platform === 'win32') {
+      const shortcutPath = getWindowsStartupShortcutPath();
+      if (!enabled) {
+        try {
+          if (fs.existsSync(shortcutPath)) fs.rmSync(shortcutPath, { force: true });
+        } catch (err) {
+          return reject(err);
+        }
+        return resolve(getAutostartStatus());
+      }
+
+      const parentIcon = path.resolve(rootDir, '..', 'OmniBase.ico');
+      const localIcon = path.join(rootDir, 'desktop', 'app.ico');
+      const iconPath = fs.existsSync(parentIcon) ? parentIcon : (fs.existsSync(localIcon) ? localIcon : '');
+      fs.mkdirSync(path.dirname(shortcutPath), { recursive: true });
+
+      const psScript = [
+        '$ErrorActionPreference = "Stop";',
+        '$s = New-Object -ComObject WScript.Shell;',
+        '$lnk = $s.CreateShortcut($env:OB_LNK_PATH);',
+        '$lnk.TargetPath = $env:OB_NODE_BIN;',
+        '$lnk.Arguments = "--no-warnings `"$($env:OB_LAUNCHER_JS)`" --server-only";',
+        '$lnk.WorkingDirectory = $env:OB_WORKDIR;',
+        '$lnk.WindowStyle = 7;',
+        'if ($env:OB_ICON_PATH) { $lnk.IconLocation = "$($env:OB_ICON_PATH),0" }',
+        '$lnk.Description = "OmniBase Background Server";',
+        '$lnk.Save();',
+      ].join(' ');
+
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-Command', psScript],
+        {
+          timeout: 15000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            OB_LNK_PATH: shortcutPath,
+            OB_NODE_BIN: process.execPath,
+            OB_LAUNCHER_JS: launcherJs,
+            OB_WORKDIR: rootDir,
+            OB_ICON_PATH: iconPath,
+          },
+        },
+        (err) => {
+          if (err) return reject(new Error(`Otomatik başlatma ayarlanamadı: ${err.message}`));
+          resolve(getAutostartStatus());
+        }
+      );
+      return;
+    }
+
+    if (process.platform === 'darwin') {
+      const plistPath = getMacLaunchAgentPath();
+      if (!enabled) {
+        try {
+          if (fs.existsSync(plistPath)) fs.rmSync(plistPath, { force: true });
+        } catch (err) {
+          return reject(err);
+        }
+        return resolve(getAutostartStatus());
+      }
+      try {
+        fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+        const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const plist = [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+          '<plist version="1.0"><dict>',
+          '  <key>Label</key><string>tr.com.omnibase.server</string>',
+          '  <key>ProgramArguments</key><array>',
+          `    <string>${xmlEsc(process.execPath)}</string>`,
+          '    <string>--no-warnings</string>',
+          `    <string>${xmlEsc(launcherJs)}</string>`,
+          '    <string>--server-only</string>',
+          '  </array>',
+          '  <key>RunAtLoad</key><true/>',
+          '</dict></plist>',
+        ].join('\n');
+        fs.writeFileSync(plistPath, plist, 'utf8');
+        resolve(getAutostartStatus());
+      } catch (err) {
+        reject(err);
+      }
+      return;
+    }
+
+    resolve(getAutostartStatus());
+  });
+}
+
+function openPwaInstallBrowser(installUrl) {
+  try {
+    if (process.platform === 'win32') {
+      const candidates = [
+        path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ];
+      const browserBin = candidates.find((p) => p && fs.existsSync(p));
+      if (browserBin) {
+        spawn(browserBin, [installUrl], { detached: true, stdio: 'ignore' }).unref();
+        return { opened: true, browser: path.basename(browserBin) };
+      }
+      spawn('cmd.exe', ['/c', 'start', '', installUrl], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      return { opened: true, browser: 'default' };
+    }
+    if (process.platform === 'darwin') {
+      spawn('open', [installUrl], { detached: true, stdio: 'ignore' }).unref();
+      return { opened: true, browser: 'default' };
+    }
+    spawn('xdg-open', [installUrl], { detached: true, stdio: 'ignore' }).unref();
+    return { opened: true, browser: 'default' };
+  } catch {
+    return { opened: false, browser: '' };
+  }
 }
 
 /**
@@ -514,6 +659,41 @@ function createBrainServer(brain, options = {}) {
           },
         });
         return sendJson(res, 200, result, origin, null, reqHost);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/autostart') {
+        if (!isLocalhostRequest(req)) {
+          return sendJson(res, 403, { error: 'Yalnızca yerel bilgisayardan erişilebilir' }, origin, null, reqHost);
+        }
+        return sendJson(res, 200, { ok: true, ...getAutostartStatus() }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/autostart') {
+        if (!isLocalhostRequest(req)) {
+          return sendJson(res, 403, { error: 'Yalnızca yerel bilgisayardan erişilebilir' }, origin, null, reqHost);
+        }
+        const body = await readJsonBody(req);
+        const status = await setAutostartEnabled(brain.rootDir, Boolean(body.enabled));
+        return sendJson(res, 200, { ok: true, ...status }, origin, null, reqHost);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/open-pwa-install') {
+        if (!isLocalhostRequest(req)) {
+          return sendJson(res, 403, { error: 'Yalnızca yerel bilgisayardan erişilebilir' }, origin, null, reqHost);
+        }
+        const body = await readJsonBody(req);
+        let autostart = getAutostartStatus();
+        if (body.enableAutostart !== false && autostart.supported && !autostart.enabled) {
+          try {
+            autostart = await setAutostartEnabled(brain.rootDir, true);
+          } catch {
+            // non-fatal; still open browser install tab
+          }
+        }
+        const port = server.address() ? server.address().port : Number(process.env.PORT || 3847);
+        const installUrl = `http://127.0.0.1:${port}/?install-pwa=1`;
+        const launched = openPwaInstallBrowser(installUrl);
+        return sendJson(res, 200, { ok: true, url: installUrl, ...launched, autostart }, origin, null, reqHost);
       }
 
       // -----------------------------------------------------------------------
