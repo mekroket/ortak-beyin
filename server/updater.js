@@ -210,7 +210,8 @@ class AppUpdater {
         setTimeout(() => {
           try {
             const launcher = path.join(this.rootDir, 'desktop', 'launch-app.js');
-            const child = spawn(process.execPath, ['--no-warnings', launcher], {
+            // Restart ONLY the background server (no duplicate browser window); the open page refreshes in place.
+            const child = spawn(process.execPath, ['--no-warnings', launcher, '--server-only', '--wait-restart'], {
               cwd: this.rootDir,
               detached: true,
               stdio: 'ignore',
@@ -220,7 +221,7 @@ class AppUpdater {
             child.unref();
           } catch { /* ignore */ }
           onRestart();
-        }, 450);
+        }, 350);
       }
 
       return {

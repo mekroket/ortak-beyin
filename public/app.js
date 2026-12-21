@@ -2924,6 +2924,31 @@
     }
   }
 
+  async function waitForServerAndReload() {
+    // Give the previous server a moment to shut down so we don't reload against the dying process
+    await new Promise((r) => setTimeout(r, 1100));
+    const deadline = Date.now() + 25000;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch(`/api/health?_=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          if ('serviceWorker' in navigator) {
+            try {
+              const reg = await navigator.serviceWorker.getRegistration();
+              if (reg) await reg.update();
+            } catch { /* ignore */ }
+          }
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // server is restarting — retry shortly
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    window.location.reload();
+  }
+
   async function applyAppUpdate() {
     const applyBtn = document.getElementById('btn-apply-update');
     if (applyBtn) applyBtn.disabled = true;
@@ -2931,11 +2956,11 @@
     try {
       const res = await api('/api/app/update-apply', { method: 'POST' });
       if (res.ok) {
-        showToast(T('Update installed! Restarting OmniBase...'));
-        setTimeout(() => window.location.reload(), 3500);
+        showToast(T('Update installed! Refreshing page...'));
+        waitForServerAndReload();
       }
     } catch (err) {
-      showToast(T('Error: {msg}', { msg: err.message }));
+      showToast(T('Error: {error}', { error: err.message }));
       if (applyBtn) applyBtn.disabled = false;
     }
   }

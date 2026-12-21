@@ -1,5 +1,5 @@
 /* OmniBase PWA Service Worker */
-const CACHE_NAME = 'omnibase-shell-v8';
+const CACHE_NAME = 'omnibase-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',

@@ -159,6 +159,7 @@
     "Update check complete": "Güncelleme kontrolü tamamlandı",
     "Downloading and verifying update (SHA-256)...": "Güncelleme indiriliyor ve SHA-256 doğrulanıyor...",
     "Update installed! Restarting OmniBase...": "Güncelleme kuruldu! OmniBase yeniden başlatılıyor...",
+    "Update installed! Refreshing page...": "Güncelleme kuruldu! Sayfa yenileniyor...",
     "Task updated": "Görev güncellendi",
     "No open tasks found. Add - [ ] items in any note to track them here.": "Açık görev yok. Herhangi bir nota - [ ] maddesi eklersen burada takip edebilirsin.",
     "open tasks": "açık görev",

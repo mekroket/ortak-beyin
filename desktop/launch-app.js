@@ -207,6 +207,7 @@ function openFallbackBrowser(url = APP_URL, platform = process.platform) {
 
 async function main() {
   const serverOnly = process.argv.includes('--server-only');
+  const waitRestart = process.argv.includes('--wait-restart');
 
   // Auto-configure MCP plugin paths on first run in extracted release packages (outside git dev checkouts)
   if (!fs.existsSync(path.join(ROOT, '.git'))) {
@@ -215,6 +216,16 @@ async function main() {
     } catch {
       // non-fatal
     }
+  }
+
+  // When invoked by the in-app updater, wait for the previous server to release the port before starting the updated one
+  if (waitRestart) {
+    const downDeadline = Date.now() + 8000;
+    while (Date.now() < downDeadline) {
+      if (!(await checkHealth())) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await new Promise((r) => setTimeout(r, 250));
   }
 
   const ok = await ensureServerRunning();
