@@ -1,25 +1,25 @@
 {
   "version": "1.0.0",
-  "builtAt": "2026-12-21T13:32:37.397Z",
+  "builtAt": "2026-12-21T13:34:03.087Z",
   "nodeRuntime": "v24.24.0",
   "platforms": {
     "mac": {
       "filename": "OmniBase-macOS.zip",
-      "bytes": 371126,
-      "sha256": "84237931dad0937a20a18a56adf09f1da2f9872462f035cce7a2ea0ae9412533",
+      "bytes": 371325,
+      "sha256": "bce15d17b527fc8fd1c6b7370445936b4ee192326303159fdbb82591b15de4c5",
       "downloadPath": "/indir/mac",
       "kind": "app",
       "installCommand": "curl -fsSL https://omnibase.com.tr/install-mac.sh | bash"
     },
     "windows": {
       "filename": "OmniBase-Setup.exe",
-      "bytes": 512000,
-      "sha256": "7e0e7196f07ef0856ddc92110856567b0e9e985d9a3cd9d79c0a58de65717f81",
+      "bytes": 503808,
+      "sha256": "7d21e96c30ea494645967451d0ed7f09f655acdbe50e4421b1241dfa76edb246",
       "downloadPath": "/indir/windows",
       "kind": "installer",
       "installCommand": "irm https://omnibase.com.tr/install-win.ps1 | iex",
       "appZipFilename": "OmniBase-Windows-App.zip",
-      "appZipSha256": "6858c2225a07ede170ffe10cec6ff67a3f931beac974ade4b7dc1fdefd93c157"
+      "appZipSha256": "61708b371058542c3392dfc55a7439cc21243e5dfbd946baea90a02298c44f15"
     }
   }
 }
