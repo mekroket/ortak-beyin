@@ -11,8 +11,8 @@ function Install-OmniBase {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
 
-  $AppVersion = '1.1.0'
-  $ZipSha256 = '7986862e1a7af0fbda55a39a87ca373d791ed82c5c5b0998d5a00791a02ae7d4'
+  $AppVersion = '1.1.1'
+  $ZipSha256 = '40ae7630132b87ae6047e0a095ea50b0a1362023678e9f2be78c8e7c0a8cc9b9'
   $ChromeExtId = ''
   $NodeVersion = 'v24.24.0'
   $NodeSha256 = @{
