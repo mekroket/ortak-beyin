@@ -7,6 +7,7 @@
 
   const VIEW_TITLES = {
     assistant: T('Assistant Chat'),
+    flow: T('Memory Flow'),
     editor: T('Notes'),
     digest: T('Daily Digest'),
     chats: T('Chats'),
@@ -76,6 +77,8 @@
     codeDetail: null,
     codeSelectedBudget: 700,
     setupInfoCache: null,
+    flowData: null,
+    flowSelectedNode: 'vault',
     deferredPwaPrompt: null,
     autostartSupported: false,
     autostartEnabled: false,
@@ -336,6 +339,7 @@
       state.graphAnimId = null;
     }
     if (viewName === 'assistant') loadAssistantView();
+    if (viewName === 'flow') loadMemoryFlowView();
     if (viewName === 'editor' && !state.currentNoteRaw && state.currentNotePath) {
       openNote(state.currentNotePath).catch(() => {});
     }
@@ -4213,6 +4217,7 @@
         if (state.view === 'chats') await loadChats();
         if (state.view === 'memory') await loadFacts();
         if (state.view === 'graph') await loadAndRenderGraph();
+        if (state.view === 'flow') await loadMemoryFlowView();
         if (state.view === 'code' && String(data.type || '').startsWith('code-')) {
           if (state.selectedCodeSlug) await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
           else await loadCodeProjects();
@@ -4581,6 +4586,430 @@
     }
   }
 
+  async function loadMemoryFlowView() {
+    try {
+      const data = await api('/api/memory-flow');
+      state.flowData = data;
+      renderMemoryFlow(data);
+      requestAnimationFrame(() => drawFlowWires());
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }));
+    }
+  }
+
+  function renderMemoryFlow(data) {
+    if (!data) return;
+    const src = data.sources || {};
+    const v = data.vault || {};
+    const c = data.code || {};
+    const a = data.assistant || {};
+    const cl = data.cloud || {};
+
+    const sumEl = document.getElementById('flow-summary-pill');
+    if (sumEl) {
+      sumEl.textContent = T('{notes} notes · {facts} memories · {chats} chats', {
+        notes: v.notesCount || 0,
+        facts: v.factsCount || 0,
+        chats: v.conversationsCount || 0,
+      });
+    }
+
+    const setDot = (id, stateKind) => {
+      const d = document.getElementById(id);
+      if (!d) return;
+      d.classList.remove('on', 'warn');
+      if (stateKind === 'on') d.classList.add('on');
+      else if (stateKind === 'warn') d.classList.add('warn');
+    };
+
+    for (const key of ['chatgpt', 'claude', 'gemini']) {
+      const item = src[key] || { count: 0, lastSyncAt: null };
+      const valEl = document.getElementById(`flow-val-${key}`);
+      const subEl = document.getElementById(`flow-sub-${key}`);
+      if (valEl) valEl.textContent = T('{n} chats', { n: item.count || 0 });
+      if (subEl) subEl.textContent = item.lastSyncAt ? T('Synced {date}', { date: formatShortDate(item.lastSyncAt) }) : T('Browser Extension');
+      setDot(`flow-dot-${key}`, item.count > 0 ? 'on' : '');
+    }
+
+    const docs = src.docs || { webClipsCount: 0, docsCount: 0, totalCount: 0 };
+    const docsVal = document.getElementById('flow-val-docs');
+    const docsSub = document.getElementById('flow-sub-docs');
+    if (docsVal) docsVal.textContent = T('{n} items', { n: docs.totalCount || 0 });
+    if (docsSub) docsSub.textContent = T('{clips} clips · {docs} docs', { clips: docs.webClipsCount || 0, docs: docs.docsCount || 0 });
+    setDot('flow-dot-docs', docs.totalCount > 0 ? 'on' : '');
+
+    const vaultVal = document.getElementById('flow-val-vault');
+    if (vaultVal) vaultVal.textContent = T('{notes} notes · {facts} facts', { notes: v.notesCount || 0, facts: v.factsCount || 0 });
+    const tagsEl = document.getElementById('flow-tags-vault');
+    if (tagsEl) {
+      const tags = ['Obsidian .md', 'SQLite FTS5'];
+      if (v.encryption) tags.push('AES-256');
+      if (v.semanticEnabled) tags.push('Ollama');
+      tagsEl.innerHTML = tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join('');
+    }
+    const hubPill = document.getElementById('flow-hub-pill');
+    if (hubPill) hubPill.textContent = cl.configured ? T('auto-synced!') : T('local live!');
+
+    const codeVal = document.getElementById('flow-val-code');
+    const codeSub = document.getElementById('flow-sub-code');
+    if (codeVal) codeVal.textContent = T('{n} code projects', { n: c.projectCount || 0 });
+    if (codeSub) {
+      codeSub.textContent = c.totalCalls > 0 && c.measuredSavedPct != null
+        ? T('{pct}% measured · {saved} saved', { pct: c.measuredSavedPct, saved: formatTokenCount(c.totalSavedTokens || 0) })
+        : T('{files} files · {symbols} symbols', { files: c.totalFiles || 0, symbols: c.totalSymbols || 0 });
+    }
+    setDot('flow-dot-code', c.projectCount > 0 ? 'on' : '');
+
+    const asstVal = document.getElementById('flow-val-assistant');
+    const asstSub = document.getElementById('flow-sub-assistant');
+    if (asstVal) asstVal.textContent = a.configured ? (a.model || T('Active')) : T('Not set up');
+    if (asstSub) {
+      asstSub.textContent = a.configured
+        ? T('{n} own chats indexed', { n: a.totalOwnConversations || 0 })
+        : T('Add API key in Settings');
+    }
+    setDot('flow-dot-assistant', a.configured ? 'on' : 'warn');
+
+    const cloudVal = document.getElementById('flow-val-cloud');
+    const cloudSub = document.getElementById('flow-sub-cloud');
+    if (cloudVal) cloudVal.textContent = cl.configured ? (cl.encryption ? T('Encrypted Sync') : T('Connected')) : T('Offline');
+    if (cloudSub) cloudSub.textContent = cl.accountEmail || 'omnibase.com.tr';
+    setDot('flow-dot-cloud', cl.configured ? 'on' : 'warn');
+
+    selectFlowNode(state.flowSelectedNode || 'vault');
+  }
+
+  function formatShortDate(iso) {
+    if (!iso) return '—';
+    return String(iso).replace('T', ' ').slice(0, 16);
+  }
+
+  function selectFlowNode(nodeId) {
+    state.flowSelectedNode = nodeId;
+    document.querySelectorAll('.flow-node[data-flow-node]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.flowNode === nodeId);
+    });
+    renderFlowInspector(nodeId, state.flowData);
+    requestAnimationFrame(() => drawFlowWires());
+  }
+
+  function drawFlowWires() {
+    const stage = document.getElementById('flow-stage');
+    const svg = document.getElementById('flow-wires-svg');
+    const hub = document.getElementById('flow-node-vault');
+    if (!stage || !svg || !hub || state.view !== 'flow') return;
+
+    const stageRect = stage.getBoundingClientRect();
+    if (stageRect.width < 520) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const w = Math.max(stage.scrollWidth, stageRect.width);
+    const h = Math.max(stage.scrollHeight, stageRect.height);
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+    const getRelRect = (el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left - stageRect.left + stage.scrollLeft,
+        right: r.right - stageRect.left + stage.scrollLeft,
+        top: r.top - stageRect.top + stage.scrollTop,
+        midY: (r.top + r.bottom) / 2 - stageRect.top + stage.scrollTop,
+      };
+    };
+
+    const hubR = getRelRect(hub);
+    const data = state.flowData || {};
+    const sel = state.flowSelectedNode;
+    const parts = [];
+
+    const addCurve = (x1, y1, x2, y2, isActive, isSelected) => {
+      const dx = Math.abs(x2 - x1) * 0.48;
+      const cls = isSelected ? 'flow-wire selected' : (isActive ? 'flow-wire active' : 'flow-wire idle');
+      const dotColor = isSelected ? '#d97706' : (isActive ? 'var(--green)' : 'var(--border-strong)');
+      parts.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
+      parts.push(`<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.2" fill="${dotColor}" />`);
+      parts.push(`<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="3.2" fill="${dotColor}" />`);
+    };
+
+    const inputDefs = [
+      { id: 'chatgpt', active: Boolean(data.sources && data.sources.chatgpt && data.sources.chatgpt.count > 0) },
+      { id: 'claude', active: Boolean(data.sources && data.sources.claude && data.sources.claude.count > 0) },
+      { id: 'gemini', active: Boolean(data.sources && data.sources.gemini && data.sources.gemini.count > 0) },
+      { id: 'docs', active: Boolean(data.sources && data.sources.docs && data.sources.docs.totalCount > 0) },
+    ];
+    inputDefs.forEach((item, idx) => {
+      const el = document.getElementById(`flow-node-${item.id}`);
+      if (!el) return;
+      const r = getRelRect(el);
+      const targetY = hubR.midY + (idx - 1.5) * 14;
+      addCurve(r.right, r.midY, hubR.left, targetY, item.active, sel === item.id || sel === 'vault');
+    });
+
+    const outputDefs = [
+      { id: 'code', active: Boolean(data.code && data.code.projectCount > 0) },
+      { id: 'assistant', active: Boolean(data.assistant && data.assistant.configured) },
+      { id: 'cloud', active: Boolean(data.cloud && data.cloud.configured) },
+    ];
+    outputDefs.forEach((item, idx) => {
+      const el = document.getElementById(`flow-node-${item.id}`);
+      if (!el) return;
+      const r = getRelRect(el);
+      const startY = hubR.midY + (idx - 1) * 18;
+      addCurve(hubR.right, startY, r.left, r.midY, item.active, sel === item.id || sel === 'vault');
+    });
+
+    svg.innerHTML = parts.join('');
+  }
+
+  function renderFlowInspector(nodeId, data) {
+    const iconEl = document.getElementById('flow-ins-icon');
+    const titleEl = document.getElementById('flow-ins-title');
+    const subEl = document.getElementById('flow-ins-sub');
+    const bodyEl = document.getElementById('flow-ins-body');
+    const actEl = document.getElementById('flow-ins-actions');
+    if (!bodyEl || !actEl || !data) return;
+
+    const addAction = (label, primary, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = primary ? 'btn btn-primary btn-sm' : 'btn btn-sm';
+      b.textContent = label;
+      b.onclick = onClick;
+      actEl.appendChild(b);
+    };
+
+    bodyEl.innerHTML = '';
+    actEl.innerHTML = '';
+
+    if (nodeId === 'chatgpt' || nodeId === 'claude' || nodeId === 'gemini') {
+      const labelMap = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini' };
+      const s = (data.sources && data.sources[nodeId]) || { count: 0, recent: [] };
+      iconEl.innerHTML = icon(nodeId, 16);
+      titleEl.textContent = labelMap[nodeId];
+      subEl.textContent = T('{n} synced conversations', { n: s.count || 0 });
+      bodyEl.innerHTML = `
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Status'))}</div>
+          <div class="flow-ins-kv">
+            <div class="flow-ins-row"><span>${escapeHtml(T('Total Chats'))}</span><strong>${s.count || 0}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Last Sync'))}</span><strong>${escapeHtml(formatShortDate(s.lastSyncAt))}</strong></div>
+          </div>
+        </div>
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Recent Chats'))}</div>
+          <div class="flow-ins-list" id="flow-ins-dyn-list"></div>
+        </div>
+      `;
+      const list = bodyEl.querySelector('#flow-ins-dyn-list');
+      if (!s.recent || s.recent.length === 0) {
+        list.innerHTML = `<div class="muted-xs">${escapeHtml(T('No chats synced from this source yet.'))}</div>`;
+      } else {
+        for (const ch of s.recent) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'flow-ins-item';
+          item.innerHTML = `<span class="flow-ins-item-title">${escapeHtml(ch.title)}</span><span class="flow-ins-item-meta">${escapeHtml(T('{n} messages', { n: ch.messageCount || 0 }))} · ${escapeHtml(formatShortDate(ch.updatedAt))}</span>`;
+          item.onclick = () => {
+            state.chatSourceFilter = nodeId;
+            state.selectedChatId = ch.id;
+            switchView('chats');
+          };
+          list.appendChild(item);
+        }
+      }
+      addAction(T('Open Chats'), true, () => {
+        state.chatSourceFilter = nodeId;
+        switchView('chats');
+      });
+      addAction(T('Extension Settings'), false, () => {
+        switchView('connect');
+        if (state.switchSettingsTab) state.switchSettingsTab('connections');
+      });
+      return;
+    }
+
+    if (nodeId === 'docs') {
+      const d = (data.sources && data.sources.docs) || { webClipsCount: 0, docsCount: 0, recent: [] };
+      iconEl.innerHTML = icon('file-text', 16);
+      titleEl.textContent = T('Web Clipper & Docs');
+      subEl.textContent = T('{clips} clips · {docs} docs', { clips: d.webClipsCount || 0, docs: d.docsCount || 0 });
+      bodyEl.innerHTML = `
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Captured Content'))}</div>
+          <div class="flow-ins-kv">
+            <div class="flow-ins-row"><span>${escapeHtml(T('Web Clips'))}</span><strong>${d.webClipsCount || 0}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Documents (PDF/Word)'))}</span><strong>${d.docsCount || 0}</strong></div>
+          </div>
+        </div>
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Recent Captures'))}</div>
+          <div class="flow-ins-list" id="flow-ins-dyn-list"></div>
+        </div>
+      `;
+      const list = bodyEl.querySelector('#flow-ins-dyn-list');
+      if (!d.recent || d.recent.length === 0) {
+        list.innerHTML = `<div class="muted-xs">${escapeHtml(T('Use Web Clipper or upload PDF/Word files in Import & Files.'))}</div>`;
+      } else {
+        for (const n of d.recent) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'flow-ins-item';
+          item.innerHTML = `<span class="flow-ins-item-title">${escapeHtml(n.title)}</span><span class="flow-ins-item-meta">${escapeHtml(n.path)}</span>`;
+          item.onclick = () => {
+            openNote(n.path);
+            switchView('editor');
+          };
+          list.appendChild(item);
+        }
+      }
+      addAction(T('Upload Documents'), true, () => {
+        switchView('connect');
+        if (state.switchSettingsTab) state.switchSettingsTab('import');
+      });
+      return;
+    }
+
+    if (nodeId === 'code') {
+      const c = data.code || { projectCount: 0, totalFiles: 0, totalSymbols: 0, projects: [] };
+      iconEl.innerHTML = icon('code', 16);
+      titleEl.textContent = T('Code Memory (MCP)');
+      subEl.textContent = 'Claude Code · Antigravity';
+      bodyEl.innerHTML = `
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Measured Telemetry'))}</div>
+          <div class="flow-ins-kv">
+            <div class="flow-ins-row"><span>${escapeHtml(T('Indexed Projects'))}</span><strong>${c.projectCount || 0}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Code Map'))}</span><strong>${escapeHtml(T('{files} files · {symbols} symbols', { files: c.totalFiles || 0, symbols: c.totalSymbols || 0 }))}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Measured Token Savings'))}</span><strong>${c.totalCalls > 0 && c.measuredSavedPct != null ? escapeHtml(T('{pct}%', { pct: c.measuredSavedPct }) + ' · ' + formatTokenCount(c.totalSavedTokens || 0)) : '—'}</strong></div>
+          </div>
+        </div>
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Code Projects'))}</div>
+          <div class="flow-ins-list" id="flow-ins-dyn-list"></div>
+        </div>
+      `;
+      const list = bodyEl.querySelector('#flow-ins-dyn-list');
+      if (!c.projects || c.projects.length === 0) {
+        list.innerHTML = `<div class="muted-xs">${escapeHtml(T('No code projects yet.'))}</div>`;
+      } else {
+        for (const p of c.projects) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'flow-ins-item';
+          const meta = p.totalCalls > 0 && p.measuredSavedPct != null
+            ? T('{n} files', { n: p.fileCount }) + ' · ' + T('{pct}% measured', { pct: p.measuredSavedPct })
+            : T('{files} files · {symbols} symbols', { files: p.fileCount, symbols: p.symbolCount });
+          item.innerHTML = `<span class="flow-ins-item-title">${escapeHtml(p.name)}</span><span class="flow-ins-item-meta">${escapeHtml(meta)}</span>`;
+          item.onclick = () => {
+            state.selectedCodeSlug = p.slug;
+            switchView('code');
+          };
+          list.appendChild(item);
+        }
+      }
+      addAction(T('Open Code Projects'), true, () => switchView('code'));
+      return;
+    }
+
+    if (nodeId === 'assistant') {
+      const a = data.assistant || {};
+      iconEl.innerHTML = icon('sparkles', 16);
+      titleEl.textContent = T('Private AI Chat');
+      subEl.textContent = a.configured ? (a.model || T('Active')) : T('Not set up');
+      bodyEl.innerHTML = `
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Chat Engine'))}</div>
+          <div class="flow-ins-kv">
+            <div class="flow-ins-row"><span>${escapeHtml(T('Status'))}</span><strong>${escapeHtml(a.configured ? T('Active') : T('Not set up'))}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Indexed Own Chats'))}</span><strong>${a.totalOwnConversations || 0}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Daily Quota'))}</span><strong>${a.dailyRequestsUsed || 0} / ${a.dailyRequestsLimit || 100}</strong></div>
+          </div>
+        </div>
+        <p class="muted-xs">${escapeHtml(T('This assistant only reads your own conversation history and has no external connections.'))}</p>
+      `;
+      addAction(T('Open Chat'), true, () => switchView('assistant'));
+      addAction(T('Add API Key'), false, () => {
+        switchView('connect');
+        if (state.switchSettingsTab) state.switchSettingsTab('developer');
+      });
+      return;
+    }
+
+    if (nodeId === 'cloud') {
+      const cl = data.cloud || {};
+      iconEl.innerHTML = icon('shield', 16);
+      titleEl.textContent = T('Cloud & Mobile PWA');
+      subEl.textContent = cl.accountEmail || 'omnibase.com.tr';
+      bodyEl.innerHTML = `
+        <div>
+          <div class="flow-ins-section-label">${escapeHtml(T('Cloud Vault'))}</div>
+          <div class="flow-ins-kv">
+            <div class="flow-ins-row"><span>${escapeHtml(T('Status'))}</span><strong>${escapeHtml(cl.configured ? T('Connected') : T('Offline'))}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('End-to-End Encryption'))}</span><strong>${escapeHtml(cl.encryption ? 'AES-256-GCM' : T('Off'))}</strong></div>
+            <div class="flow-ins-row"><span>${escapeHtml(T('Last Push'))}</span><strong>${escapeHtml(formatShortDate(cl.lastPushAt))}</strong></div>
+          </div>
+        </div>
+      `;
+      if (cl.configured) {
+        addAction(T('Sync Now'), true, async () => {
+          try {
+            await api('/api/cloud-sync/sync', { method: 'POST', body: {} });
+            showToast(T('Synced with omnibase.com.tr'));
+            await loadMemoryFlowView();
+          } catch (err) {
+            showToast(T('Sync error: {error}', { error: err.message }));
+          }
+        });
+      }
+      addAction(T('Account & Cloud'), !cl.configured, () => {
+        switchView('connect');
+        if (state.switchSettingsTab) state.switchSettingsTab('account');
+      });
+      return;
+    }
+
+    // Default: Central Local Vault Hub
+    const v = data.vault || {};
+    iconEl.innerHTML = icon('layers', 16);
+    titleEl.textContent = T('Local Vault & Index');
+    subEl.textContent = 'Obsidian .md · SQLite FTS5';
+    bodyEl.innerHTML = `
+      <div>
+        <div class="flow-ins-section-label">${escapeHtml(T('Vault Health'))}</div>
+        <div class="flow-ins-kv">
+          <div class="flow-ins-row"><span>${escapeHtml(T('Notes'))}</span><strong>${v.notesCount || 0}</strong></div>
+          <div class="flow-ins-row"><span>${escapeHtml(T('Learned Memory'))}</span><strong>${v.factsCount || 0}</strong></div>
+          <div class="flow-ins-row"><span>${escapeHtml(T('Open Tasks'))}</span><strong>${v.openTasksCount || 0}</strong></div>
+          <div class="flow-ins-row"><span>${escapeHtml(T('Semantic Search'))}</span><strong>${escapeHtml(v.semanticEnabled ? T('On') : T('Off'))}</strong></div>
+        </div>
+      </div>
+      <div>
+        <div class="flow-ins-section-label">${escapeHtml(T('Recently Updated Notes'))}</div>
+        <div class="flow-ins-list" id="flow-ins-dyn-list"></div>
+      </div>
+    `;
+    const list = bodyEl.querySelector('#flow-ins-dyn-list');
+    if (!v.recentNotes || v.recentNotes.length === 0) {
+      list.innerHTML = `<div class="muted-xs">${escapeHtml(T('No recently updated notes.'))}</div>`;
+    } else {
+      for (const n of v.recentNotes) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'flow-ins-item';
+        item.innerHTML = `<span class="flow-ins-item-title">${escapeHtml(n.title)}</span><span class="flow-ins-item-meta">${escapeHtml(n.path)}</span>`;
+        item.onclick = () => {
+          openNote(n.path);
+          switchView('editor');
+        };
+        list.appendChild(item);
+      }
+    }
+    addAction(T('Open Notes'), true, () => switchView('editor'));
+    addAction(T('Daily Digest'), false, () => switchView('digest'));
+  }
+
   async function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -4617,6 +5046,22 @@
 
     document.getElementById('btn-digest-refresh').onclick = () => loadDigestView();
     document.getElementById('digest-days-select').onchange = () => loadDigestView();
+    document.getElementById('btn-flow-refresh').onclick = () => loadMemoryFlowView().then(() => showToast(T('Memory flow refreshed')));
+    document.getElementById('btn-flow-sync-now').onclick = async () => {
+      try {
+        await api('/api/cloud-sync/sync', { method: 'POST', body: {} });
+        showToast(T('Synced with omnibase.com.tr'));
+        await loadMemoryFlowView();
+      } catch (err) {
+        showToast(T('Sync error: {error}', { error: err.message }));
+      }
+    };
+    document.querySelectorAll('.flow-node[data-flow-node]').forEach((btn) => {
+      btn.onclick = () => selectFlowNode(btn.dataset.flowNode);
+    });
+    window.addEventListener('resize', () => {
+      if (state.view === 'flow') drawFlowWires();
+    });
     document.getElementById('btn-check-update').onclick = () => checkAppUpdate(true).then(() => showToast(T('Update check complete')));
     document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
     document.getElementById('btn-install-pwa').onclick = () => handleInstallPwaClick();

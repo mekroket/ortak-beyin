@@ -725,6 +725,149 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, result, origin, null, reqHost);
       }
 
+      if (req.method === 'GET' && pathname === '/api/memory-flow') {
+        const stats = brain.getStats();
+        const digest = brain.getDailyDigest({ days: 14 });
+        const syncSources = brain.listSyncSources();
+        const syncMap = new Map(syncSources.map((s) => [s.source, s]));
+
+        const buildSourceNode = (srcId) => {
+          const rec = syncMap.get(srcId) || null;
+          const recent = brain.listConversations({ source: srcId, limit: 5 }).map((c) => ({
+            id: c.id,
+            title: c.title,
+            projectSlug: c.project_slug || 'genel',
+            messageCount: c.message_count || 0,
+            updatedAt: c.updated_at || c.created_at,
+          }));
+          return {
+            id: srcId,
+            count: Number((stats.bySource && stats.bySource[srcId]) || 0),
+            status: rec ? rec.status : 'idle',
+            lastSyncAt: rec ? rec.last_sync_at : null,
+            accountEmail: rec ? rec.account_email : '',
+            recent,
+          };
+        };
+
+        const tree = brain.getTree();
+        const allNotes = (Array.isArray(tree && tree.notes) ? tree.notes : [])
+          .slice()
+          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+        const webClips = allNotes.filter((n) => String(n.path || '').startsWith('04-Bilgi-Bankasi/Web-Kayitlari/'));
+        const docNotes = allNotes.filter((n) => String(n.path || '').includes('/Belgeler/') || String(n.tags_json || n.tags || '').includes('belge'));
+        const recentNotes = allNotes.slice(0, 6).map((n) => ({
+          path: n.path,
+          title: n.title,
+          projectSlug: n.project_slug || 'genel',
+          updatedAt: n.updated_at,
+        }));
+
+        const codeProjects = brain.listCodeProjects();
+        let totalFiles = 0;
+        let totalSymbols = 0;
+        let totalCalls = 0;
+        let totalSavedTokens = 0;
+        let totalBaselineTokens = 0;
+        for (const cp of codeProjects) {
+          totalFiles += Number(cp.fileCount || 0);
+          totalSymbols += Number(cp.symbolCount || 0);
+          if (cp.tokenTelemetry) {
+            totalCalls += Number(cp.tokenTelemetry.totalCalls || 0);
+            totalSavedTokens += Number(cp.tokenTelemetry.savedTokens || 0);
+            totalBaselineTokens += Number(cp.tokenTelemetry.baselineTokens || 0);
+          }
+        }
+        const measuredSavedPct = totalCalls > 0 && totalBaselineTokens > 0
+          ? Math.min(99, Math.round((totalSavedTokens / totalBaselineTokens) * 100))
+          : null;
+
+        const semanticStatus = brain.semantic ? brain.semantic.getStatus() : { enabled: false, ready: false, indexedItems: 0, totalItems: 0 };
+        const cloudStatus = cloudSync.getStatus();
+        const asstStatus = assistantChat.getStatus();
+        const asstCfg = isLocalhostRequest(req) ? assistantChat.getPublicConfig() : null;
+        const asstSessions = brain.listAssistantSessions(5).map((s) => ({
+          id: s.id,
+          title: s.title,
+          messageCount: s.message_count || 0,
+          updatedAt: s.updated_at || s.created_at,
+        }));
+
+        return sendJson(res, 200, {
+          ok: true,
+          generatedAt: new Date().toISOString(),
+          sources: {
+            chatgpt: buildSourceNode('chatgpt'),
+            claude: buildSourceNode('claude'),
+            gemini: buildSourceNode('gemini'),
+            docs: {
+              id: 'docs',
+              webClipsCount: webClips.length,
+              docsCount: docNotes.length,
+              totalCount: webClips.length + docNotes.length,
+              recent: [...webClips.slice(0, 3), ...docNotes.slice(0, 3)].slice(0, 5).map((n) => ({
+                path: n.path,
+                title: n.title,
+                updatedAt: n.updated_at,
+              })),
+            },
+          },
+          vault: {
+            vaultDir: brain.vaultDir,
+            dbPath: brain.dbPath,
+            notesCount: stats.notesCount || 0,
+            factsCount: stats.activeFactsCount || 0,
+            projectsCount: stats.projectsCount || 0,
+            conversationsCount: stats.conversationsCount || 0,
+            linksCount: stats.linksCount || 0,
+            openTasksCount: digest.summary ? digest.summary.openTasksCount : 0,
+            semanticEnabled: Boolean(semanticStatus.enabled),
+            semanticReady: Boolean(semanticStatus.ready),
+            semanticIndexed: Number(semanticStatus.indexedItems || 0),
+            semanticModel: semanticStatus.model || '',
+            encryption: Boolean(cloudStatus.encryption),
+            recentNotes,
+          },
+          code: {
+            projectCount: codeProjects.length,
+            totalFiles,
+            totalSymbols,
+            openQuestionsCount: stats.openCodeQuestionsCount || 0,
+            totalCalls,
+            totalSavedTokens,
+            measuredSavedPct,
+            projects: codeProjects.slice(0, 5).map((p) => ({
+              slug: p.slug,
+              name: p.name,
+              fileCount: p.fileCount,
+              symbolCount: p.symbolCount,
+              measuredSavedPct: p.tokenTelemetry ? p.tokenTelemetry.measuredSavedPct : null,
+              totalCalls: p.tokenTelemetry ? p.tokenTelemetry.totalCalls : 0,
+            })),
+          },
+          assistant: {
+            configured: Boolean(asstStatus.configured),
+            provider: asstCfg && asstCfg.source === 'local' ? asstCfg.provider : (asstStatus.configured ? 'configured' : ''),
+            model: asstCfg && asstCfg.source === 'local' ? asstCfg.model : '',
+            totalOwnConversations: asstStatus.totalOwnConversations || 0,
+            sessionsCount: asstSessions.length,
+            dailyRequestsUsed: asstStatus.usage ? asstStatus.usage.requests : 0,
+            dailyRequestsLimit: asstStatus.limits ? asstStatus.limits.dailyRequests : 100,
+            recentSessions: asstSessions,
+          },
+          cloud: {
+            configured: Boolean(cloudStatus.configured),
+            accountEmail: cloudStatus.accountEmail || '',
+            accountName: cloudStatus.accountName || '',
+            autoSync: Boolean(cloudStatus.autoSync),
+            encryption: Boolean(cloudStatus.encryption),
+            lastPushAt: cloudStatus.lastPushAt || null,
+            lastPullAt: cloudStatus.lastPullAt || null,
+            lastError: cloudStatus.lastError || '',
+          },
+        }, origin, null, reqHost);
+      }
+
       if (req.method === 'POST' && pathname === '/api/extension/open-installer') {
         const extensionDir = path.join(brain.rootDir, 'extension');
         let chromeWebStoreId = '';

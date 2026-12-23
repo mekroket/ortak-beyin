@@ -37,6 +37,10 @@
           <span class="nav-label" data-i18n>Assistant Chat</span>
           <span class="nav-count" id="nav-badge-assistant">0</span>
         </button>
+        <button class="nav-item" data-view="flow">
+          <span data-icon="flow" data-size="15"></span>
+          <span class="nav-label" data-i18n>Memory Flow</span>
+        </button>
         <button class="nav-item" data-view="editor">
           <span data-icon="file-text" data-size="15"></span>
           <span class="nav-label" data-i18n>Notes</span>
@@ -1158,6 +1162,136 @@
                 <div id="digest-notes-list" class="digest-list"></div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- View 9: Memory Flow (Live Visual Pipeline + Inspector) -->
+        <section id="view-flow" class="view">
+          <div class="flow-shell">
+            <div class="flow-canvas-col">
+              <div class="flow-toolbar">
+                <div class="flow-toolbar-left">
+                  <span class="flow-live-badge"><i class="flow-live-dot"></i><span data-i18n>Live Pipeline</span></span>
+                  <span id="flow-summary-pill" class="muted-xs" data-i18n>Loading...</span>
+                </div>
+                <div class="flow-toolbar-right">
+                  <button type="button" class="btn btn-sm" id="btn-flow-refresh">
+                    <span data-icon="refresh" data-size="13"></span>
+                    <span data-i18n>Refresh</span>
+                  </button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-flow-sync-now" data-i18n>Sync Cloud</button>
+                </div>
+              </div>
+
+              <div id="flow-stage" class="flow-stage">
+                <svg id="flow-wires-svg" class="flow-wires-svg" aria-hidden="true"></svg>
+
+                <div class="flow-col flow-col-inputs">
+                  <div class="flow-col-label" data-i18n>SOURCES</div>
+                  <button type="button" class="flow-node" id="flow-node-chatgpt" data-flow-node="chatgpt">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-chatgpt" data-icon="chatgpt" data-size="14"></span>
+                      <span class="flow-node-title">ChatGPT</span>
+                      <span class="flow-node-status-dot" id="flow-dot-chatgpt"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-chatgpt">0</div>
+                    <div class="flow-node-sub" id="flow-sub-chatgpt" data-i18n>Browser Extension</div>
+                  </button>
+
+                  <button type="button" class="flow-node" id="flow-node-claude" data-flow-node="claude">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-claude" data-icon="claude" data-size="14"></span>
+                      <span class="flow-node-title">Claude</span>
+                      <span class="flow-node-status-dot" id="flow-dot-claude"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-claude">0</div>
+                    <div class="flow-node-sub" id="flow-sub-claude" data-i18n>Browser Extension</div>
+                  </button>
+
+                  <button type="button" class="flow-node" id="flow-node-gemini" data-flow-node="gemini">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-gemini" data-icon="gemini" data-size="14"></span>
+                      <span class="flow-node-title">Gemini</span>
+                      <span class="flow-node-status-dot" id="flow-dot-gemini"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-gemini">0</div>
+                    <div class="flow-node-sub" id="flow-sub-gemini" data-i18n>Browser Extension</div>
+                  </button>
+
+                  <button type="button" class="flow-node" id="flow-node-docs" data-flow-node="docs">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-docs" data-icon="file-text" data-size="14"></span>
+                      <span class="flow-node-title" data-i18n>Web Clipper &amp; Docs</span>
+                      <span class="flow-node-status-dot" id="flow-dot-docs"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-docs">0</div>
+                    <div class="flow-node-sub" id="flow-sub-docs" data-i18n>PDF · Word · Clips</div>
+                  </button>
+                </div>
+
+                <div class="flow-col flow-col-core">
+                  <div class="flow-col-label" data-i18n>CORE ENGINE</div>
+                  <button type="button" class="flow-node flow-node-hub active" id="flow-node-vault" data-flow-node="vault">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-vault" data-icon="layers" data-size="15"></span>
+                      <span class="flow-node-title" data-i18n>Local Vault &amp; Index</span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-vault">0</div>
+                    <div class="flow-node-sub" data-i18n>Obsidian .md · SQLite FTS5</div>
+                    <div class="flow-node-tags" id="flow-tags-vault">
+                      <span>Markdown</span>
+                      <span>FTS5</span>
+                    </div>
+                    <span id="flow-hub-pill" class="flow-hub-pill" data-i18n>live!</span>
+                  </button>
+                </div>
+
+                <div class="flow-col flow-col-outputs">
+                  <div class="flow-col-label" data-i18n>BRIDGES &amp; OUTPUTS</div>
+                  <button type="button" class="flow-node" id="flow-node-code" data-flow-node="code">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-code" data-icon="code" data-size="14"></span>
+                      <span class="flow-node-title" data-i18n>Code Memory (MCP)</span>
+                      <span class="flow-node-status-dot" id="flow-dot-code"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-code">0</div>
+                    <div class="flow-node-sub" id="flow-sub-code">Claude Code · Antigravity</div>
+                  </button>
+
+                  <button type="button" class="flow-node" id="flow-node-assistant" data-flow-node="assistant">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-asst" data-icon="sparkles" data-size="14"></span>
+                      <span class="flow-node-title" data-i18n>Private AI Chat</span>
+                      <span class="flow-node-status-dot" id="flow-dot-assistant"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-assistant" data-i18n>Not set up</div>
+                    <div class="flow-node-sub" id="flow-sub-assistant" data-i18n>Local API Key (BYOK)</div>
+                  </button>
+
+                  <button type="button" class="flow-node" id="flow-node-cloud" data-flow-node="cloud">
+                    <div class="flow-node-head">
+                      <span class="flow-node-icon icon-cloud" data-icon="shield" data-size="14"></span>
+                      <span class="flow-node-title" data-i18n>Cloud &amp; Mobile PWA</span>
+                      <span class="flow-node-status-dot" id="flow-dot-cloud"></span>
+                    </div>
+                    <div class="flow-node-val" id="flow-val-cloud" data-i18n>Offline</div>
+                    <div class="flow-node-sub" id="flow-sub-cloud">omnibase.com.tr</div>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <aside class="flow-inspector" id="flow-inspector">
+              <div class="flow-inspector-head">
+                <span id="flow-ins-icon" class="flow-ins-icon"></span>
+                <div class="flow-ins-head-text">
+                  <div id="flow-ins-title" class="flow-ins-title" data-i18n>Local Vault &amp; Index</div>
+                  <div id="flow-ins-sub" class="muted-xs"></div>
+                </div>
+              </div>
+              <div id="flow-ins-body" class="flow-inspector-body"></div>
+              <div id="flow-ins-actions" class="flow-inspector-actions"></div>
+            </aside>
           </div>
         </section>
       </main>

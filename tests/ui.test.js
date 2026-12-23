@@ -140,6 +140,16 @@ test('UI 4. Static HTTP serving of /, /styles.css, /icons.js, /app.js returns 20
     const autoJson = await autoRes.json();
     assert.equal(autoJson.ok, true);
     assert.equal(typeof autoJson.enabled, 'boolean');
+
+    const flowRes = await fetch(`${base}/api/memory-flow`);
+    assert.equal(flowRes.status, 200);
+    const flowJson = await flowRes.json();
+    assert.equal(flowJson.ok, true);
+    assert.ok(flowJson.sources && flowJson.sources.chatgpt && flowJson.sources.claude && flowJson.sources.gemini);
+    assert.ok(flowJson.vault && typeof flowJson.vault.notesCount === 'number');
+    assert.ok(flowJson.code && typeof flowJson.code.projectCount === 'number');
+    assert.ok(flowJson.assistant && typeof flowJson.assistant.configured === 'boolean');
+    assert.ok(flowJson.cloud && typeof flowJson.cloud.configured === 'boolean');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();
