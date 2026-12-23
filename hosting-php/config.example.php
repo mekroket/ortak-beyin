@@ -25,6 +25,7 @@ return [
 
     // Yönetici paneline (/admin) girebilecek hesaplar. Bu adreslerle GOOGLE üzerinden giriş yapılmalıdır;
     // e-posta/şifre ile açılan hesaplar adres doğrulanmadığı için yönetici sayılmaz.
+    // Buraya bir adres yazılınca owner hesabının şifresi (auth_password_hash) kalıcı olarak kapanır.
     'admin_emails' => [
         // 'adin@gmail.com',
     ],

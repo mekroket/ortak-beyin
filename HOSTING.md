@@ -43,6 +43,7 @@ Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yükle
 
 - Adres yalnızca Google ile giriş yapılmışsa geçerlidir; e-posta/şifre ile açılan hesaplar yönetici sayılmaz.
 - Panel yalnızca sayıları ve hesap bilgilerini gösterir; not, sohbet ve hafıza içerikleri görünmez.
+- Listeye bir adres eklediğinde owner hesabının ortak şifresi (`auth_password`) kalıcı olarak kapanır; açık owner oturumları da sonlanır. Sync token çalışmaya devam eder.
 - Diğer yöneticileri panelden ekleyebilirsin. Onlar normal kullanıcıları yönetebilir ama ayarları ve yönetici yetkilerini değiştiremez.
 
 ---

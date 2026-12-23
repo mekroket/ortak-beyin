@@ -40,7 +40,7 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     'domain' => '127.0.0.1', 'base_url' => ${q(base)},
     'db' => ['host' => ${q(process.env.OMNIBASE_PHP_TEST_DB_HOST || '127.0.0.1')}, 'port' => ${Number(process.env.OMNIBASE_PHP_TEST_DB_PORT) || 3306}, 'name' => ${q(dbName)},
              'user' => ${q(process.env.OMNIBASE_PHP_TEST_DB_USER || 'root')}, 'pass' => ${q(process.env.OMNIBASE_PHP_TEST_DB_PASS || '')}],
-    'owner_email' => 'owner@example.com', 'owner_name' => 'Owner', 'auth_password_hash' => '',
+    'owner_email' => 'owner@example.com', 'owner_name' => 'Owner', 'auth_password' => 'owner-password-1',
     'sync_token' => 'owner-token-for-tests-only', 'session_secret' => 'secret-for-tests-only',
     'admin_emails' => ['Boss@example.com'],
     'google_client_id' => 'test-client', 'google_client_secret' => 'test-secret',
@@ -169,6 +169,11 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     assert.equal((await api('admin/overview', { cookie: fake.cookie })).status, 401);
     assert.equal((await api('admin/overview')).status, 401);
     assert.equal((await api('admin/overview', { token: await tokenOf(boss.cookie) })).status, 403);
+
+    // With admin_emails set, the shared owner password no longer works
+    for (const email of ['', 'owner@example.com']) {
+      assert.equal((await api('auth/login', { method: 'POST', body: { email, password: 'owner-password-1' } })).status, 401);
+    }
 
     const user = await signIn('g-1', 'ayse@example.com');
     const helper = await signIn('g-helper', 'yardimci@example.com');

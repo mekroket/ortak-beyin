@@ -411,8 +411,15 @@ function ensureSchema(PDO $pdo, array $config): void
     }
 
     // Ensure default owner account exists so existing synced data and local sync_token keep working seamlessly
-    $ownerExists = $pdo->query("SELECT id FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
-    if (!$ownerExists) {
+    // Once a Google head admin is set in config.php, the shared owner password stops working everywhere
+    $ownerPasswordOff = array_filter((array) ($config['admin_emails'] ?? [])) !== []
+        && !empty($config['google_client_id']) && !empty($config['google_client_secret']);
+    $owner = $pdo->query("SELECT id, password_hash FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
+    if ($owner && $ownerPasswordOff && $owner['password_hash'] !== null) {
+        $pdo->exec("UPDATE ob_users SET password_hash = NULL WHERE id = 'owner'");
+        $pdo->exec("DELETE FROM ob_sessions WHERE user_id = 'owner'");
+    }
+    if (!$owner) {
         $nowIso = gmdate('Y-m-d\TH:i:s\Z');
         $ownerEmail = strtolower(trim((string) ($config['owner_email'] ?? 'admin@omnibase.com.tr')));
         $ownerName = trim((string) ($config['owner_name'] ?? 'OmniBase Owner'));
@@ -421,6 +428,7 @@ function ensureSchema(PDO $pdo, array $config): void
         if ($pwHash === '' && !empty($config['auth_password'])) {
             $pwHash = password_hash((string) $config['auth_password'], PASSWORD_BCRYPT);
         }
+        if ($ownerPasswordOff) $pwHash = '';
         $pdo->prepare(
             "INSERT IGNORE INTO ob_users (id, email, name, password_hash, sync_token, role, created_at, updated_at)
              VALUES ('owner', ?, ?, ?, ?, 'owner', ?, ?)"
