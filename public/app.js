@@ -121,7 +121,7 @@
       const size = Number(el.getAttribute('data-size') || 15);
       el.innerHTML = icon(name, size);
     });
-    document.querySelectorAll('[data-nodi]').forEach((el) => { el.innerHTML = window.nodi('idle', Number(el.dataset.nodi)); });
+    document.querySelectorAll('[data-nodi]').forEach((el) => { el.innerHTML = nodiSpot('idle', Number(el.dataset.nodi)); });
   }
 
   function applyTheme(theme) {
@@ -140,17 +140,108 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, durationMs = 2600, mark = icon('check', 13)) {
+  /** Nodi pops up in the corner and says `msg`; `mood` is one of the moods in nodi.js */
+  function showToast(msg, mood = 'talk', durationMs = mood === 'oops' ? 5500 : 3600) {
     const el = document.getElementById('toast');
-    el.innerHTML = `${mark}<span>${escapeHtml(msg)}</span>`;
+    el.innerHTML = `
+      <div class="nodi-bubble"><span class="toast-name">Nodi</span>${escapeHtml(msg)}</div>
+      <button type="button" class="nodi-btn" title="${escapeHtml(T('Meet Nodi'))}" aria-label="${escapeHtml(T('Meet Nodi'))}">${window.nodi(mood, 3)}</button>
+    `;
+    el.querySelector('.nodi-btn').onclick = openNodiDialog;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), durationMs);
   }
 
-  /** For everything that went into the memory: Nodi celebrates */
-  function showSavedToast(msg) {
-    showToast(msg, 2600, window.nodi('saved', 2));
+  // ---------------------------------------------------------------------------
+  // Nodi, the mascot: a click makes it react and tell something about itself
+  // ---------------------------------------------------------------------------
+  const NODI_TRICKS = ['wave', 'love', 'wink', 'party', 'ask'];
+  const NODI_LINES = [
+    "Hi, I'm Nodi! I look after your memory: your chats, notes and decisions, all in one place.",
+    'Look at the OmniBase logo: its three nodes are my head and my two feet.',
+    'When a light walks between my nodes, I am thinking.',
+    'When something is saved to your memory, I jump for joy.',
+    'If I am asleep, OmniBase is closed. Open the app and I wake up.',
+    'The messages in the bottom right corner come from me too.',
+  ];
+  let nodiClicks = 0;
+  let nodiLastClick = 0;
+
+  function nodiSpot(mood, pixel) {
+    return `<span class="nodi-spot" data-mood="${mood}" data-pixel="${pixel}"><button type="button" class="nodi-btn" title="Nodi" aria-label="Nodi">${window.nodi(mood, pixel)}</button><span class="nodi-say" aria-live="polite"></span></span>`;
+  }
+
+  function nodiSay(spot, mood, line) {
+    const btn = spot.querySelector('.nodi-btn');
+    const say = spot.querySelector('.nodi-say');
+    const { pixel } = spot.dataset;
+    btn.innerHTML = window.nodi(mood, pixel);
+    say.innerHTML = `<div class="nodi-bubble">${escapeHtml(line)}<button type="button">${escapeHtml(T('Meet Nodi'))}</button></div>`;
+    say.querySelector('button').onclick = openNodiDialog;
+    clearTimeout(spot.nodiMoodTimer);
+    clearTimeout(spot.nodiSayTimer);
+    spot.nodiMoodTimer = setTimeout(() => { btn.innerHTML = window.nodi(spot.dataset.mood, pixel); }, 2800);
+    const hush = () => {
+      if (say.matches(':hover, :focus-within')) spot.nodiSayTimer = setTimeout(hush, 1500);
+      else say.innerHTML = '';
+    };
+    spot.nodiSayTimer = setTimeout(hush, 7000);
+  }
+
+  function onNodiClick(spot) {
+    const now = Date.now();
+    nodiClicks = now - nodiLastClick < 700 ? nodiClicks + 1 : 1;
+    nodiLastClick = now;
+    if (document.body.classList.contains('is-offline')) return nodiSay(spot, spot.dataset.mood, T('Zzz... OmniBase is closed. Open the app and I wake up.'));
+    if (nodiClicks >= 5) return nodiSay(spot, 'dizzy', T('Whoa, slow down, I am getting dizzy!'));
+    const turn = Number(localStorage.getItem('cv_nodi_turn')) || 0;
+    localStorage.setItem('cv_nodi_turn', String(turn + 1));
+    nodiSay(spot, NODI_TRICKS[turn % NODI_TRICKS.length], T(NODI_LINES[turn % NODI_LINES.length]));
+  }
+
+  /** The very first time, Nodi introduces itself without being asked */
+  function introduceNodiOnce() {
+    if (localStorage.getItem('cv_nodi_turn')) return;
+    setTimeout(() => {
+      const spot = document.querySelector('.ob-welcome-hero .nodi-spot');
+      if (spot && spot.offsetParent && !localStorage.getItem('cv_nodi_turn')) onNodiClick(spot);
+    }, 1500);
+  }
+
+  function openNodiDialog() {
+    const moods = [
+      ['idle', 'Waiting', 'Nothing to do right now. It blinks and looks around.'],
+      ['think', 'Thinking', 'The assistant is preparing your answer.'],
+      ['saved', 'Saved', 'Something new is in your memory.'],
+      ['talk', 'Has news', 'It tells you what just happened.'],
+      ['wink', 'Copied', 'The text is on your clipboard.'],
+      ['search', 'Searching', 'Nothing matched your search or filter.'],
+      ['ask', 'Needs you', 'A question is waiting, or something is missing.'],
+      ['oops', 'Problem', 'Something went wrong. It tells you what.'],
+      ['party', 'Celebrating', 'OmniBase was updated.'],
+      ['sleep', 'Asleep', 'OmniBase is closed. It wakes up when you open the app.'],
+    ];
+    document.getElementById('nodi-modal-body').innerHTML = `
+      <div class="nodi-intro">
+        ${window.nodi('wave', 7)}
+        <div>
+          <p>${escapeHtml(T('Nodi is the memory keeper of OmniBase. It gathers your ChatGPT, Gemini and Claude chats, your notes and your decisions in one place.'))}</p>
+          <p>${escapeHtml(T('Its name comes from "node": its head and two feet are the three nodes of the logo.'))}</p>
+          <p class="muted">${escapeHtml(T('Click it wherever you see it. It has a few more tricks.'))}</p>
+        </div>
+      </div>
+      <div class="nodi-moods">
+        ${moods.map(([mood, name, text]) => `<div class="nodi-mood">${window.nodi(mood, 3)}<div><strong>${escapeHtml(T(name))}</strong><span>${escapeHtml(T(text))}</span></div></div>`).join('')}
+      </div>
+    `;
+    document.getElementById('nodi-modal').classList.remove('hidden');
+    document.getElementById('nodi-modal-close').focus();
+  }
+
+  function closeNodiDialog() {
+    document.getElementById('nodi-modal').classList.add('hidden');
+    document.getElementById('nodi-modal-body').innerHTML = '';
   }
 
   function sourceTagHtml(source) {
@@ -645,7 +736,7 @@
     renderPreviewAndMeta(saved);
     await refreshAllSidebarData();
     await loadInspector(saved.path);
-    if (!silent) showSavedToast(T('Note saved'));
+    if (!silent) showToast(T('Note saved'), 'saved');
   }
 
   async function navigateWikilink(targetName) {
@@ -665,7 +756,7 @@
     });
     await refreshAllSidebarData();
     await openNote(created.path);
-    showSavedToast(T('Note created: {title}', { title: created.title }));
+    showToast(T('Note created: {title}', { title: created.title }), 'saved');
   }
 
   function insertFormatting(fmt) {
@@ -717,7 +808,7 @@
       }
       renderAssistantMessages();
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -797,7 +888,7 @@
       renderAssistantSessions();
       renderAssistantMessages();
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -823,7 +914,7 @@
       showToast(T('Chat deleted'));
       await loadAssistantView();
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -882,11 +973,12 @@
       if (!feed.querySelector('.ob-welcome-hero')) {
         feed.innerHTML = `
           <div class="ob-welcome-hero">
-            ${window.nodi('idle', 6)}
+            ${nodiSpot('idle', 6)}
             <h3 class="ob-welcome-greeting"></h3>
             <p class="ob-welcome-sub"></p>
           </div>
         `;
+        introduceNodiOnce();
       }
       renderWelcomeTexts();
       if (startersWrap) {
@@ -951,14 +1043,14 @@
         <div class="assistant-msg assistant assistant-thinking">${window.nodi('think', 2)}<span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
       `);
     } else {
-      parts.push(`<section class="assistant-rest" aria-hidden="true">${window.nodi('idle', 2)}</section>`);
+      parts.push(`<section class="assistant-rest">${nodiSpot('idle', 2)}</section>`);
     }
 
     feed.innerHTML = parts.join('');
     feed.querySelectorAll('.assistant-copy').forEach((btn) => {
       btn.onclick = async () => {
         await navigator.clipboard.writeText(msgs[Number(btn.dataset.msg)].content);
-        showToast(T('Copied to clipboard'));
+        showToast(T('Copied to clipboard'), 'wink');
       };
     });
     feed.querySelectorAll('.assistant-source-chip').forEach((btn) => {
@@ -1018,7 +1110,7 @@
     } catch (err) {
       renderAssistantMessages();
       input.value = text;
-      showToast(err.message || T('Error: {error}', { error: 'Chat error' }));
+      showToast(err.message || T('Error: {error}', { error: 'Chat error' }), 'oops');
     } finally {
       state.assistantSending = false;
       if (sendBtn) {
@@ -1046,7 +1138,7 @@
   function renderEmptyChatDetail() {
     document.getElementById('chat-detail').innerHTML = `
       <div class="empty-state">
-        ${window.nodi('idle', 4)}
+        ${nodiSpot('idle', 4)}
         <div><b>${T('No chats yet')}</b></div>
         <div class="muted" style="max-width:380px">${T('You can import ChatGPT, Gemini and Claude chats automatically with the browser extension, paste the text, or upload an export file.')}</div>
         <div class="inline-row" style="margin-top:8px;">
@@ -1064,7 +1156,9 @@
   function renderChatList() {
     const el = document.getElementById('chat-list');
     if (state.conversations.length === 0) {
-      el.innerHTML = '<div class="empty-state"><span class="muted">' + escapeHtml(T('No chats found')) + '</span></div>';
+      // Without a search the empty chat view next to the list already shows Nodi
+      const searching = document.getElementById('chat-search-input').value.trim();
+      el.innerHTML = '<div class="empty-state">' + (searching ? nodiSpot('search', 3) : '') + '<span class="muted">' + escapeHtml(T('No chats found')) + '</span></div>';
       return;
     }
     el.innerHTML = state.conversations.map((c) => `
@@ -1139,7 +1233,7 @@
 
     document.getElementById('btn-extract-chat').onclick = async () => {
       const res = await api(`/api/conversations/${encodeURIComponent(conv.id)}/extract`, { method: 'POST' });
-      showSavedToast(T('{n} facts saved to memory', { n: res.extractedCount }));
+      showToast(T('{n} facts saved to memory', { n: res.extractedCount }), 'saved');
       await refreshAllSidebarData();
     };
 
@@ -1165,7 +1259,7 @@
       : state.facts;
 
     if (visible.length === 0) {
-      wrap.innerHTML = '<div class="empty-state">' + window.nodi('idle', 4) + '<span class="muted">' + escapeHtml(T('No saved facts for this filter.')) + '</span></div>';
+      wrap.innerHTML = '<div class="empty-state">' + nodiSpot('search', 4) + '<span class="muted">' + escapeHtml(T('No saved facts for this filter.')) + '</span></div>';
       return;
     }
 
@@ -2180,7 +2274,7 @@
           });
           await refreshAllSidebarData();
           await openCodeProjectDetail(state.selectedCodeSlug);
-          showSavedToast(T('Question answered and saved to memory'));
+          showToast(T('Question answered and saved to memory'), 'saved');
         });
       }
 
@@ -2189,7 +2283,7 @@
         copyBtn.onclick = async () => {
           const payload = `${T('Question')}: ${q.question}\n${T('My answer')}: ${q.answer}\n\n${q.retrievedContext || ''}`.trim();
           await navigator.clipboard.writeText(payload);
-          showToast(T('Answer and compact context copied'));
+          showToast(T('Answer and compact context copied'), 'wink');
         };
       }
 
@@ -2201,7 +2295,7 @@
             body: { kind: 'karar' },
           });
           await openCodeProjectDetail(state.selectedCodeSlug);
-          showToast(T('Pinned as a permanent architecture decision'));
+          showToast(T('Pinned as a permanent architecture decision'), 'saved');
         };
       }
 
@@ -2287,7 +2381,7 @@
       box.classList.remove('hidden');
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
-      showToast(T('Could not open the file slice: {error}', { error: err.message }));
+      showToast(T('Could not open the file slice: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -2327,7 +2421,7 @@
             }
           }
         } catch (err) {
-          showToast(T('Could not open the folder picker: {error}', { error: err.message }));
+          showToast(T('Could not open the folder picker: {error}', { error: err.message }), 'oops');
         } finally {
           pickBtn.disabled = false;
         }
@@ -2336,7 +2430,7 @@
       body.querySelector('#cp-submit').onclick = async () => {
         const rootPath = pathInp.value.trim();
         if (!rootPath) {
-          showToast(T('Please pick a project folder with the Choose Folder button'));
+          showToast(T('Please pick a project folder with the Choose Folder button'), 'ask');
           return;
         }
         const name = nameInp.value.trim();
@@ -2352,7 +2446,7 @@
           await loadCodeProjects(res.project.slug);
           showToast(T('{name} indexed ({n} files)', { name: res.project.name, n: res.indexStats.fileCount }));
         } catch (err) {
-          showToast(T('Error: {error}', { error: err.message }));
+          showToast(T('Error: {error}', { error: err.message }), 'oops');
         }
       };
     });
@@ -2512,7 +2606,7 @@
       state.dsCurrentResult = res;
       renderDatasetTable(res);
     } catch (err) {
-      showToast(T('Could not load the dataset: {error}', { error: err.message }));
+      showToast(T('Could not load the dataset: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -2527,7 +2621,7 @@
       renderDatasetsCatalog();
       await loadSelectedDatasetRows();
     } catch (err) {
-      showToast(T('Could not load the data hub: {error}', { error: err.message }));
+      showToast(T('Could not load the data hub: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -2593,7 +2687,7 @@
         const name = body.querySelector('#ds-new-name').value.trim();
         const description = body.querySelector('#ds-new-desc').value.trim();
         if (!name) {
-          showToast(T('Please enter a dataset name'));
+          showToast(T('Please enter a dataset name'), 'ask');
           return;
         }
         try {
@@ -2622,9 +2716,9 @@
           state.selectedDatasetId = res.dataset.id;
           state.dsOffset = 0;
           await loadDatasetsHub();
-          showToast(T('Dataset stored ({n} rows)', { n: res.dataset.rowCount }));
+          showToast(T('Dataset stored ({n} rows)', { n: res.dataset.rowCount }), 'saved');
         } catch (err) {
-          showToast(T('Could not save: {error}', { error: err.message }));
+          showToast(T('Could not save: {error}', { error: err.message }), 'oops');
         }
       };
     });
@@ -2808,7 +2902,7 @@
       p2.value = '';
       e2eForcedMode = null;
       statusEl.textContent = '';
-      showToast(action === 'disable' ? T('Encryption turned off') : action === 'unlock' ? T('Encrypted backup unlocked') : T('Encryption turned on'));
+      showToast(action === 'disable' ? T('Encryption turned off') : action === 'unlock' ? T('Encrypted backup unlocked') : T('Encryption turned on'), 'saved');
       await refreshAllSidebarData();
     } catch (err) {
       if (err.code === 'e2e-exists') e2eForcedMode = 'unlock';
@@ -2880,7 +2974,7 @@
               showToast(T('Task updated'));
               await Promise.all([loadDigestView(), refreshAllSidebarData()]);
             } catch (err) {
-              showToast(T('Error: {msg}', { msg: err.message }));
+              showToast(T('Error: {msg}', { msg: err.message }), 'oops');
             }
           };
           row.querySelector('.digest-row-link').onclick = () => {
@@ -2924,7 +3018,7 @@
         }
       }
     } catch (err) {
-      showToast(T('Error: {msg}', { msg: err.message }));
+      showToast(T('Error: {msg}', { msg: err.message }), 'oops');
     }
   }
 
@@ -2962,7 +3056,7 @@
       const seen = localStorage.getItem(KEY);
       if (seen === res.currentVersion) return;
       localStorage.setItem(KEY, res.currentVersion);
-      if (seen) showToast(T('OmniBase updated: v{from} → v{to}', { from: seen, to: res.currentVersion }), 8000);
+      if (seen) showToast(T('OmniBase updated: v{from} → v{to}', { from: seen, to: res.currentVersion }), 'party', 8000);
     } catch { /* storage is off: Settings still shows the version */ }
   }
 
@@ -3029,15 +3123,15 @@
   async function applyAppUpdate() {
     const applyBtn = document.getElementById('btn-apply-update');
     if (applyBtn) applyBtn.disabled = true;
-    showToast(T('Downloading and verifying update (SHA-256)...'));
+    showToast(T('Downloading and verifying update (SHA-256)...'), 'think');
     try {
       const res = await api('/api/app/update-apply', { method: 'POST' });
       if (res.ok) {
-        showToast(T('v{ver} installed! Refreshing page...', { ver: res.version }), 20000);
+        showToast(T('v{ver} installed! Refreshing page...', { ver: res.version }), 'party', 20000);
         waitForServerAndReload();
       }
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
       if (applyBtn) applyBtn.disabled = false;
     }
   }
@@ -3115,7 +3209,7 @@
     statusBox.textContent = T('Documents added: {n}', { n: added });
     if (added) {
       await refreshAllSidebarData();
-      showSavedToast(T('Documents added: {n}', { n: added }));
+      showToast(T('Documents added: {n}', { n: added }), 'saved');
     }
   }
 
@@ -3141,7 +3235,7 @@
       });
       statusBox.textContent = T('{n} chats imported.', { n: res.importedCount });
       await refreshAllSidebarData();
-      showSavedToast(T('{n} chats imported', { n: res.importedCount }));
+      showToast(T('{n} chats imported', { n: res.importedCount }), 'saved');
     } catch (err) {
       statusBox.textContent = T('Error: {error}', { error: err.message });
     }
@@ -3215,7 +3309,7 @@
         closeDialog();
         await refreshAllSidebarData();
         if (state.view === 'chats') await loadChats();
-        showSavedToast(T('{n} chats saved', { n: res.importedCount }));
+        showToast(T('{n} chats saved', { n: res.importedCount }), 'saved');
       };
     });
   }
@@ -3399,7 +3493,7 @@
     const copyActiveContext = async () => {
       const res = await api(`/api/context-pack?project=${encodeURIComponent(state.activeProject || 'all')}`);
       await navigator.clipboard.writeText(res.text);
-      showToast(T('Context pack copied'));
+      showToast(T('Context pack copied'), 'wink');
     };
     document.getElementById('btn-quick-copy-ctx').onclick = copyActiveContext;
     document.getElementById('btn-other-copy-ctx').onclick = copyActiveContext;
@@ -3455,12 +3549,21 @@
         }
       } else if (e.key === 'Escape') {
         document.getElementById('palette-modal').classList.add('hidden');
+        closeNodiDialog();
         closeDialog();
         document.getElementById('wikilink-autocomplete').classList.add('hidden');
         setGraphSettingsOpen(false);
         if (state.view === 'graph' && state.graphSelectedNode) showGraphNodeCard(null);
       }
     });
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.nodi-spot .nodi-btn');
+      if (btn) onNodiClick(btn.parentElement);
+    });
+    document.getElementById('btn-meet-nodi').onclick = openNodiDialog;
+    document.getElementById('nodi-modal-close').onclick = closeNodiDialog;
+    document.getElementById('nodi-modal').onclick = (e) => { if (e.target.id === 'nodi-modal') closeNodiDialog(); };
 
     // Editor toggles
     document.getElementById('btn-toggle-edit').onclick = () => {
@@ -3514,7 +3617,7 @@
       if (copyBtn) {
         const code = copyBtn.parentElement.querySelector('code')?.textContent || '';
         await navigator.clipboard.writeText(code);
-        showToast(T('Code copied'));
+        showToast(T('Code copied'), 'wink');
         return;
       }
       const wl = e.target.closest('.wikilink');
@@ -3635,7 +3738,7 @@
       inp.value = '';
       await refreshAllSidebarData();
       await loadFacts();
-      showSavedToast(T('Saved to memory'));
+      showToast(T('Saved to memory'), 'saved');
     });
 
     // Graph interactions
@@ -3852,7 +3955,7 @@
         await loadCodeProjects(res.project.slug);
         showToast(T('{name} indexed ({n} files)', { name: 'OmniBase', n: res.indexStats.fileCount }));
       } catch (err) {
-        showToast(T('Error: {error}', { error: err.message }));
+        showToast(T('Error: {error}', { error: err.message }), 'oops');
       }
     };
     document.getElementById('code-proj-search').oninput = renderCodeProjectsList;
@@ -3876,7 +3979,7 @@
         body: { activeFocus, tokenBudget: state.codeSelectedBudget },
       });
       await loadCodeProjects(state.selectedCodeSlug);
-      showToast(T('Project focus and token budget saved'));
+      showToast(T('Project focus and token budget saved'), 'saved');
     };
 
     document.getElementById('btn-code-reindex').onclick = async () => {
@@ -3889,7 +3992,7 @@
     document.getElementById('btn-code-copy-brief').onclick = async () => {
       const txt = document.getElementById('code-brief-output').value;
       await navigator.clipboard.writeText(txt);
-      showToast(T('Low-token project capsule copied'));
+      showToast(T('Low-token project capsule copied'), 'wink');
     };
 
     document.getElementById('btn-code-delete').onclick = async () => {
@@ -3924,7 +4027,7 @@
       sumInp.value = '';
       nextInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showSavedToast(T('Checkpoint saved'));
+      showToast(T('Checkpoint saved'), 'saved');
     });
 
     document.getElementById('btn-code-analyze-q').onclick = async () => {
@@ -3932,7 +4035,7 @@
       const inp = document.getElementById('code-ask-input');
       const question = inp.value.trim();
       if (!question) {
-        showToast(T('Please type a question first'));
+        showToast(T('Please type a question first'), 'ask');
         inp.focus();
         return;
       }
@@ -3967,9 +4070,9 @@
         await refreshAllSidebarData();
         await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
         document.getElementById('code-analyze-result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        showToast(T('Question resolved with memory and added to the flow'));
+        showToast(T('Question resolved with memory and added to the flow'), 'saved');
       } catch (err) {
-        showToast(T('Resolve error: {error}', { error: err.message }));
+        showToast(T('Resolve error: {error}', { error: err.message }), 'oops');
       } finally {
         btn.disabled = false;
         btn.textContent = prevLabel;
@@ -3981,7 +4084,7 @@
       const inp = document.getElementById('code-ask-input');
       const question = inp.value.trim();
       if (!question) {
-        showToast(T('Please type a question first'));
+        showToast(T('Please type a question first'), 'ask');
         inp.focus();
         return;
       }
@@ -4000,9 +4103,9 @@
         inp.value = '';
         await refreshAllSidebarData();
         await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
-        showToast(T('Question added to the queue'));
+        showToast(T('Question added to the queue'), 'saved');
       } catch (err) {
-        showToast(T('Could not save the question: {error}', { error: err.message }));
+        showToast(T('Could not save the question: {error}', { error: err.message }), 'oops');
       } finally {
         btn.disabled = false;
       }
@@ -4018,7 +4121,7 @@
     document.getElementById('btn-code-copy-analysis').onclick = async () => {
       const txt = document.getElementById('code-analyze-output').value;
       await navigator.clipboard.writeText(txt);
-      showToast(T('Compact question context copied'));
+      showToast(T('Compact question context copied'), 'wink');
     };
 
     document.getElementById('code-decision-form').addEventListener('submit', async (e) => {
@@ -4039,7 +4142,7 @@
       ratInp.value = '';
       filesInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showSavedToast(T('Architecture decision saved'));
+      showToast(T('Architecture decision saved'), 'saved');
     });
 
     let codeFileSearchTimer = null;
@@ -4081,21 +4184,21 @@
         document.getElementById('code-install-status').textContent = `${T('{n} files installed', { n: res.written.length })}${mcpNote}`;
         showToast(T('Claude Code & Antigravity setup complete (reload the Antigravity window once)'));
       } catch (err) {
-        showToast(T('Error: {error}', { error: err.message }));
+        showToast(T('Error: {error}', { error: err.message }), 'oops');
       }
     };
 
     document.getElementById('btn-build-context').onclick = generateContextPack;
     document.getElementById('btn-copy-context').onclick = async () => {
       await navigator.clipboard.writeText(document.getElementById('ctx-output').value);
-      showToast(T('Context pack copied'));
+      showToast(T('Context pack copied'), 'wink');
     };
 
     document.querySelectorAll('.copy-code-btn').forEach((btn) => {
       btn.onclick = async () => {
         const txt = document.getElementById(btn.dataset.target).textContent;
         await navigator.clipboard.writeText(txt);
-        showToast(T('Copied to clipboard'));
+        showToast(T('Copied to clipboard'), 'wink');
       };
     });
 
@@ -4120,9 +4223,9 @@
             model: document.getElementById('semantic-model').value.trim(),
           },
         });
-        showToast(T('Search settings saved'));
+        showToast(T('Search settings saved'), 'saved');
       } catch (err) {
-        showToast(T('Error: {error}', { error: err.message }));
+        showToast(T('Error: {error}', { error: err.message }), 'oops');
       }
       await loadSemanticStatus();
     };
@@ -4164,7 +4267,7 @@
         const res = await api('/api/cloud-sync/pair-start', { method: 'POST', body: { cloudUrl } });
         window.location.href = res.pairUrl;
       } catch (err) {
-        showToast(T('Could not start pairing: {error}', { error: err.message }));
+        showToast(T('Could not start pairing: {error}', { error: err.message }), 'oops');
       }
     };
 
@@ -4204,7 +4307,7 @@
             }
           );
         } catch (err) {
-          showToast(T('Error: {msg}', { msg: err.message }));
+          showToast(T('Error: {msg}', { msg: err.message }), 'oops');
         }
       };
     }
@@ -4217,9 +4320,9 @@
         await api('/api/cloud-sync/config', { method: 'POST', body: { url, token, autoSync } });
         document.getElementById('cloud-sync-token').value = '';
         await loadCloudSyncStatus();
-        showToast(T('Cloud backup settings saved'));
+        showToast(T('Cloud backup settings saved'), 'saved');
       } catch (err) {
-        showToast(T('Error: {error}', { error: err.message }));
+        showToast(T('Error: {error}', { error: err.message }), 'oops');
       }
     };
 
@@ -4232,10 +4335,10 @@
         statusEl.textContent = T('Sync complete: {notes} notes, {facts} memories, {chats} chats backed up.', { notes: p.notes || 0, facts: p.facts || 0, chats: p.conversations || 0 });
         await loadCloudSyncStatus();
         await refreshAllSidebarData();
-        showToast(T('Synced with omnibase.com.tr'));
+        showToast(T('Synced with omnibase.com.tr'), 'saved');
       } catch (err) {
         statusEl.textContent = T('Error: {error}', { error: err.message });
-        showToast(T('Sync error: {error}', { error: err.message }));
+        showToast(T('Sync error: {error}', { error: err.message }), 'oops');
       }
     };
 
@@ -4252,10 +4355,10 @@
         statusEl.textContent = T('Pulled: {notes} new/updated notes, {facts} memories, {chats} chats.', { notes: a.notes || 0, facts: a.facts || 0, chats: a.conversations || 0 });
         await loadCloudSyncStatus();
         await refreshAllSidebarData();
-        showToast(T('Cloud backup pulled to this computer'));
+        showToast(T('Cloud backup pulled to this computer'), 'saved');
       } catch (err) {
         statusEl.textContent = T('Error: {error}', { error: err.message });
-        showToast(T('Pull error: {error}', { error: err.message }));
+        showToast(T('Pull error: {error}', { error: err.message }), 'oops');
       }
     };
     dz.onclick = () => fileInp.click();
@@ -4309,14 +4412,14 @@
           await loadInspector(state.currentNotePath);
         }
         if (data.type === 'code-question') {
-          showToast(T('{tool} asked a new question (Code Projects)', { tool: toolLabel(data.source) }));
+          showToast(T('{tool} asked a new question (Code Projects)', { tool: toolLabel(data.source) }), 'ask');
         } else if (data.type === 'code-checkpoint') {
-          showSavedToast(T('{tool} saved a checkpoint', { tool: toolLabel(data.source) }));
+          showToast(T('{tool} saved a checkpoint', { tool: toolLabel(data.source) }), 'saved');
         } else if (data.type === 'code-index' && data.auto) {
           const ch = Number(data.updatedCount || 0) + Number(data.removedCount || 0);
           if (ch > 0) showToast(T('Code change indexed automatically ({n} files)', { n: ch }));
         } else if (data.type === 'auto-update' || data.type === 'conversation') {
-          showSavedToast(T('Brain updated from {source}', { source: data.source || 'AI' }));
+          showToast(T('Brain updated from {source}', { source: data.source || 'AI' }), 'saved');
         }
       } catch {
         // ignore
@@ -4433,7 +4536,7 @@
     if (!state.deferredPwaPrompt) {
       const fallback = document.getElementById('pwa-modal-fallback');
       if (fallback) fallback.classList.remove('hidden');
-      showToast(T('Use the App Install icon in the address bar to finish setup'));
+      showToast(T('Use the App Install icon in the address bar to finish setup'), 'ask');
       return false;
     }
     const promptEvt = state.deferredPwaPrompt;
@@ -4488,7 +4591,7 @@
       await loadAutostartStatus();
       showToast(res.enabled ? T('Background server will start automatically with Windows') : T('Automatic startup disabled'));
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -4519,7 +4622,7 @@
       }
       showToast(T('Opened your browser for 1-click app icon installation'));
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -4610,10 +4713,10 @@
         renderAssistantStatus();
       }
       if (statusEl) statusEl.textContent = T('AI provider saved locally. Chat is ready to use.');
-      showToast(T('AI provider settings saved'));
+      showToast(T('AI provider settings saved'), 'saved');
     } catch (err) {
       if (statusEl) statusEl.textContent = err.message || T('Could not save settings');
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
@@ -4640,7 +4743,7 @@
     } catch (err) {
       const errMsg = err.message || T('Connection failed');
       if (statusEl) statusEl.textContent = errMsg;
-      showToast(T('Error: {error}', { error: errMsg }));
+      showToast(T('Error: {error}', { error: errMsg }), 'oops');
     } finally {
       if (testBtn) testBtn.disabled = false;
     }
@@ -4659,7 +4762,7 @@
       if (statusEl) statusEl.textContent = T('Saved API key removed.');
       showToast(T('Saved API key removed.'));
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -4670,7 +4773,7 @@
       renderMemoryFlow(data);
       requestAnimationFrame(() => drawFlowWires());
     } catch (err) {
-      showToast(T('Error: {error}', { error: err.message }));
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
   }
 
@@ -5033,10 +5136,10 @@
         addAction(T('Sync Now'), true, async () => {
           try {
             await api('/api/cloud-sync/sync', { method: 'POST', body: {} });
-            showToast(T('Synced with omnibase.com.tr'));
+            showToast(T('Synced with omnibase.com.tr'), 'saved');
             await loadMemoryFlowView();
           } catch (err) {
-            showToast(T('Sync error: {error}', { error: err.message }));
+            showToast(T('Sync error: {error}', { error: err.message }), 'oops');
           }
         });
       }
@@ -5127,10 +5230,10 @@
     document.getElementById('btn-flow-sync-now').onclick = async () => {
       try {
         await api('/api/cloud-sync/sync', { method: 'POST', body: {} });
-        showToast(T('Synced with omnibase.com.tr'));
+        showToast(T('Synced with omnibase.com.tr'), 'saved');
         await loadMemoryFlowView();
       } catch (err) {
-        showToast(T('Sync error: {error}', { error: err.message }));
+        showToast(T('Sync error: {error}', { error: err.message }), 'oops');
       }
     };
     document.querySelectorAll('.flow-node[data-flow-node]').forEach((btn) => {
@@ -5218,7 +5321,7 @@
         await loadDatasetsHub();
         showToast(T('Custom dataset deleted'));
       } catch (err) {
-        showToast(T('Could not delete: {error}', { error: err.message }));
+        showToast(T('Could not delete: {error}', { error: err.message }), 'oops');
       }
     };
 
@@ -5232,7 +5335,7 @@
       history.replaceState({}, '', '/');
     } else if (params.get('pair_error') === '1') {
       switchView('connect');
-      showToast(T('Google pairing check was invalid or expired, please try again'));
+      showToast(T('Google pairing check was invalid or expired, please try again'), 'oops');
       history.replaceState({}, '', '/');
     } else if (params.get('install-pwa') === '1') {
       history.replaceState({}, '', '/');
@@ -5242,6 +5345,6 @@
 
   boot().catch((err) => {
     console.error(err);
-    showToast(T('Error: {error}', { error: err.message }));
+    showToast(T('Error: {error}', { error: err.message }), 'oops');
   });
 })();

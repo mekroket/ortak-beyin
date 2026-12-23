@@ -850,6 +850,13 @@
                   </div>
                   <div class="setting-row">
                     <div>
+                      <div class="setting-row-title">Nodi</div>
+                      <div class="muted-xs" data-i18n>The mascot that shows what OmniBase is doing and brings you the messages.</div>
+                    </div>
+                    <button class="btn btn-sm" id="btn-meet-nodi" type="button" data-i18n>Meet Nodi</button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
                       <div class="setting-row-title" data-i18n>Background Service</div>
                       <div class="muted-xs" data-i18n>Stop the local OmniBase server running on port 3847.</div>
                     </div>
@@ -1412,7 +1419,17 @@
     </form>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="nodi-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nodi-modal-title">
+    <div class="modal-card nodi-card">
+      <div class="modal-header">
+        <h3 id="nodi-modal-title" data-i18n>Meet Nodi</h3>
+        <button class="icon-btn" id="nodi-modal-close" type="button" title="Close" aria-label="Close" data-icon="close" data-size="14" data-i18n-attr="title,aria-label"></button>
+      </div>
+      <div id="nodi-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="/i18n.js"></script>
   <script src="/icons.js"></script>

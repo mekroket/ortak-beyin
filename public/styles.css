@@ -2571,21 +2571,34 @@ textarea {
   min-width: 0;
 }
 
+/* Notifications: Nodi pops up in the corner and says them */
 .toast {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  padding: 8px 13px;
-  border-radius: 7px;
-  font-size: 12.5px;
+  right: 20px;
+  bottom: 16px;
   z-index: 200;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  max-width: min(420px, calc(100vw - 40px));
 }
+
+.toast .nodi-bubble {
+  border-bottom-right-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  overflow-wrap: anywhere;
+}
+
+.toast-name {
+  display: block;
+  color: var(--claude);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.toast .nodi-btn { flex-shrink: 0; margin: 0 6px 2px 0; animation: nodiPop 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); }
+
+@keyframes nodiPop { from { opacity: 0; transform: translateY(26px); } }
 
 /* Auth Overlay (Hosted Mode) */
 .auth-overlay {
@@ -2990,7 +3003,8 @@ textarea {
     right: 12px;
     left: 12px;
     bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-    justify-content: center;
+    max-width: none;
+    justify-content: flex-end;
   }
 }
 
@@ -3540,47 +3554,191 @@ textarea {
 }
 
 .nodi-body { fill: var(--text-faint); }
-.nodi-light { fill: var(--claude); opacity: 0; }
-.nodi-lid { opacity: 0; }
+.nodi-eyes,
+.nodi-mouth { fill: var(--nodi-eye, var(--bg)); }
+.nodi-accent { fill: var(--claude); }
+.nodi-blue { fill: var(--gemini); }
+.nodi-green { fill: var(--chatgpt); }
+.nodi-zed { fill: var(--text-muted); }
 .nodi-head { animation: nodiBreathe 3.2s ease-in-out infinite; }
 
-/* Waiting: one node lit, as in the logo, and a blink now and then */
-.nodi-idle .nodi-light-right { opacity: 1; }
-.nodi-idle .nodi-lid { animation: nodiBlink 4.6s step-end infinite; }
+/* One node lit, as in the logo */
+.nodi-light { fill: var(--claude); opacity: 0; }
+.nodi-light-right { opacity: 1; }
+.nodi-oops .nodi-light,
+.nodi-sleep .nodi-light { opacity: 0; }
+.nodi-saved .nodi-light,
+.nodi-party .nodi-light-left { opacity: 1; }
 
-/* Thinking: the light walks from node to node */
+.nodi-idle .nodi-eyes,
+.nodi-search .nodi-eyes { animation: nodiBlink 4.6s step-end infinite, nodiLook 11s step-end infinite; }
+.nodi-talk .nodi-mouth { animation: nodiTalk 0.36s step-end 5; }
 .nodi-think .nodi-light { animation: nodiWalk 1.8s linear infinite; }
 .nodi-think .nodi-light-right { animation-delay: -1.2s; }
 .nodi-think .nodi-light-left { animation-delay: -0.6s; }
-
-/* Saved: all three nodes lit and a few jumps */
-.nodi-saved .nodi-light { opacity: 1; }
+.nodi-wave .nodi-right { transform: translate(3px, -6px); animation: nodiWave 0.7s ease-in-out infinite; }
 .nodi-saved { animation: nodiJump 0.5s ease-in-out 3; }
+.nodi-party { animation: nodiJump 0.6s ease-in-out infinite; }
+.nodi-ask .nodi-head { animation-duration: 1.2s; }
+.nodi-oops .nodi-head { animation: nodiShake 0.5s ease-in-out 3; }
+.nodi-dizzy .nodi-head { animation: nodiShake 0.7s ease-in-out infinite; }
+.nodi-glass { animation: nodiGlass 2.8s ease-in-out infinite; }
+.nodi-rise { animation: nodiRise 1.5s ease-out infinite; }
+.nodi-hop { animation: nodiBreathe 0.6s ease-in-out infinite; }
+.nodi-drip { animation: nodiDrip 1.6s ease-in infinite; }
+.nodi-confetti { animation: nodiConfetti 1.5s linear infinite; }
+.nodi-zed { animation: nodiRise 3s ease-out infinite; }
+.nodi .nodi-late { animation-delay: -0.5s; }
+.nodi .nodi-later { animation-delay: -1s; }
 
-/* App not reachable: asleep with closed eyes */
-.is-offline .nodi { opacity: 0.6; }
-.is-offline .nodi-light,
-.is-offline .nodi-cheeks { opacity: 0; animation: none; }
-.is-offline .nodi-lid { opacity: 1; animation: none; }
-.is-offline .nodi-head { animation-duration: 5s; }
+/* Asleep: on its own or because the app cannot be reached */
+.nodi-asleep { display: none; }
+.nodi-sleep .nodi-asleep,
+.is-offline .nodi-asleep { display: inline; }
+.nodi-sleep .nodi-awake,
+.is-offline .nodi-awake { display: none; }
+.nodi-sleep .nodi-head,
+.is-offline .nodi .nodi-head { animation: nodiBreathe 5s ease-in-out infinite; }
+.is-offline .nodi,
+.is-offline .nodi .nodi-right { animation: none; transform: none; }
+.is-offline .nodi .nodi-light { opacity: 0; animation: none; }
 
-@keyframes nodiBreathe {
-  50% { transform: translateY(0.45px); }
+@keyframes nodiBreathe { 50% { transform: translateY(0.45px); } }
+@keyframes nodiBlink { 0% { opacity: 1; } 96% { opacity: 0; } }
+@keyframes nodiLook {
+  0%, 48%, 74% { transform: none; }
+  36% { transform: translateX(1px); }
+  62% { transform: translateX(-1px); }
 }
-
-@keyframes nodiBlink {
-  0% { opacity: 0; }
-  96% { opacity: 1; }
-}
-
+@keyframes nodiTalk { 0% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes nodiWalk {
   0%, 38%, 100% { opacity: 0; }
   6%, 32% { opacity: 1; }
 }
-
-@keyframes nodiJump {
-  50% { transform: translateY(-22%); }
+@keyframes nodiWave { 50% { transform: translate(4.2px, -7.4px); } }
+@keyframes nodiJump { 50% { transform: translateY(-22%); } }
+@keyframes nodiShake {
+  25% { transform: translateX(-0.8px); }
+  75% { transform: translateX(0.8px); }
 }
+@keyframes nodiGlass { 50% { transform: translateX(-5px); } }
+@keyframes nodiRise {
+  0% { opacity: 0; transform: translateY(3px); }
+  35% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-3px); }
+}
+@keyframes nodiDrip {
+  0% { opacity: 0; transform: translateY(-1px); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(5px); }
+}
+@keyframes nodiConfetti {
+  0% { opacity: 0; transform: translateY(-2px); }
+  20%, 70% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(13px); }
+}
+
+/* Where Nodi can be clicked, with what it says beside it */
+.nodi-spot {
+  position: relative;
+  display: inline-block;
+}
+
+.nodi-btn {
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.nodi-btn:hover { transform: scale(1.06); }
+.nodi-btn:active { transform: scale(0.94); }
+
+.nodi-say {
+  position: absolute;
+  z-index: 20;
+  left: calc(100% + 22px);
+  top: 50%;
+  width: max-content;
+  max-width: 240px;
+  transform: translateY(-50%);
+  text-align: left;
+}
+
+.nodi-bubble {
+  padding: 9px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-sidebar);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  animation: nodiBubble 0.22s ease-out;
+}
+
+.nodi-say .nodi-bubble { border-bottom-left-radius: 4px; }
+
+.nodi-bubble button {
+  display: block;
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--claude);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nodi-bubble button:hover { text-decoration: underline; }
+
+@keyframes nodiBubble { from { opacity: 0; transform: translateY(6px); } }
+
+@media (max-width: 720px) {
+  .ob-welcome-hero .nodi-say,
+  .empty-state .nodi-say {
+    left: 50%;
+    top: calc(100% + 8px);
+    transform: translateX(-50%);
+  }
+}
+
+/* "Meet Nodi" */
+#nodi-modal { --nodi-eye: var(--bg-sidebar); }
+.nodi-card { width: min(620px, 94vw); max-height: 86vh; overflow-y: auto; padding: 20px 22px; }
+#nodi-modal { align-items: center; padding-top: 0; }
+
+.nodi-intro {
+  display: flex;
+  align-items: center;
+  gap: 34px;
+  padding: 18px 14px 12px;
+}
+
+.nodi-intro p { margin: 0 0 8px; line-height: 1.55; }
+.nodi-intro p:last-child { margin: 0; }
+
+.nodi-moods {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 4px 16px;
+}
+
+.nodi-mood {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 10px 8px 14px;
+}
+
+.nodi-mood strong { display: block; font-size: 13px; }
+.nodi-mood span { color: var(--text-muted); font-size: 12.5px; line-height: 1.4; }
+.nodi-mood .nodi-saved { animation-iteration-count: infinite; animation-duration: 0.8s; }
+.nodi-mood .nodi-talk .nodi-mouth,
+.nodi-mood .nodi-oops .nodi-head { animation-iteration-count: infinite; }
 
 .ob-welcome-hero { animation: obWelcomeIn 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
@@ -3615,6 +3773,8 @@ textarea {
     animation: none !important;
   }
 
+  .nodi-btn,
+  .nodi-bubble,
   .ob-welcome-hero,
   #welcome-bg {
     animation: none;

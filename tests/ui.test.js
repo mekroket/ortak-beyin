@@ -128,6 +128,15 @@ test('UI 3. Every icon() name in index.html and app.js exists in public/icons.js
   assert.ok(sampleSvg.startsWith('<svg ') && sampleSvg.includes('</svg>'));
 });
 
+test('UI 3b. Every Nodi mood used by the app can be drawn', () => {
+  const window = {};
+  new Function('window', fs.readFileSync(path.join(ROOT, 'public', 'nodi.js'), 'utf8'))(window);
+  const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  const used = new Set([...appJs.matchAll(/showToast\(.*, '([a-z]+)'(?:, \d+)?\)/g), ...appJs.matchAll(/nodi(?:Spot)?\('([a-z]+)'/g), ...appJs.matchAll(/^ {6}\['([a-z]+)', '/gm)].map((m) => m[1]));
+  assert.ok(used.size >= 10, `moods found: ${[...used].join(', ')}`);
+  for (const mood of [...used, 'talk', 'love', 'dizzy']) assert.match(window.nodi(mood, 2), /^<svg .*<\/svg>$/, mood);
+});
+
 test('UI 4. Static HTTP serving of /, /styles.css, /icons.js, /app.js returns 200 with UTF-8 headers', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortexvault-ui-test-'));
   const brain = new BrainEngine({ rootDir: tmpDir });
