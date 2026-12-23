@@ -34,7 +34,7 @@ const { topicWords, countHits, isRelevant, detectRecall } = require('./relevance
 
 const { extractDocumentText, DocumentError } = require('./documents');
 const { SemanticIndex } = require('./semantic');
-const { stripUiNoise } = require('./chat-noise');
+const { cleanChatMessage } = require('./chat-noise');
 
 const {
   scanCodeRepository,
@@ -1544,8 +1544,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       .filter((m) => m && typeof m.content === 'string' && m.content.trim())
       .map((m) => ({
         role: (m.role === 'user' || m.role === 'human') ? 'user' : 'assistant',
-        // Captured pages carry button/icon text ("content_copy", "Düzenle"); keep only the message
-        content: cleanSource === 'manual' ? m.content.trim() : stripUiNoise(m.content),
+        // Captured pages carry button texts and layout code; keep only the message
+        content: cleanSource === 'manual' ? m.content.trim() : cleanChatMessage(m.content, m.role),
         timestamp: m.timestamp || null,
       }))
       .filter((m) => m.content);
@@ -1852,7 +1852,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         }
         const itemSource = slugify(item.source || defaultSource || 'manual');
         const extId = item.externalId ? String(item.externalId).trim() : null;
-        const itemMsgCount = item.messages.filter((m) => m && typeof m.content === 'string' && m.content.trim()).length;
+        const itemMsgCount = item.messages.filter((m) => m && typeof m.content === 'string'
+          && (itemSource === 'manual' ? m.content.trim() : cleanChatMessage(m.content, m.role))).length;
         if (itemMsgCount === 0) {
           skippedCount += 1;
           continue;
@@ -2140,13 +2141,13 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   /**
-   * One-time repair for chats captured before UI text was filtered out:
-   * rewrites stored ChatGPT/Gemini/Claude conversations whose messages still
-   * contain button/icon text. Runs once per vault (marker file in data/).
+   * One-time repair for chats captured before button texts and layout code were
+   * filtered out: rewrites the stored ChatGPT/Gemini/Claude conversations that
+   * still contain them. Runs once per vault and filter version (marker file in data/).
    * @returns {number} conversations rewritten
    */
   _cleanStoredUiNoiseOnce() {
-    const marker = path.join(this.dataDir, 'ui-noise-clean-v1.done');
+    const marker = path.join(this.dataDir, 'ui-noise-clean-v2.done');
     if (fs.existsSync(marker)) return 0;
     let changed = 0;
     try {
@@ -2156,7 +2157,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       `).all();
       for (const row of rows) {
         const msgs = this.db.prepare('SELECT role, content, timestamp FROM messages WHERE conversation_id = ? ORDER BY seq ASC').all(row.id);
-        const cleaned = msgs.map((m) => ({ role: m.role, content: stripUiNoise(m.content), timestamp: m.timestamp }));
+        const cleaned = msgs.map((m) => ({ role: m.role, content: cleanChatMessage(m.content, m.role), timestamp: m.timestamp }));
         if (!cleaned.some((m, i) => m.content !== String(msgs[i].content || '').trim())) continue;
         if (!cleaned.some((m) => m.content)) continue;
         const proj = row.project_slug && row.project_slug !== 'genel'

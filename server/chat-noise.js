@@ -9,6 +9,8 @@
  * UI_ICON_TOKENS / UI_BUTTON_LABELS); a test keeps them in step.
  */
 
+const { stripChatMarkup, toolCallText } = require('./chat-markup');
+
 // Icon names that are never ordinary prose: removed wherever they stand alone on a line.
 const UI_ICON_TOKENS = [
   'content_copy', 'copy_all', 'thumb_up', 'thumb_down', 'thumb_up_off_alt', 'thumb_down_off_alt',
@@ -82,4 +84,14 @@ function stripUiNoise(text, { extraNoise = [] } = {}) {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-module.exports = { stripUiNoise, UI_ICON_TOKENS, UI_BUTTON_LABELS };
+/**
+ * What is kept of a captured chat message. What the user typed only loses button texts;
+ * an answer also loses the site's own layout code.
+ */
+function cleanChatMessage(text, role) {
+  if (role === 'user' || role === 'human') return stripUiNoise(text);
+  const call = toolCallText(text);
+  return call === null ? stripUiNoise(stripChatMarkup(text)) : call;
+}
+
+module.exports = { cleanChatMessage, stripUiNoise, UI_ICON_TOKENS, UI_BUTTON_LABELS };

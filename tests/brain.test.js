@@ -1757,7 +1757,7 @@ test('17. Captured chats drop button/icon text (content_copy, Düzenle, ...) and
     brain.db.prepare("UPDATE messages SET content = content || char(10) || 'content_copy' || char(10) || 'edit' WHERE conversation_id = ?").run(conv.id);
     const notePath = path.join(brain.vaultDir, conv.note_path);
     fs.writeFileSync(notePath, fs.readFileSync(notePath, 'utf8').replace('Aleyküm selam!', 'Aleyküm selam!\ncontent_copy\nedit'), 'utf8');
-    const marker = path.join(brain.dataDir, 'ui-noise-clean-v1.done');
+    const marker = path.join(brain.dataDir, 'ui-noise-clean-v2.done');
     assert.ok(fs.existsSync(marker), 'first start writes the marker');
     fs.rmSync(marker);
     assert.equal(brain._cleanStoredUiNoiseOnce(), 1);

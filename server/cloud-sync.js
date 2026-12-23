@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const e2e = require('./e2e');
-const { stripUiNoise } = require('./chat-noise');
+const { cleanChatMessage } = require('./chat-noise');
 
 const MIN_PASSPHRASE_LENGTH = 10;
 
@@ -551,11 +551,11 @@ class CloudSyncClient {
       const cleanConvId = stripCloudUserPrefix(c.id);
       if (!cleanConvId) continue;
       const cleanSource = c.source_ai || c.source || 'manual';
-      // Cloud copies made before UI text was filtered still carry "content_copy" etc.
+      // Cloud copies made before the filters existed still carry "content_copy", layout code etc.
       const msgs = (Array.isArray(c.messages) ? c.messages : [])
         .map((m) => (cleanSource === 'manual' || !m || typeof m.content !== 'string'
           ? m
-          : { ...m, content: stripUiNoise(m.content) }))
+          : { ...m, content: cleanChatMessage(m.content, m.role) }))
         .filter((m) => m && (typeof m.content !== 'string' || m.content));
       let existing = this.brain.db.prepare('SELECT id, message_count, updated_at, note_path FROM conversations WHERE id = ?').get(cleanConvId);
       if (!existing && c.external_id) {

@@ -233,3 +233,80 @@ test('REM 3. Reminders work over the API and in the chat without an AI service; 
     }
   }
 });
+
+test('CHAT 1. ChatGPT layout code, stock photos, source marks and tool calls are not stored; code and typed text stay', () => {
+  const { cleanChatMessage } = require('../server/chat-noise');
+  const answer = [
+    '## 4. Karın – 5 dakika', '',
+    '<grid columns={2} gap={3}>', '  <grid-item>',
+    '    <AsyncImage query="forearm plank exercise demonstration" aspectRatio="5:4" width="100%"/>',
+    '    **Plank**', '', '    2 × 20 saniye', '  </grid-item>', '</grid>', '',
+    '{@body const [kilo,setKilo] = DIL.useState("80–90 kg")}',
+    '<box border padding={3}>', '  **Kaç kilosun?**',
+    '  <radio-group value={kilo} onChange={setKilo}>',
+    '    {#each ["70–80 kg","80–90 kg"] as v}<radio value={v}>{v}</radio>{/each}',
+    '  </radio-group>',
+    '  <button block onClick={()=>GenUI.issueNewTurn("Kilom: "+kilo+" > {hedef}")}>Kişiselleştir</button>',
+    '</box>', '',
+    'İtiraz süresi 5 iş günü. <Cite refs={["turn5search0"]}/>',
+    'Yer: <Entity ref="turn6business6" value="QUI MANGE"/>, <Link url="https://example.com/a" title="Başvuru"/>',
+    '\ue200url\ue202Harran\ue202https://example.org/\ue201 açık \ue200cite\ue202turn1view0\ue201.',
+  ].join('\n');
+  assert.equal(cleanChatMessage(answer, 'assistant'), [
+    '## 4. Karın – 5 dakika', '', '**Plank**', '', '2 × 20 saniye', '',
+    '**Kaç kilosun?**', '', '- 70–80 kg', '- 80–90 kg', '',
+    'İtiraz süresi 5 iş günü.', 'Yer: QUI MANGE, [Başvuru](https://example.com/a)', '[Harran](https://example.org/) açık.',
+  ].join('\n'));
+
+  // What the user typed, code, and answers about HTML are left alone
+  assert.equal(cleanChatMessage('<AsyncImage query="x"/> ne demek?', 'user'), '<AsyncImage query="x"/> ne demek?');
+  for (const kept of [
+    'Şöyle yaz:\n```jsx\n<box gap={2}>\n    <AsyncImage query="x"/>\n</box>\n```\nve `<Cite refs={[]}/>` ekle.',
+    'a < b ve c > d ise <title> etiketi <button> içine konmaz.',
+    '{"ad": "Ali", "query": "x"}',
+    '<AsyncImage query="yarım kalan',
+  ]) assert.equal(cleanChatMessage(kept, 'assistant'), kept);
+  // A link can only lead to a web page
+  assert.equal(cleanChatMessage('<Link url="javascript:alert(1)" title="Tıkla"/>', 'assistant'), 'Tıkla');
+
+  assert.equal(cleanChatMessage('{"size":"1536x1024","n":1,"prompt":"Create a cat"}', 'assistant'), '[Görsel oluşturuldu]');
+  assert.equal(cleanChatMessage('{"path":"/Google Calendar/link_1/create","args":{}}', 'assistant'), '');
+
+  // Large or broken input must not hang the capture
+  const started = Date.now();
+  cleanChatMessage('<box a={'.repeat(20000), 'assistant');
+  for (const part of ['{#each [', '{#each [1] as v}', ' ', '<button>', '`', '<CodeBlock>']) cleanChatMessage(`<box>${part.repeat(20000)}x`, 'assistant');
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+
+  const { brain, close } = openBrain();
+  try {
+    const item = {
+      source: 'chatgpt',
+      externalId: 'chatgpt:spor',
+      title: 'Spor',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      messages: [
+        { role: 'user', content: 'Program yap ve resim çiz' },
+        { role: 'assistant', content: '{"path":"/Google Calendar/link_1/create","args":{}}' },
+        { role: 'assistant', content: answer },
+        { role: 'assistant', content: '{"size":"1024x1024","n":1,"prompt":"gym"}' },
+      ],
+    };
+    assert.equal(brain.ingestConversationBatch({ items: [item] }).ingestedCount, 1);
+    const { id } = brain.db.prepare('SELECT id FROM conversations').get();
+    assert.equal(brain.getConversation(id).messages.length, 3);
+    // Importing the same history again finds nothing new although messages were left out
+    assert.equal(brain.ingestConversationBatch({ items: [item] }).skippedCount, 1);
+
+    // Chats stored by an earlier version are repaired once, without losing their date
+    brain.db.prepare("UPDATE messages SET content = ? WHERE conversation_id = ? AND seq = (SELECT MAX(seq) FROM messages WHERE conversation_id = ?)").run(answer, id, id);
+    fs.rmSync(path.join(brain.dataDir, 'ui-noise-clean-v2.done'));
+    assert.equal(brain._cleanStoredUiNoiseOnce(), 1);
+    const repaired = brain.getConversation(id);
+    assert.equal(repaired.updated_at, item.updatedAt);
+    assert.ok(repaired.messages.every((m) => !/AsyncImage|GenUI|\ue200/.test(m.content)));
+    assert.equal(/AsyncImage|GenUI/.test(fs.readFileSync(path.join(brain.vaultDir, repaired.note_path), 'utf8')), false);
+  } finally {
+    close();
+  }
+});
