@@ -1,9 +1,9 @@
-/* OmniBase Cloud PWA Service Worker v14 */
-const CACHE = 'omnibase-cloud-v20';
+/* OmniBase Cloud PWA Service Worker */
+const CACHE = 'omnibase-cloud-v21';
 const ASSETS = ['/', '/app.html', '/guide.html', '/hakkimizda.html', '/landing.css', '/landing.js', '/pages.js', '/styles.css', '/icons.js', '/i18n.js', '/e2e.js', '/app.js', '/manifest.json', '/hero-landscape.jpg', '/footer-dome.jpg', '/bento-chat.jpg', '/bento-layers.jpg', '/bento-vault.jpg', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' })))).catch(() => {}));
   self.skipWaiting();
 });
 
@@ -36,6 +36,7 @@ self.addEventListener('fetch', (e) => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      // Offline: the exact file, or the installed copy of it under another ?v=
+      .catch(async () => (await caches.match(req)) || caches.match(req, { ignoreSearch: true }))
   );
 });

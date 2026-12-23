@@ -54,6 +54,7 @@ test('UI 1b. Every website file is deployed, and the admin panel is translated a
     .filter((f) => f.isFile() && f.name !== 'config.php' && !deploy.includes(`hosting-php/${f.name} `))
     .map((f) => f.name);
   assert.deepEqual(missing, [], 'missing in .cpanel.yml');
+  assert.deepEqual(require('../scripts/stamp-site').outdatedPages().map(([page]) => page), [], 'run: node scripts/stamp-site.js');
 
   const js = fs.readFileSync(path.join(site, 'admin.js'), 'utf8');
   assert.equal(/innerHTML|insertAdjacentHTML|document\.write/.test(js), false, 'user names must never be parsed as HTML');

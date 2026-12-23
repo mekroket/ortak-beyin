@@ -17,6 +17,14 @@ ServerSignature Off
   Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
 </IfModule>
 
+# Always ask the server whether a page, script or style changed (the host's own default is to keep them 7 days)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css)$">
+    Header unset Expires
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
 # Shell & PowerShell installers are served as plain text (readable in the browser before running)
 <FilesMatch "\.(sh|ps1)$">
   ForceType "text/plain; charset=utf-8"
