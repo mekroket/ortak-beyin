@@ -478,6 +478,14 @@ test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label h
     assert.equal(chatJson.usage.requests, 1);
     assert.equal(chatJson.usage.totalTokens, 150);
 
+    // A greeting is about no chat: nothing is looked up, sent along or shown as a reference
+    const { isSmallTalk } = require('../server/assistant-chat');
+    for (const text of ['selam', 'Selam! 👋', 'İyi günler', 'Teşekkür ederim.', 'hello']) assert.equal(isSmallTalk(text), true, text);
+    for (const text of ['Selam dün ne konuşmuştuk?', 'tamam özetle', 'Reflexive pronouns', '???', '']) assert.equal(isSmallTalk(text), false, text);
+    const greeting = brain.searchOwnConversationsForAssistant('Reflexive', { maxConversations: 0 });
+    assert.deepEqual(greeting.sources, []);
+    assert.equal(greeting.contextText.includes('###'), false, 'no chat contents for a greeting');
+
     // Second request must hit daily quota limit (limit=1 -> 429)
     const quotaRes = await fetch(`${base}/api/assistant/chat`, {
       method: 'POST',

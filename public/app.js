@@ -908,50 +908,59 @@
 
     if (startersWrap) startersWrap.innerHTML = '';
 
-    const parts = msgs.map((m) => {
-      const isUser = m.role === 'user';
-      const roleLabel = isUser ? T('You') : T('Assistant');
-      const bodyHtml = isUser
-        ? escapeHtml(m.content)
-        : `<div class="markdown-body">${renderMarkdown(m.content, { readOnlyTasks: true })}</div>`;
+    const userHtml = (text) => `
+      <div class="assistant-msg user">
+        <span class="sr-only">${escapeHtml(T('You'))}</span>
+        <div class="assistant-bubble">${escapeHtml(text)}</div>
+      </div>
+    `;
 
-      const sources = !isUser && Array.isArray(m.sources) ? m.sources : [];
+    const parts = msgs.map((m, i) => {
+      if (m.role === 'user') return userHtml(m.content);
+      const sources = Array.isArray(m.sources) ? m.sources : [];
       const sourcesHtml = sources.length > 0
         ? `
-          <div class="assistant-sources">
-            <span class="assistant-sources-label">${escapeHtml(T('Referenced chats:'))}</span>
-            ${sources.map((src) => `
-              <button type="button" class="assistant-source-chip" data-src-kind="${escapeHtml(src.kind || 'conversation')}" data-src-id="${escapeHtml(src.id)}">
-                ${icon('messages', 11)}
-                <span>${escapeHtml(src.title)}</span>
-              </button>
-            `).join('')}
-          </div>
+          <details class="assistant-sources">
+            <summary>${escapeHtml(sources.length === 1 ? T('1 referenced chat') : T('{n} referenced chats', { n: sources.length }))}${icon('chevron-down', 12)}</summary>
+            <div class="assistant-source-list">
+              ${sources.map((src) => `
+                <button type="button" class="assistant-source-chip" data-src-kind="${escapeHtml(src.kind || 'conversation')}" data-src-id="${escapeHtml(src.id)}">
+                  ${icon('messages', 13)}
+                  <span>${escapeHtml(src.title)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </details>
         `
         : '';
 
       return `
-        <div class="assistant-msg ${isUser ? 'user' : 'assistant'}">
-          <div class="assistant-msg-role">${escapeHtml(roleLabel)}</div>
-          <div class="assistant-bubble">${bodyHtml}${sourcesHtml}</div>
+        <div class="assistant-msg assistant">
+          <span class="sr-only">${escapeHtml(T('Assistant'))}</span>
+          <div class="markdown-body">${renderMarkdown(m.content, { readOnlyTasks: true })}</div>
+          <div class="assistant-msg-foot">
+            <button type="button" class="icon-btn assistant-copy" data-msg="${i}" title="${escapeHtml(T('Copy'))}" aria-label="${escapeHtml(T('Copy'))}">${icon('copy', 14)}</button>
+            ${sourcesHtml}
+          </div>
         </div>
       `;
     });
 
     if (pendingUserText) {
-      parts.push(`
-        <div class="assistant-msg user">
-          <div class="assistant-msg-role">${escapeHtml(T('You'))}</div>
-          <div class="assistant-bubble">${escapeHtml(pendingUserText)}</div>
-        </div>
-        <div class="assistant-msg assistant">
-          <div class="assistant-msg-role">${escapeHtml(T('Assistant'))}</div>
-          <div class="assistant-bubble assistant-thinking">${window.nodi('think', 2)}<span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
-        </div>
+      parts.push(userHtml(pendingUserText), `
+        <div class="assistant-msg assistant assistant-thinking">${window.nodi('think', 2)}<span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
       `);
+    } else {
+      parts.push(`<section class="assistant-rest" aria-hidden="true">${window.nodi('idle', 2)}</section>`);
     }
 
     feed.innerHTML = parts.join('');
+    feed.querySelectorAll('.assistant-copy').forEach((btn) => {
+      btn.onclick = async () => {
+        await navigator.clipboard.writeText(msgs[Number(btn.dataset.msg)].content);
+        showToast(T('Copied to clipboard'));
+      };
+    });
     feed.querySelectorAll('.assistant-source-chip').forEach((btn) => {
       btn.onclick = async () => {
         const kind = btn.dataset.srcKind;
@@ -981,7 +990,6 @@
     input.style.height = 'auto';
     if (sendBtn) {
       sendBtn.disabled = true;
-      sendBtn.textContent = T('Sending...');
     }
     renderAssistantMessages(text);
 
@@ -1015,7 +1023,6 @@
       state.assistantSending = false;
       if (sendBtn) {
         sendBtn.disabled = false;
-        sendBtn.innerHTML = `${icon('arrow-up-right', 15)}<span>${escapeHtml(T('Send'))}</span>`;
       }
       input.focus();
     }

@@ -10,6 +10,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { toTurkishLower } = require('./intelligence');
 
 const DEFAULT_DAILY_REQUEST_LIMIT = 100;
 const DEFAULT_DAILY_TOKEN_LIMIT = 200000;
@@ -116,6 +117,18 @@ function computeEstimatedCostUsd(promptTokens, completionTokens) {
   const inCost = (Math.max(0, Number(promptTokens) || 0) / 1_000_000) * INPUT_COST_PER_MILLION;
   const outCost = (Math.max(0, Number(completionTokens) || 0) / 1_000_000) * OUTPUT_COST_PER_MILLION;
   return Number((inCost + outCost).toFixed(6));
+}
+
+const SMALL_TALK_WORDS = new Set((
+  'selam selamlar selamün aleyküm merhaba merhabalar slm mrb hey günaydın iyi günler akşamlar geceler sabahlar '
+  + 'naber nasılsın nasıl gidiyor teşekkür teşekkürler ederim sağol sağ ol eyvallah tamam görüşürüz '
+  + 'hi hello good morning afternoon evening night thanks thank you ok okay bye'
+).split(' '));
+
+/** A greeting or thanks is about no chat, so none is looked up, sent along or listed as a reference */
+function isSmallTalk(message) {
+  const words = toTurkishLower(String(message)).match(/[\p{L}\p{N}]+/gu) || [];
+  return words.length > 0 && words.length <= 5 && words.every((word) => SMALL_TALK_WORDS.has(word));
 }
 
 function buildSystemPrompt(conversationContextText) {
@@ -530,7 +543,7 @@ class AssistantChatService {
     // 3. Retrieve STRICTLY user's own conversation history (never notes, facts, code, or external data)
     const retrieval = this.brain.searchOwnConversationsForAssistant(cleanMessage, {
       excludeSessionId: session.id,
-      maxConversations: 5,
+      maxConversations: isSmallTalk(cleanMessage) ? 0 : 5,
       maxChars: 7200,
     });
 
@@ -631,5 +644,6 @@ module.exports = {
   AssistantChatService,
   sanitizeBrandText,
   buildSystemPrompt,
+  isSmallTalk,
   computeEstimatedCostUsd,
 };
