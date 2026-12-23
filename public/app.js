@@ -49,6 +49,7 @@
     assistantActiveSession: null,
     assistantStatus: null,
     assistantSending: false,
+    accountFirstName: '',
     facts: [],
     factStatusFilter: 'active',
     paletteIndex: 0,
@@ -920,13 +921,19 @@
 
   function getTimeGreeting() {
     const hour = new Date().getHours();
-    const rawName = (document.getElementById('sidebar-account-name')?.textContent || '').trim();
-    const isConnected = document.getElementById('sidebar-account')?.classList.contains('connected');
-    const firstName = isConnected && rawName ? rawName.split(/\s+/)[0] : '';
+    let firstName = String(state.accountFirstName || '').trim();
+    if (!firstName) {
+      const chip = document.getElementById('sidebar-account');
+      const isConnected = Boolean(chip && chip.classList.contains('is-connected'));
+      const rawName = (document.getElementById('sidebar-account-name')?.textContent || '').trim();
+      if (isConnected && rawName && !rawName.includes('@') && rawName !== T('Connected') && rawName !== T('Not connected')) {
+        firstName = rawName.split(/\s+/)[0];
+      }
+    }
     const isTr = i18n.lang === 'tr';
     if (isTr) {
       const base = hour < 12 ? 'Günaydın' : hour < 18 ? 'İyi günler' : 'İyi akşamlar';
-      return firstName ? `${base}, ${firstName}` : `${base}`;
+      return firstName ? `${base}, ${firstName}` : base;
     }
     const base = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
     return firstName ? `${base}, ${firstName}` : base;
@@ -2786,6 +2793,8 @@
     else if (linked && s.accountProvider === 'email') statusText = T('Connected with email');
     else if (linked) statusText = T('Connected');
     const name = linked ? (s.accountName || s.accountEmail || T('Connected')) : T('Not connected');
+    const cleanAccountName = linked && !invalid ? String(s.accountName || '').trim() : '';
+    state.accountFirstName = cleanAccountName ? cleanAccountName.split(/\s+/)[0] : '';
 
     const chip = document.getElementById('sidebar-account');
     if (chip) {
@@ -2809,6 +2818,8 @@
       const pairBtn = document.getElementById('btn-cloud-google-pair');
       if (pairBtn) pairBtn.textContent = linked && !invalid ? T('Change Account') : T('Connect Your Google Account (omnibase.com.tr)');
     }
+
+    renderWelcomeTexts();
   }
 
   async function loadAccountChip() {
