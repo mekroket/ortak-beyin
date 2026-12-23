@@ -3932,9 +3932,8 @@ textarea {
 .assistant-msg.assistant { margin-top: 12px; margin-bottom: 12px; }
 
 .assistant-msg .markdown-body {
-  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-  font-size: 16.5px;
-  line-height: 1.7;
+  font-size: 15px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
