@@ -207,7 +207,8 @@ class MySqlSyncStore {
       if (!existing) {
         let keywords = [];
         try { keywords = JSON.parse(p.keywords_json || '[]'); } catch { keywords = []; }
-        this.brain.ensureProject(p.name, {
+        this.brain.ensureProject({
+          name: p.name,
           slug: p.slug,
           description: p.description || '',
           keywords,
@@ -220,7 +221,7 @@ class MySqlSyncStore {
     const [notes] = await this.pool.query('SELECT rel_path, content, updated_at FROM ob_notes');
     for (const n of notes) {
       const local = this.brain.readNote(n.rel_path);
-      if (!local) {
+      if (!local && !this.brain.wasDeletedAfter('note', n.rel_path, n.updated_at)) {
         this.brain.saveNote({ notePath: n.rel_path, content: n.content });
         hydrated += 1;
       }
@@ -230,7 +231,7 @@ class MySqlSyncStore {
     const [facts] = await this.pool.query('SELECT * FROM ob_facts WHERE status = ?', ['active']);
     for (const f of facts) {
       const existing = this.brain.db.prepare('SELECT id FROM user_facts WHERE id = ?').get(f.id);
-      if (!existing) {
+      if (!existing && !this.brain.wasDeletedAfter('fact', f.id, f.updated_at)) {
         this.brain.db.prepare(`
           INSERT OR IGNORE INTO user_facts (id, category, fact_key, fact_value, project_slug, source_ai, confidence, status, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -279,6 +280,13 @@ class MySqlSyncStore {
     if (!this.pool || !this.connected || this.syncing) return { synced: false };
     this.syncing = true;
     try {
+      // This database mirrors one brain, so what was deleted there is deleted here too
+      const mirrorTables = { note: ['ob_notes', 'rel_path'], fact: ['ob_facts', 'id'], codeDecision: ['ob_code_decisions', 'id'], codeCheckpoint: ['ob_code_checkpoints', 'id'] };
+      for (const d of this.brain.listDeletions()) {
+        const target = mirrorTables[d.kind];
+        if (target) await this.pool.query(`DELETE FROM ${target[0]} WHERE ${target[1]} = ?`, [d.id]);
+      }
+
       const notes = this.brain.db.prepare('SELECT path, title, project_slug, updated_at, content_hash FROM notes').all();
       for (const n of notes) {
         const full = this.brain.readNote(n.path);

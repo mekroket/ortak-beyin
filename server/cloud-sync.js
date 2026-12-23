@@ -42,6 +42,11 @@ function sniffImageType(buf) {
   return 'application/octet-stream';
 }
 
+function isLocalAddress(hostname) {
+  const name = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return name === 'localhost' || name === '::1' || /^127\./.test(name);
+}
+
 class CloudSyncClient {
   /**
    * @param {import('./brain').BrainEngine} brain
@@ -76,9 +81,21 @@ class CloudSyncClient {
     this._loadConfig();
   }
 
+  /** The sync token and every note travel to this address, so anything but this computer is reached over HTTPS. */
   _normalizeApiUrl(raw) {
-    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    let trimmed = String(raw || '').trim().replace(/\/+$/, '');
     if (!trimmed) return '';
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) trimmed = `https://${trimmed}`;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return '';
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (parsed.protocol === 'http:' && !isLocalAddress(parsed.hostname) && this.env.OMNIBASE_ALLOW_INSECURE_SYNC !== '1') {
+      trimmed = trimmed.replace(/^http:/i, 'https:');
+    }
     if (trimmed.endsWith('api.php')) return trimmed;
     return `${trimmed}/api.php`;
   }
@@ -134,8 +151,10 @@ class CloudSyncClient {
         null,
         2
       ),
-      'utf8'
+      { encoding: 'utf8', mode: 0o600 }
     );
+    // The file holds the sync token and the encryption key; "mode" only applies to a new file.
+    try { fs.chmodSync(this.configPath, 0o600); } catch { /* not supported here */ }
   }
 
   isConfigured() {
@@ -261,7 +280,8 @@ class CloudSyncClient {
     if (this.isConfigured()) {
       this.refreshProfile().catch(() => {});
     }
-    this.onBrainChange = () => {
+    this.onBrainChange = (evt) => {
+      if (evt && evt.type === 'cloud-pull') return; // came from the cloud, nothing new to send
       if (this.autoSync && this.isConfigured()) {
         this.schedulePush();
       }
@@ -318,6 +338,10 @@ class CloudSyncClient {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
+      if (this.syncing) {
+        this.schedulePush(delayMs); // a sync is running and may have missed this change
+        return;
+      }
       this.pushBackup().catch(() => {});
     }, delayMs);
   }
@@ -395,7 +419,34 @@ class CloudSyncClient {
       conversations,
       codeDecisions,
       codeCheckpoints,
+      deletions: this.brain.listDeletions(),
     };
+  }
+
+  /** Applies deletions made on other devices, unless the local copy was changed after them. */
+  _applyDeletions(deletions) {
+    let count = 0;
+    for (const d of Array.isArray(deletions) ? deletions : []) {
+      if (!d || !d.id || !Date.parse(d.deleted_at || '')) continue;
+      const id = d.kind === 'note' ? String(d.id) : stripCloudUserPrefix(d.id);
+      const table = {
+        note: ['notes', 'path', 'updated_at'],
+        fact: ['user_facts', 'id', 'updated_at'],
+        codeDecision: ['code_decisions', 'id', 'updated_at'],
+        codeCheckpoint: ['code_checkpoints', 'id', 'created_at'],
+      }[d.kind];
+      if (!table) continue;
+      const row = this.brain.db.prepare(`SELECT ${table[2]} AS updated_at FROM ${table[0]} WHERE ${table[1]} = ?`).get(id);
+      if (!row || (Date.parse(row.updated_at || '') || 0) > Date.parse(d.deleted_at)) continue;
+      if (d.kind === 'note') {
+        this.brain.trashNote(id, d.deleted_at);
+      } else {
+        this.brain.db.prepare(`DELETE FROM ${table[0]} WHERE ${table[1]} = ?`).run(id);
+        this.brain.recordDeletion(d.kind, id, d.deleted_at);
+      }
+      count += 1;
+    }
+    return count;
   }
 
   /**
@@ -403,8 +454,10 @@ class CloudSyncClient {
    * @param {any} data
    */
   importSnapshot(data) {
-    let applied = { projects: 0, notes: 0, facts: 0, conversations: 0, codeDecisions: 0, codeCheckpoints: 0 };
+    const applied = { projects: 0, notes: 0, facts: 0, conversations: 0, codeDecisions: 0, codeCheckpoints: 0, deleted: 0 };
     if (!data || typeof data !== 'object') return applied;
+
+    applied.deleted = this._applyDeletions(data.deletions);
 
     // 1. Projects
     for (const p of data.projects || []) {
@@ -413,7 +466,8 @@ class CloudSyncClient {
       if (!existing) {
         let keywords = [];
         try { keywords = JSON.parse(p.keywords_json || '[]'); } catch { keywords = []; }
-        this.brain.ensureProject(p.name, {
+        this.brain.ensureProject({
+          name: p.name,
           slug: p.slug,
           description: p.description || '',
           keywords,
@@ -426,17 +480,22 @@ class CloudSyncClient {
     for (const n of data.notes || []) {
       const relPath = n.rel_path || n.path;
       if (!relPath || typeof n.content !== 'string') continue;
+      if (this.brain.wasDeletedAfter('note', relPath, n.updated_at)) continue;
       const localRow = this.brain.db.prepare('SELECT updated_at, content_hash FROM notes WHERE path = ?').get(relPath);
       const cloudTime = Date.parse(n.updated_at || '') || 0;
       const localTime = localRow ? (Date.parse(localRow.updated_at || '') || 0) : 0;
       if (!localRow || (cloudTime > localTime + 1000 && n.content_hash !== localRow.content_hash)) {
-        this.brain.saveNote({
-          notePath: relPath,
-          content: n.content,
-          title: n.title || undefined,
-          project: n.project_slug || undefined,
-        });
-        applied.notes += 1;
+        try {
+          this.brain.saveNote({
+            notePath: relPath,
+            content: n.content,
+            title: n.title || undefined,
+            project: n.project_slug || undefined,
+          });
+          applied.notes += 1;
+        } catch {
+          // one note with an unusable path must not stop the rest of the restore
+        }
       }
     }
 
@@ -444,6 +503,7 @@ class CloudSyncClient {
     for (const f of data.facts || []) {
       const cleanFactId = stripCloudUserPrefix(f.id);
       if (!cleanFactId || !f.fact_key) continue;
+      if (this.brain.wasDeletedAfter('fact', cleanFactId, f.updated_at)) continue;
       const existing = this.brain.db.prepare('SELECT updated_at FROM user_facts WHERE id = ?').get(cleanFactId);
       const cloudTime = Date.parse(f.updated_at || '') || 0;
       const localTime = existing ? (Date.parse(existing.updated_at || '') || 0) : 0;
@@ -578,6 +638,7 @@ class CloudSyncClient {
     for (const d of data.codeDecisions || []) {
       const cleanDecId = stripCloudUserPrefix(d.id);
       if (!cleanDecId || !d.project_slug) continue;
+      if (this.brain.wasDeletedAfter('codeDecision', cleanDecId, d.updated_at)) continue;
       const existing = this.brain.db.prepare('SELECT id FROM code_decisions WHERE id = ?').get(cleanDecId);
       if (!existing) {
         this.brain.db.prepare(`
@@ -603,6 +664,7 @@ class CloudSyncClient {
     for (const cp of data.codeCheckpoints || []) {
       const cleanCpId = stripCloudUserPrefix(cp.id);
       if (!cleanCpId || !cp.project_slug) continue;
+      if (this.brain.wasDeletedAfter('codeCheckpoint', cleanCpId, cp.created_at)) continue;
       const existing = this.brain.db.prepare('SELECT id FROM code_checkpoints WHERE id = ?').get(cleanCpId);
       if (!existing) {
         this.brain.db.prepare(`
@@ -625,6 +687,7 @@ class CloudSyncClient {
     }
 
     if (
+      applied.deleted > 0 ||
       applied.notes > 0 ||
       applied.facts > 0 ||
       applied.conversations > 0 ||

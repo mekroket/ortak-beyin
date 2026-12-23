@@ -195,7 +195,7 @@
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
       s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => {
-        return `<span class="wikilink" data-wikilink="${escapeHtml(target)}">${escapeHtml(label || target)}</span>`;
+        return `<span class="wikilink" data-wikilink="${target}">${label || target}</span>`; // already escaped above
       });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
       return s;
@@ -234,7 +234,7 @@
 
     let html = out.join('\n');
     codeBlocks.forEach((block, idx) => {
-      html = html.replace(`@@CODEBLOCK_${idx}@@`, block);
+      html = html.replace(`@@CODEBLOCK_${idx}@@`, () => block);
     });
     return html || `<p class="muted-xs">${escapeHtml(t('noteEmpty'))}</p>`;
   }
@@ -376,6 +376,7 @@
   }
 
   // With encryption on, the server only sees the sealed title, so a new note's file name is made here.
+  // If a note with that name exists, the server picks a free one (is_new) and returns it.
   function newNotePathFromTitle(title) {
     const map = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U' };
     const slug = String(title || '').replace(/[çğıöşüÇĞİÖŞÜ]/g, (ch) => map[ch])
@@ -387,11 +388,13 @@
     try {
       const title = el('note-title-input').value.trim();
       const content = el('md-editor').value;
-      const relPath = state.currentNotePath || (state.e2eKey ? newNotePathFromTitle(title) : '');
+      const isNew = !state.currentNotePath;
+      const relPath = state.currentNotePath || newNotePathFromTitle(title);
       const res = await api('note', {
         method: 'POST',
         body: {
           rel_path: relPath,
+          is_new: isNew,
           title,
           content,
           project_slug: state.activeProject === 'all' ? '' : state.activeProject,

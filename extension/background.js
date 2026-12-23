@@ -134,11 +134,21 @@ async function fetchBrain(path, options) {
   throw lastErr || new Error('Yerel sunucuya ulaşılamadı');
 }
 
-async function flushPendingQueue() {
+let flushInProgress = null;
+
+/** Sends queued items to the app. Calls that overlap share one run, so nothing is sent twice. */
+function flushPendingQueue() {
+  if (!flushInProgress) {
+    flushInProgress = flushQueueOnce().finally(() => { flushInProgress = null; });
+  }
+  return flushInProgress;
+}
+
+async function flushQueueOnce() {
   const queue = await getQueue();
   if (queue.length === 0) return { flushed: 0, remaining: 0 };
 
-  const remaining = [];
+  const done = new Set(); // queue entries that are finished, by their JSON text
   let flushed = 0;
 
   for (const item of queue) {
@@ -148,19 +158,47 @@ async function flushPendingQueue() {
         headers: { 'Content-Type': 'application/json' },
         body: item.body ? JSON.stringify(item.body) : undefined,
       });
-      if (!resp.ok) {
-        remaining.push(item);
-      } else {
+      if (resp.ok) {
         flushed++;
+        done.add(JSON.stringify(item));
+      } else if ([400, 413, 422].includes(resp.status)) {
+        done.add(JSON.stringify(item)); // the app will never accept this one
       }
     } catch {
-      remaining.push(item);
-      break;
+      break; // the app is closed: keep this item and everything after it
     }
   }
 
+  // Read the queue again: chats may have been added while the requests were running
+  const remaining = (await getQueue()).filter((item) => !done.has(JSON.stringify(item)));
   await setQueue(remaining);
   return { flushed, remaining: remaining.length };
+}
+
+// The only app routes the script inside ChatGPT, Claude and Gemini pages needs. If such a page is
+// ever compromised, it still cannot read notes, delete anything or change settings through us.
+const CONTENT_SCRIPT_ROUTES = new Set([
+  'GET /api/health',
+  'GET /api/projects',
+  'GET /api/context-pack',
+  'GET /api/sync/known-ids',
+  'POST /api/ingest/chat',
+  'POST /api/ingest/batch',
+  'POST /api/ingest/document',
+  'POST /api/memory/match-prompt',
+  'POST /api/memory/auto-update',
+]);
+
+function isAllowedApiCall(msg, sender) {
+  const fromExtensionPage = Boolean(sender && sender.url && sender.url.startsWith(chrome.runtime.getURL('')));
+  if (fromExtensionPage) return true;
+  try {
+    const url = new URL(String(msg.path || '/api/health'), BRAIN_BASES[0]);
+    return url.origin === BRAIN_BASES[0]
+      && CONTENT_SCRIPT_ROUTES.has(`${String(msg.method || 'GET').toUpperCase()} ${url.pathname}`);
+  } catch {
+    return false;
+  }
 }
 
 async function callBrainApi(msg) {
@@ -435,10 +473,14 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message) return false;
 
   if (message.type === 'BRAIN_API') {
+    if (!isAllowedApiCall(message, sender)) {
+      sendResponse({ ok: false, status: 403, error: 'Bu işleme sayfa içinden izin verilmiyor' });
+      return false;
+    }
     callBrainApi(message).then(sendResponse);
     return true;
   }

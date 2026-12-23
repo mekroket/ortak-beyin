@@ -102,7 +102,7 @@ function normalizeBaseUrl(url) {
 const INPUT_COST_PER_MILLION = 0.27;
 const OUTPUT_COST_PER_MILLION = 1.10;
 
-const PROVIDER_WORD_RE = /\bdeep[\s_-]*seek(?:\s*[-a-z0-9.]*)?\b/gi;
+const PROVIDER_WORD_RE = /\bdeep[\s_-]*seek(?:-[a-z0-9.]+)*\b/gi;
 
 function sanitizeBrandText(text) {
   return String(text || '').replace(PROVIDER_WORD_RE, 'OmniBase Asistan');
@@ -144,6 +144,15 @@ function buildSystemPrompt(conversationContextText) {
   ].join('\n');
 }
 
+/** A stored key belongs to the service it was entered for; it is never sent to another host. */
+function isSameHost(urlA, urlB) {
+  try {
+    return new URL(urlA).origin === new URL(urlB).origin;
+  } catch {
+    return false;
+  }
+}
+
 class AssistantChatService {
   /**
    * @param {import('./brain').BrainEngine} brain
@@ -178,7 +187,8 @@ class AssistantChatService {
       : (existing.provider && Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, existing.provider) ? existing.provider : 'openai');
     const preset = PROVIDER_PRESETS[providerId];
 
-    const rawBaseUrl = input.baseUrl !== undefined ? String(input.baseUrl).trim() : (existing.baseUrl || preset.baseUrl);
+    const keptBaseUrl = providerId === existing.provider ? existing.baseUrl : '';
+    const rawBaseUrl = input.baseUrl !== undefined ? String(input.baseUrl).trim() : (keptBaseUrl || preset.baseUrl);
     const baseUrl = normalizeBaseUrl(rawBaseUrl || preset.baseUrl);
     if (!baseUrl) {
       throw new Error('API Base URL boş bırakılamaz.');
@@ -189,7 +199,7 @@ class AssistantChatService {
       throw new Error('Model adı boş bırakılamaz.');
     }
 
-    let apiKey = String(existing.apiKey || '').trim();
+    let apiKey = isSameHost(existing.baseUrl, baseUrl) ? String(existing.apiKey || '').trim() : '';
     if (input.clearApiKey === true) {
       apiKey = '';
     } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
@@ -265,9 +275,11 @@ class AssistantChatService {
         ? overrideInput.provider
         : ((local && local.provider) || 'openai');
       const preset = PROVIDER_PRESETS[providerId];
-      const baseUrl = normalizeBaseUrl(overrideInput.baseUrl || (local && local.baseUrl) || preset.baseUrl);
+      const keptBaseUrl = local && local.provider === providerId ? local.baseUrl : '';
+      const baseUrl = normalizeBaseUrl(overrideInput.baseUrl || keptBaseUrl || preset.baseUrl);
       const model = String(overrideInput.model || (local && local.model) || preset.defaultModel).trim();
-      const apiKey = String(overrideInput.apiKey || (local && local.apiKey) || '').trim();
+      const storedKey = local && isSameHost(local.baseUrl, baseUrl) ? local.apiKey : '';
+      const apiKey = String(overrideInput.apiKey || storedKey || '').trim();
       const configured = Boolean(baseUrl && model && (apiKey || !preset.requiresKey));
       return {
         configured,

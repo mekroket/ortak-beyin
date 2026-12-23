@@ -185,7 +185,7 @@ test('UI 5. Extension manifest, icons, popup DOM IDs, and Trusted Types safety (
   assert.equal(isOriginAllowed('chrome-extension://abcdefghijklmnop'), true);
   assert.equal(isOriginAllowed('extension://abcdefghijklmnop'), true);
   assert.equal(isOriginAllowed('ms-browser-extension://abcdefghijklmnop'), true);
-  assert.equal(isOriginAllowed('https://gemini.google.com'), true);
+  assert.equal(isOriginAllowed('https://gemini.google.com'), false);
   assert.equal(isOriginAllowed('https://evil.example.com'), false);
 });
 

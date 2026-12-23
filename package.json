@@ -11,7 +11,7 @@
     "setup:plugins": "node --no-warnings desktop/setup-plugins.js",
     "build:downloads": "node --no-warnings scripts/build-downloads.js",
     "build:extension": "node --no-warnings scripts/build-extension.js",
-    "test": "node --no-warnings --test tests/brain.test.js tests/ui.test.js"
+    "test": "node --no-warnings --test tests/brain.test.js tests/ui.test.js tests/security.test.js tests/php-api.test.js"
   },
   "optionalDependencies": {
     "mysql2": "^3.11.5"

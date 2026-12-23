@@ -12,7 +12,8 @@ declare(strict_types=1);
  *  - Server-side revocable sessions in MySQL (ob_sessions, SHA-256 hashed 256-bit token)
  *  - HttpOnly + Secure + SameSite=Lax cookie (Lax required for Google OAuth redirect return)
  *  - Per-session CSRF token validation (X-CSRF-Token) + Same-Origin check on mutating requests
- *  - IP-based brute-force rate limiting & 15-minute lockout (ob_auth_attempts)
+ *  - IP-based brute-force rate limiting & 15-minute lockout (ob_auth_attempts), also for new accounts
+ *  - Linking Google to an unverified e-mail account revokes the old password, token and sessions
  */
 
 header_remove('X-Powered-By');
@@ -81,6 +82,7 @@ $pairCtxCookie = 'omnibase_pair_ctx';
 $sessionTtl = 60 * 60 * 24 * 14; // 14 days
 $maxAttempts = 5;
 $lockoutSeconds = 15 * 60; // 15 minutes
+$maxRegistrations = 10; // attempts per IP within the same window
 
 $route = trim((string) ($_GET['route'] ?? 'health'), '/');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -329,6 +331,15 @@ function ensureSchema(PDO $pdo, array $config): void
             INDEX idx_ob_cc_user (user_id, project_slug)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
 
+        // What was deleted and when, so a device that has not heard of it yet cannot bring it back
+        "CREATE TABLE IF NOT EXISTS ob_deletions (
+            user_id VARCHAR(64) NOT NULL,
+            kind VARCHAR(32) NOT NULL,
+            item_id VARCHAR(512) NOT NULL,
+            deleted_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (user_id, kind, item_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
         "CREATE TABLE IF NOT EXISTS ob_sync_meta (
             meta_key VARCHAR(191) NOT NULL PRIMARY KEY,
             meta_value TEXT NOT NULL,
@@ -402,6 +413,52 @@ function ensureSchema(PDO $pdo, array $config): void
              VALUES ('owner', ?, ?, ?, ?, 'owner', ?, ?)"
         )->execute([$ownerEmail, $ownerName, $pwHash !== '' ? $pwHash : null, $ownerSyncToken, $nowIso, $nowIso]);
     }
+}
+
+/** ISO time to seconds with fractions; 0 when it cannot be read. */
+function isoToSeconds(string $value): float
+{
+    if (trim($value) === '') return 0.0;
+    try {
+        return (float) (new DateTimeImmutable($value))->format('U.u');
+    } catch (Throwable $e) {
+        return 0.0;
+    }
+}
+
+function rememberDeletion(PDO $pdo, string $userId, string $kind, string $itemId, string $deletedAt): void
+{
+    $pdo->prepare(
+        'INSERT INTO ob_deletions (user_id, kind, item_id, deleted_at) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE deleted_at = GREATEST(deleted_at, VALUES(deleted_at))'
+    )->execute([$userId, $kind, $itemId, $deletedAt]);
+}
+
+function forgetDeletion(PDO $pdo, string $userId, string $kind, string $itemId): void
+{
+    $pdo->prepare('DELETE FROM ob_deletions WHERE user_id = ? AND kind = ? AND item_id = ?')
+        ->execute([$userId, $kind, $itemId]);
+}
+
+/** Row id in the shared tables: every account but the owner's is prefixed, so accounts cannot collide. */
+function scopedId(string $userId, string $rawId): string
+{
+    $clean = (string) preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', $rawId);
+    return $userId === 'owner' ? $clean : ($userId . ':' . $clean);
+}
+
+/** Keeps the first row for each id once the account prefix is ignored (newest first in all callers). */
+function uniqueByCleanId(array $rows): array
+{
+    $seen = [];
+    $out = [];
+    foreach ($rows as $row) {
+        $clean = (string) preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $row['id']);
+        if (isset($seen[$clean])) continue;
+        $seen[$clean] = true;
+        $out[] = $row;
+    }
+    return $out;
 }
 
 function logAudit(PDO $pdo, string $userId, string $eventType, string $detail = ''): void
@@ -689,14 +746,30 @@ try {
             redirectTo($baseUrl . '/?auth_error=' . urlencode('Doğrulanmış Google e-posta hesabı alınamadı'));
         }
 
-        // Find by google_sub or verified email, or create brand-new isolated user account
-        $stmt = $pdo->prepare('SELECT id FROM ob_users WHERE google_sub = ? OR email = ? LIMIT 1');
-        $stmt->execute([$googleSub, $email]);
+        // Find by Google account id, then by verified email, or create a brand-new isolated user account
+        $stmt = $pdo->prepare('SELECT id, google_sub FROM ob_users WHERE google_sub = ? LIMIT 1');
+        $stmt->execute([$googleSub]);
         $existing = $stmt->fetch();
+        if (!$existing) {
+            $stmt = $pdo->prepare('SELECT id, google_sub FROM ob_users WHERE email = ? LIMIT 1');
+            $stmt->execute([$email]);
+            $existing = $stmt->fetch();
+            if ($existing && !empty($existing['google_sub'])) {
+                redirectTo($baseUrl . '/?auth_error=' . urlencode('Bu e-posta başka bir Google hesabına bağlı'));
+            }
+        }
         $nowIso = gmdate('Y-m-d\TH:i:s\Z');
 
         if ($existing) {
             $userId = (string) $existing['id'];
+            if (empty($existing['google_sub']) && $userId !== 'owner') {
+                // Sign-up does not verify e-mail addresses, so someone else may have opened this account
+                // first. Google has now proven who owns the address: lock out every earlier credential.
+                $pdo->prepare('UPDATE ob_users SET password_hash = NULL, sync_token = ? WHERE id = ?')
+                    ->execute(['ob_sync_' . bin2hex(random_bytes(20)), $userId]);
+                $pdo->prepare('DELETE FROM ob_sessions WHERE user_id = ?')->execute([$userId]);
+                logAudit($pdo, $userId, 'google_linked', 'Google bağlandı; eski şifre, sync token ve oturumlar iptal edildi');
+            }
             $pdo->prepare('UPDATE ob_users SET google_sub = ?, name = ?, avatar_url = ?, updated_at = ? WHERE id = ?')
                 ->execute([$googleSub, $name, $avatar ?: null, $nowIso, $userId]);
         } else {
@@ -742,6 +815,21 @@ try {
     // EMAIL + PASSWORD REGISTER & LOGIN (Rate-Limited)
     // -------------------------------------------------------------------------
     if ($route === 'auth/register' && $method === 'POST') {
+        $now = time();
+        $regHash = hashSecret('register:' . getClientIp(), $config);
+        $pdo->prepare(
+            'INSERT INTO ob_auth_attempts (ip_hash, fail_count, first_fail_at, locked_until) VALUES (?, 1, ?, 0)
+             ON DUPLICATE KEY UPDATE
+               fail_count = IF(first_fail_at < ?, 1, fail_count + 1),
+               first_fail_at = IF(first_fail_at < ?, VALUES(first_fail_at), first_fail_at)'
+        )->execute([$regHash, $now, $now - $lockoutSeconds, $now - $lockoutSeconds]);
+        $regStmt = $pdo->prepare('SELECT fail_count FROM ob_auth_attempts WHERE ip_hash = ?');
+        $regStmt->execute([$regHash]);
+        if ((int) $regStmt->fetchColumn() > $maxRegistrations) {
+            header('Retry-After: ' . $lockoutSeconds);
+            sendJson(429, ['ok' => false, 'error' => 'Çok fazla kayıt denemesi. 15 dakika sonra tekrar deneyin.']);
+        }
+
         $body = readJsonBody();
         $name = trim((string) ($body['name'] ?? ''));
         $email = strtolower(trim((string) ($body['email'] ?? '')));
@@ -805,7 +893,10 @@ try {
             $user = $pdo->query("SELECT id, password_hash FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
         }
 
-        $pwOk = $user && !empty($user['password_hash']) && password_verify($pw, (string) $user['password_hash']);
+        // Always spend the time of one check, so the answer time does not tell which addresses have an account
+        $storedHash = $user && !empty($user['password_hash']) ? (string) $user['password_hash'] : '';
+        $verified = password_verify($pw, $storedHash !== '' ? $storedHash : '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG');
+        $pwOk = $storedHash !== '' && $verified;
         if (!$pwOk) {
             usleep(350000);
             $failCount = ($att && ($now - (int) $att['first_fail_at']) < $lockoutSeconds) ? ((int) $att['fail_count'] + 1) : 1;
@@ -961,10 +1052,50 @@ try {
         $rewrite = ($body['rewrite'] ?? false) === true;
         $newer = $rewrite ? '1' : 'VALUES(updated_at) >= updated_at';
         $kept = ['ob_notes' => [], 'ob_facts' => [], 'ob_conversations' => [], 'ob_code_decisions' => [], 'ob_code_checkpoints' => []];
-        $counts = ['projects' => 0, 'notes' => 0, 'facts' => 0, 'conversations' => 0, 'codeDecisions' => 0, 'codeCheckpoints' => 0];
+        $counts = ['projects' => 0, 'notes' => 0, 'facts' => 0, 'conversations' => 0, 'codeDecisions' => 0, 'codeCheckpoints' => 0, 'deleted' => 0];
 
         $pdo->beginTransaction();
         try {
+            // Deletions first. A copy that was changed after the deletion wins and stays.
+            $deletionTables = [
+                'note' => ['ob_notes', 'rel_path', 'updated_at'],
+                'fact' => ['ob_facts', 'id', 'updated_at'],
+                'codeDecision' => ['ob_code_decisions', 'id', 'updated_at'],
+                'codeCheckpoint' => ['ob_code_checkpoints', 'id', 'created_at'],
+            ];
+            foreach (($body['deletions'] ?? []) as $d) {
+                $kind = (string) ($d['kind'] ?? '');
+                $rawId = (string) ($d['id'] ?? '');
+                $deletedAt = min(isoToSeconds((string) ($d['deleted_at'] ?? '')), microtime(true));
+                if (!isset($deletionTables[$kind]) || $rawId === '' || strlen($rawId) > 512 || $deletedAt <= 0) continue;
+                [$table, $keyCol, $timeCol] = $deletionTables[$kind];
+                $itemId = $kind === 'note' ? normalizeRelPath($rawId) : scopedId($userId, $rawId);
+                $rowStmt = $pdo->prepare("SELECT $timeCol FROM $table WHERE user_id = ? AND $keyCol = ?");
+                $rowStmt->execute([$userId, $itemId]);
+                $rowUpdatedAt = $rowStmt->fetchColumn();
+                if ($rowUpdatedAt !== false) {
+                    if (isoToSeconds((string) $rowUpdatedAt) > $deletedAt) continue;
+                    $pdo->prepare("DELETE FROM $table WHERE user_id = ? AND $keyCol = ?")->execute([$userId, $itemId]);
+                    $counts['deleted']++;
+                }
+                $deletedIso = DateTimeImmutable::createFromFormat('U.u', sprintf('%.6F', $deletedAt))->format('Y-m-d\TH:i:s.v\Z');
+                rememberDeletion($pdo, $userId, $kind, $itemId, $deletedIso);
+            }
+            $delStmt = $pdo->prepare('SELECT kind, item_id, deleted_at FROM ob_deletions WHERE user_id = ?');
+            $delStmt->execute([$userId]);
+            $deletedItems = [];
+            foreach ($delStmt->fetchAll() as $row) {
+                $deletedItems[$row['kind'] . ':' . $row['item_id']] = isoToSeconds((string) $row['deleted_at']);
+            }
+            // True when this version is older than its deletion; a newer version cancels the deletion.
+            $isDeleted = function (string $kind, string $itemId, string $updatedAt) use ($pdo, $userId, $deletedItems): bool {
+                $key = $kind . ':' . $itemId;
+                if (!isset($deletedItems[$key])) return false;
+                if (isoToSeconds($updatedAt) <= $deletedItems[$key]) return true;
+                forgetDeletion($pdo, $userId, $kind, $itemId);
+                return false;
+            };
+
             $stmtProj = $pdo->prepare(
                 "INSERT INTO ob_projects (user_id, slug, name, description, keywords_json, status, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -999,6 +1130,7 @@ try {
                 $relPath = (string) ($n['rel_path'] ?? $n['path'] ?? '');
                 if ($relPath === '') continue;
                 $relPath = normalizeRelPath($relPath);
+                if ($isDeleted('note', $relPath, (string) ($n['updated_at'] ?? $nowIso))) continue;
                 $kept['ob_notes'][$relPath] = true;
                 $content = (string) ($n['content'] ?? '');
                 $stmtNote->execute([
@@ -1023,8 +1155,8 @@ try {
             );
             foreach (($body['facts'] ?? []) as $f) {
                 if (empty($f['id']) || empty($f['fact_key'])) continue;
-                $cleanFid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $f['id']);
-                $fid = $userId === 'owner' ? $cleanFid : ($userId . ':' . $cleanFid);
+                $fid = scopedId($userId, (string) $f['id']);
+                if ($isDeleted('fact', $fid, (string) ($f['updated_at'] ?? $nowIso))) continue;
                 $kept['ob_facts'][$fid] = true;
                 $stmtFact->execute([
                     $fid, $userId, (string) ($f['category'] ?? 'genel'), (string) $f['fact_key'],
@@ -1039,16 +1171,15 @@ try {
                 "INSERT INTO ob_conversations (id, user_id, external_id, source_ai, title, project_slug, summary, messages_json, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   title = IF(user_id = VALUES(user_id), VALUES(title), title),
-                   project_slug = IF(user_id = VALUES(user_id), VALUES(project_slug), project_slug),
-                   summary = IF(user_id = VALUES(user_id), VALUES(summary), summary),
-                   messages_json = IF(user_id = VALUES(user_id), VALUES(messages_json), messages_json),
+                   title = IF(user_id = VALUES(user_id) AND $newer, VALUES(title), title),
+                   project_slug = IF(user_id = VALUES(user_id) AND $newer, VALUES(project_slug), project_slug),
+                   summary = IF(user_id = VALUES(user_id) AND $newer, VALUES(summary), summary),
+                   messages_json = IF(user_id = VALUES(user_id) AND $newer, VALUES(messages_json), messages_json),
                    updated_at = IF(user_id = VALUES(user_id), GREATEST(updated_at, VALUES(updated_at)), updated_at)"
             );
             foreach (($body['conversations'] ?? []) as $c) {
                 if (empty($c['id'])) continue;
-                $cleanCid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $c['id']);
-                $cid = $userId === 'owner' ? $cleanCid : ($userId . ':' . $cleanCid);
+                $cid = scopedId($userId, (string) $c['id']);
                 $kept['ob_conversations'][$cid] = true;
                 $msgs = is_array($c['messages'] ?? null) ? json_encode($c['messages'], JSON_UNESCAPED_UNICODE) : (string) ($c['messages_json'] ?? '[]');
                 $stmtConv->execute([
@@ -1065,15 +1196,16 @@ try {
                 "INSERT INTO ob_code_decisions (id, user_id, project_slug, kind, title, rationale, files_json, source_tool, status, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                   title = IF(user_id = VALUES(user_id), VALUES(title), title),
-                   rationale = IF(user_id = VALUES(user_id), VALUES(rationale), rationale),
-                   status = IF(user_id = VALUES(user_id), VALUES(status), status),
+                   title = IF(user_id = VALUES(user_id) AND $newer, VALUES(title), title),
+                   rationale = IF(user_id = VALUES(user_id) AND $newer, VALUES(rationale), rationale),
+                   files_json = IF(user_id = VALUES(user_id) AND $newer, VALUES(files_json), files_json),
+                   status = IF(user_id = VALUES(user_id) AND $newer, VALUES(status), status),
                    updated_at = IF(user_id = VALUES(user_id), GREATEST(updated_at, VALUES(updated_at)), updated_at)"
             );
             foreach (($body['codeDecisions'] ?? []) as $d) {
                 if (empty($d['id']) || empty($d['project_slug'])) continue;
-                $cleanDid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $d['id']);
-                $did = $userId === 'owner' ? $cleanDid : ($userId . ':' . $cleanDid);
+                $did = scopedId($userId, (string) $d['id']);
+                if ($isDeleted('codeDecision', $did, (string) ($d['updated_at'] ?? $nowIso))) continue;
                 $kept['ob_code_decisions'][$did] = true;
                 $stmtDec->execute([
                     $did, $userId, (string) $d['project_slug'], (string) ($d['kind'] ?? 'karar'),
@@ -1096,8 +1228,8 @@ try {
             );
             foreach (($body['codeCheckpoints'] ?? []) as $cp) {
                 if (empty($cp['id']) || empty($cp['project_slug'])) continue;
-                $cleanCpid = preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', (string) $cp['id']);
-                $cpid = $userId === 'owner' ? $cleanCpid : ($userId . ':' . $cleanCpid);
+                $cpid = scopedId($userId, (string) $cp['id']);
+                if ($isDeleted('codeCheckpoint', $cpid, (string) ($cp['created_at'] ?? $nowIso))) continue;
                 $kept['ob_code_checkpoints'][$cpid] = true;
                 $stmtCp->execute([
                     $cpid, $userId, (string) $cp['project_slug'], (string) ($cp['summary'] ?? ''),
@@ -1205,9 +1337,17 @@ try {
         $mStmt = $pdo->prepare('SELECT meta_value FROM ob_sync_meta WHERE meta_key = ?');
         $mStmt->execute([$syncMetaKey]);
         $metaRow = $mStmt->fetch();
+        $xStmt = $pdo->prepare('SELECT kind, item_id, deleted_at FROM ob_deletions WHERE user_id = ?');
+        $xStmt->execute([$userId]);
+        $deletions = array_map(function ($d) {
+            $id = (string) $d['item_id'];
+            if ($d['kind'] !== 'note') $id = (string) preg_replace('/^(?:usr_[a-f0-9]+:)+/i', '', $id);
+            return ['kind' => $d['kind'], 'id' => $id, 'deleted_at' => $d['deleted_at']];
+        }, $xStmt->fetchAll());
 
         sendJson(200, [
             'ok' => true,
+            'deletions' => $deletions,
             'e2e' => $loadE2eMeta(),
             'lastSyncAt' => $metaRow ? $metaRow['meta_value'] : null,
             'projects' => $pStmt->fetchAll(),
@@ -1251,8 +1391,8 @@ try {
             'lastSyncAt' => $metaRow ? $metaRow['meta_value'] : null,
             'projects' => $pStmt->fetchAll(),
             'notes' => $nStmt->fetchAll(),
-            'facts' => $fStmt->fetchAll(),
-            'conversations' => $cStmt->fetchAll(),
+            'facts' => uniqueByCleanId($fStmt->fetchAll()),
+            'conversations' => uniqueByCleanId($cStmt->fetchAll()),
             'codeDecisions' => $dStmt->fetchAll(),
             'codeCheckpoints' => $cpStmt->fetchAll(),
         ]);
@@ -1283,6 +1423,17 @@ try {
         if ($loadE2eMeta() !== null && (!$isEncryptedValue($content) || !$isEncryptedValue($title))) {
             sendJson(409, ['ok' => false, 'error' => 'Kasa şifreli; not şifrelenmeden kaydedilemez. Sayfayı yenileyip kilidi aç.', 'code' => 'e2e-locked']);
         }
+        // A new note never replaces another one that happens to have the same file name
+        if ($rawPath === '' || ($body['is_new'] ?? false) === true) {
+            $taken = $pdo->prepare('SELECT 1 FROM ob_notes WHERE user_id = ? AND rel_path = ?');
+            $base = (string) preg_replace('/\.md$/i', '', $relPath);
+            for ($i = 2; $i < 1000; $i++) {
+                $taken->execute([$userId, $relPath]);
+                if (!$taken->fetchColumn()) break;
+                $relPath = $base . '-' . $i . '.md';
+            }
+        }
+        forgetDeletion($pdo, $userId, 'note', $relPath);
         $hash = hash('sha256', $content);
         $pdo->prepare(
             "INSERT INTO ob_notes (user_id, rel_path, title, project_slug, content, updated_at, content_hash)
@@ -1297,6 +1448,7 @@ try {
     if ($route === 'note' && $method === 'DELETE') {
         $relPath = normalizeRelPath((string) ($_GET['path'] ?? ''));
         $pdo->prepare('DELETE FROM ob_notes WHERE user_id = ? AND rel_path = ?')->execute([$userId, $relPath]);
+        rememberDeletion($pdo, $userId, 'note', $relPath, $nowIso);
         sendJson(200, ['ok' => true]);
     }
 
@@ -1310,7 +1462,7 @@ try {
         $category = trim((string) ($body['category'] ?? 'genel')) ?: 'genel';
         $projectSlug = trim((string) ($body['project_slug'] ?? ''));
         $factKey = trim((string) ($body['fact_key'] ?? '')) ?: ('web-' . substr(hash('sha256', $value . $nowIso), 0, 12));
-        $id = 'fact_web_' . bin2hex(random_bytes(8));
+        $id = scopedId($userId, 'fact_web_' . bin2hex(random_bytes(8)));
         $pdo->prepare(
             "INSERT INTO ob_facts (id, user_id, category, fact_key, value, project_slug, source_ai, confidence, status, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, 'manual', 0.95, 'active', ?, ?)"

@@ -289,7 +289,7 @@ test('4. HTTP API server: search, graph, backlinks/unlinked mentions, context pa
     const chatgptRes = await fetch(`${base}/api/health`, {
       headers: { Origin: 'https://chatgpt.com' },
     });
-    assert.equal(chatgptRes.status, 200);
+    assert.equal(chatgptRes.status, 403); // the extension calls from its own background page
 
     const extRes = await fetch(`${base}/api/health`, {
       headers: { Origin: 'chrome-extension://abcdefghijklmnop' },

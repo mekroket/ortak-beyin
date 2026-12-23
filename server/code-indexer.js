@@ -66,6 +66,16 @@ const IGNORED_FILES = new Set([
   'Thumbs.db',
 ]);
 
+// Files that usually hold passwords or keys: never indexed and never handed to an AI tool.
+const SECRET_FILE_RE = /^(?:\.env(?:\..+)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|\.htpasswd|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk))$/i;
+const SECRET_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
+
+function isSecretPath(relPath) {
+  const parts = String(relPath || '').split('/');
+  const base = parts[parts.length - 1];
+  return parts.includes('.git') || (SECRET_FILE_RE.test(base) && !SECRET_TEMPLATE_RE.test(base));
+}
+
 const EXT_LANG = {
   '.js': 'javascript',
   '.mjs': 'javascript',
@@ -400,7 +410,7 @@ function scanCodeRepository(rootPath, existingHashes = new Map()) {
       }
 
       if (!ent.isFile()) continue;
-      if (IGNORED_FILES.has(name) || /\.min\.(js|css)$/i.test(name) || /\.map$/i.test(name)) {
+      if (isSecretPath(rel) || gitignore.dirNames.has(name) || IGNORED_FILES.has(name) || /\.min\.(js|css)$/i.test(name) || /\.map$/i.test(name)) {
         skippedCount++;
         continue;
       }
@@ -482,6 +492,18 @@ function readCodeFileSlice(rootPath, relPath, startLine = 1, endLine = 60) {
   }
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
     throw new Error(`Dosya bulunamadı: ${relPath}`);
+  }
+  // Follow links before deciding: a link inside the project may point outside it or at a secret
+  const realRoot = fs.realpathSync(resolvedRoot);
+  const realRel = path.relative(realRoot, fs.realpathSync(target)).replace(/\\/g, '/');
+  if (realRel === '..' || realRel.startsWith('../') || path.isAbsolute(realRel)) {
+    throw new Error('Proje klasörü dışındaki dosyalara erişilemez.');
+  }
+  const gitignore = parseRootGitignore(resolvedRoot);
+  const targetRel = path.relative(resolvedRoot, target).replace(/\\/g, '/');
+  if ([targetRel, realRel].some((rel) => isSecretPath(rel)
+    || gitignore.dirNames.has(path.posix.basename(rel)) || gitignore.relPrefixes.includes(rel.toLowerCase()))) {
+    throw new Error('Bu dosya gizli bilgi içerebilir (.env, anahtar veya .gitignore kaydı); okunmadı.');
   }
   const content = fs.readFileSync(target, 'utf8').replace(/\r\n/g, '\n');
   const lines = content.split('\n');

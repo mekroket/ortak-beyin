@@ -10,7 +10,7 @@ OmniBase hibrit bir mimariyle çalışır:
 
 ## 1. omnibase.com.tr Hosting Kurulumu — GitHub'tan Otomatik Güncelleme (cPanel Git)
 
-Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yüklemeden tek tıkla GitHub'tan yayın alabilirsiniz (yalnızca `hosting-php/` dosyalarını `public_html/` içine kopyalar, şifrelerin olduğu `config.php` dosyasına dokunmaz):
+Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yüklemeden tek tıkla GitHub'tan yayın alabilirsiniz (yalnızca `hosting-php/` dosyalarını `~/omnibase.com.tr/` içine kopyalar, şifrelerin olduğu `config.php` dosyasına dokunmaz):
 
 1. **cPanel → Git™ Version Control → Create:**
    - **Clone a Repository:** Açık
@@ -21,9 +21,9 @@ Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yükle
 2. **İlk Yayın (Deploy):**
    - Oluşturduğun repo satırında **Manage → Pull or Deploy** sekmesine gir.
    - **Update from Remote** ardından **Deploy HEAD Commit** butonuna bas.
-   - `.cpanel.yml` tüm `hosting-php/` dosyalarını (`.htaccess`, `api.php`, PWA ve ikonlar dahil) otomatik olarak `public_html/` klasörüne kopyalar.
+   - `.cpanel.yml` tüm `hosting-php/` dosyalarını (`.htaccess`, `api.php`, PWA ve ikonlar dahil) otomatik olarak `~/omnibase.com.tr/` klasörüne kopyalar.
 3. **Sadece 1 Kerelik `config.php` Yüklemesi:**
-   - Güvenlik nedeniyle GitHub'da şifre bulunmaz. Bilgisayarındaki **`hosting-php/config.php`** dosyasını yalnızca bir kez cPanel Dosya Yöneticisi ile `public_html/config.php` konumuna yükle.
+   - Güvenlik nedeniyle GitHub'da şifre bulunmaz. Bilgisayarındaki **`hosting-php/config.php`** dosyasını yalnızca bir kez cPanel Dosya Yöneticisi ile `~/omnibase.com.tr/config.php` konumuna yükle.
    - Sonraki tüm güncellemelerde sadece **Update from Remote → Deploy HEAD Commit** demen yeterli; `config.php` hiç silinmez veya üzerine yazılmaz!
 4. **Bağlantıyı Doğrula:**
    - Tarayıcıdan `https://omnibase.com.tr/api.php?route=health` adresini aç.

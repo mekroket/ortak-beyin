@@ -22,6 +22,25 @@ function buildOmnibaseMcpServerEntry({ rootDir = ROOT, port = process.env.OMNIBA
 }
 
 /**
+ * Reads a JSON settings file that is about to be rewritten. If it cannot be parsed (a typo, or
+ * comments in it), the original is kept next to it as a .bak file so nothing the user wrote is lost.
+ * @param {string} filePath
+ * @returns {Record<string, any>}
+ */
+function readJsonConfig(filePath) {
+  const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+  if (!raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // fall through to the backup
+  }
+  fs.copyFileSync(filePath, `${filePath}.${Date.now()}.bak`);
+  return {};
+}
+
+/**
  * Non-destructively registers/updates the `omnibase` MCP server in Antigravity's
  * global config (~/.gemini/config/mcp_config.json) while preserving all existing servers.
  * @param {{ rootDir?: string, port?: number|string, configPath?: string, nodePath?: string }} [options]
@@ -34,15 +53,7 @@ function registerAntigravityGlobalMcp({ rootDir = ROOT, port = process.env.OMNIB
 
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
-  let cfg = { mcpServers: {} };
-  if (fs.existsSync(targetPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
-      if (parsed && typeof parsed === 'object') cfg = parsed;
-    } catch {
-      cfg = { mcpServers: {} };
-    }
-  }
+  const cfg = fs.existsSync(targetPath) ? readJsonConfig(targetPath) : {};
   if (!cfg.mcpServers || typeof cfg.mcpServers !== 'object') {
     cfg.mcpServers = {};
   }
@@ -101,6 +112,7 @@ function syncLocalPluginConfigs({ rootDir = ROOT, onlyIfPlaceholder = false, syn
 
 module.exports = {
   buildOmnibaseMcpServerEntry,
+  readJsonConfig,
   registerAntigravityGlobalMcp,
   syncLocalPluginConfigs,
 };

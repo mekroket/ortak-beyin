@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
 const { execFile, spawn } = require('node:child_process');
@@ -45,23 +46,68 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-const ALLOWED_EXACT_ORIGINS = new Set([
-  'https://chatgpt.com',
-  'https://chat.openai.com',
-  'https://claude.ai',
-  'https://gemini.google.com',
-]);
+// Sent with every response. Scripts may only come from the app itself, and no other site may frame it.
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+};
+
+const AUTH_MAX_FAILURES = 10;
+const AUTH_LOCK_MS = 15 * 60 * 1000;
+
+function splitEnvList(value) {
+  return String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function hostNameOf(hostHeader) {
+  try {
+    return new URL(`http://${hostHeader}`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Stops DNS rebinding: a web page whose domain is re-pointed at 127.0.0.1 looks "same-origin"
+ * to the browser, but its Host header still carries that domain. Without a password only
+ * localhost, IP addresses and explicitly configured names are answered.
+ * @param {string|undefined} reqHost
+ * @param {boolean} authEnabled
+ */
+function isHostAllowed(reqHost, authEnabled) {
+  if (authEnabled) return true; // every data route needs a password or token anyway
+  const name = hostNameOf(reqHost);
+  if (!name) return false;
+  if (name === 'localhost' || name.endsWith('.localhost') || net.isIP(name)) return true;
+  if (splitEnvList(process.env.OMNIBASE_ALLOWED_HOSTS).some((h) => hostNameOf(h) === name)) return true;
+  return splitEnvList(process.env.OMNIBASE_ALLOWED_ORIGINS).some((o) => {
+    try { return new URL(o).hostname.toLowerCase() === name; } catch { return false; }
+  });
+}
 
 /**
  * Checks if an Origin header is trusted (localhost, 127.0.0.1, browser extension,
- * supported AI web app, same-host deployed domain, or OMNIBASE_ALLOWED_ORIGINS).
+ * same-host deployed domain, or OMNIBASE_ALLOWED_ORIGINS). The AI web apps are not on the
+ * list: the browser extension talks to this server from its own background page.
  * @param {string|undefined} origin
  * @param {string|undefined} [reqHost]
  * @returns {boolean}
  */
 function isOriginAllowed(origin, reqHost) {
   if (!origin) return true; // Same-origin, curl, CLI, or MCP
-  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
   if (/^(chrome-extension|moz-extension|extension|ms-browser-extension):\/\/[a-z0-9_-]+$/i.test(origin)) return true;
 
@@ -74,13 +120,7 @@ function isOriginAllowed(origin, reqHost) {
     }
   }
 
-  const extra = String(process.env.OMNIBASE_ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (extra.includes(origin)) return true;
-
-  return false;
+  return splitEnvList(process.env.OMNIBASE_ALLOWED_ORIGINS).includes(origin);
 }
 
 function setCorsHeaders(res, origin, reqHost) {
@@ -104,6 +144,12 @@ function sendJson(res, statusCode, payload, origin, extraHeaders = null, reqHost
   res.end(JSON.stringify(payload));
 }
 
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
 function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -111,8 +157,9 @@ function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
     req.on('data', (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error('İstek boyutu sınırı aşıldı (64 MB)'));
-        req.destroy();
+        chunks.length = 0;
+        reject(httpError(413, 'İstek boyutu sınırı aşıldı (64 MB)'));
+        req.pause();
         return;
       }
       chunks.push(chunk);
@@ -125,12 +172,53 @@ function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
 async function readJsonBody(req) {
   const buf = await readRequestBody(req);
   if (buf.length === 0) return {};
-  return JSON.parse(buf.toString('utf8'));
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw httpError(400, 'Geçersiz JSON gövdesi');
+  }
+  if (parsed === null || typeof parsed !== 'object') throw httpError(400, 'Geçersiz JSON gövdesi');
+  return parsed;
 }
 
 function isLocalhostRequest(req) {
   const ip = String((req && req.socket && req.socket.remoteAddress) || '');
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+/** The address failed sign-ins are counted against; behind a local reverse proxy, the one the proxy saw. */
+function getClientAddress(req) {
+  const forwarded = splitEnvList(req.headers['x-forwarded-for']);
+  if ((isLocalhostRequest(req) || !req.socket.remoteAddress) && forwarded.length) return forwarded[forwarded.length - 1];
+  return String(req.socket.remoteAddress || 'local');
+}
+
+/** Counts failed passwords/tokens per address and locks that address for a while after too many. */
+function createAuthThrottle() {
+  const failures = new Map(); // address -> { count, resetAt }
+  const current = (key) => {
+    const rec = failures.get(key);
+    if (rec && rec.resetAt <= Date.now()) {
+      failures.delete(key);
+      return null;
+    }
+    return rec || null;
+  };
+  return {
+    retryAfterSeconds(key) {
+      const rec = current(key);
+      return rec && rec.count >= AUTH_MAX_FAILURES ? Math.ceil((rec.resetAt - Date.now()) / 1000) : 0;
+    },
+    fail(key) {
+      if (failures.size > 5000) failures.clear();
+      const rec = current(key) || { count: 0, resetAt: 0 };
+      rec.count += 1;
+      rec.resetAt = Date.now() + AUTH_LOCK_MS;
+      failures.set(key, rec);
+    },
+    clear(key) { failures.delete(key); },
+  };
 }
 
 /**
@@ -355,6 +443,7 @@ function createBrainServer(brain, options = {}) {
   const authConfig = options.authConfig || getAuthConfig(process.env);
   const assistantChat = options.assistantChat || new AssistantChatService(brain, { env: process.env });
   const updater = options.updater || new AppUpdater({ rootDir: brain.rootDir });
+  const authThrottle = createAuthThrottle();
   let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
 
   const onBrainChange = (evt) => {
@@ -372,6 +461,12 @@ function createBrainServer(brain, options = {}) {
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
     const reqHost = req.headers.host;
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    if (!isHostAllowed(reqHost, authConfig.enabled)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'İzin verilmeyen Host. Alan adıyla erişim için OMNIBASE_AUTH_PASSWORD veya OMNIBASE_ALLOWED_HOSTS ayarlayın.' }));
+      return;
+    }
     if (!isOriginAllowed(origin, reqHost)) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'İzin verilmeyen Origin' }));
@@ -385,8 +480,30 @@ function createBrainServer(brain, options = {}) {
       return;
     }
 
-    const url = new URL(req.url || '/', `http://${reqHost || '127.0.0.1:3847'}`);
-    const pathname = decodeURIComponent(url.pathname);
+    let url;
+    let pathname;
+    try {
+      url = new URL(req.url || '/', `http://${reqHost || '127.0.0.1:3847'}`);
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return sendJson(res, 400, { error: 'Geçersiz adres' }, origin, null, reqHost);
+    }
+
+    const isApiPath = pathname.startsWith('/api/') || pathname === '/mcp';
+    // Images, links and frames on other sites send no Origin header, so they are recognised by
+    // Sec-Fetch-*. The only page that may send the browser here is the cloud sign-in callback.
+    if (
+      isApiPath &&
+      pathname !== '/api/cloud-sync/oauth-callback' &&
+      ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] || '')) &&
+      ['no-cors', 'navigate'].includes(String(req.headers['sec-fetch-mode'] || ''))
+    ) {
+      return sendJson(res, 403, { error: 'Başka bir siteden gelen istek engellendi' }, origin, null, reqHost);
+    }
+    // Without a password the data is for this computer only, even when HOST opens the port to the network.
+    if (isApiPath && !authConfig.enabled && !isLocalhostRequest(req)) {
+      return sendJson(res, 403, { error: 'Ağdan erişim için önce OMNIBASE_AUTH_PASSWORD ayarlayın' }, origin, null, reqHost);
+    }
 
     try {
       // -----------------------------------------------------------------------
@@ -413,14 +530,21 @@ function createBrainServer(brain, options = {}) {
         if (!authConfig.enabled) {
           return sendJson(res, 200, { ok: true, authRequired: false }, origin, null, reqHost);
         }
+        const clientKey = getClientAddress(req);
+        const retryAfter = authThrottle.retryAfterSeconds(clientKey);
+        if (retryAfter) {
+          return sendJson(res, 429, { error: 'Çok fazla hatalı deneme. Daha sonra tekrar deneyin.' }, origin, { 'Retry-After': String(retryAfter) }, reqHost);
+        }
         const body = await readJsonBody(req);
         const candidate = String(body.password || body.token || '').trim();
         const valid =
           (authConfig.password && safeEqual(candidate, authConfig.password)) ||
           (authConfig.apiToken && safeEqual(candidate, authConfig.apiToken));
         if (!valid) {
+          authThrottle.fail(clientKey);
           return sendJson(res, 401, { error: 'Hatalı şifre veya erişim anahtarı' }, origin, null, reqHost);
         }
+        authThrottle.clear(clientKey);
         const token = createSessionToken(authConfig.secret);
         return sendJson(
           res,
@@ -444,8 +568,15 @@ function createBrainServer(brain, options = {}) {
       }
 
       // Auth Gate for all protected API and MCP routes when OMNIBASE_AUTH_PASSWORD/TOKEN is configured
-      if (authConfig.enabled && (pathname.startsWith('/api/') || pathname === '/mcp')) {
+      if (authConfig.enabled && isApiPath) {
+        const clientKey = getClientAddress(req);
+        const hasBearer = /^bearer\s/i.test(String(req.headers.authorization || ''));
+        const retryAfter = hasBearer ? authThrottle.retryAfterSeconds(clientKey) : 0;
+        if (retryAfter) {
+          return sendJson(res, 429, { error: 'Çok fazla hatalı deneme. Daha sonra tekrar deneyin.' }, origin, { 'Retry-After': String(retryAfter) }, reqHost);
+        }
         if (!isRequestAuthenticated(req, authConfig)) {
+          if (hasBearer) authThrottle.fail(clientKey);
           return sendJson(res, 401, { error: 'Oturum gerekli', authRequired: true }, origin, null, reqHost);
         }
       }
@@ -535,8 +666,8 @@ function createBrainServer(brain, options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/cloud-sync/pair-start') {
         const body = await readJsonBody(req);
-        const rawBase = String(body.cloudUrl || cloudSync.url || 'https://omnibase.com.tr/api.php').trim();
-        const apiUrl = rawBase.endsWith('api.php') ? rawBase : `${rawBase.replace(/\/+$/, '')}/api.php`;
+        const apiUrl = cloudSync._normalizeApiUrl(body.cloudUrl || cloudSync.url || 'https://omnibase.com.tr/api.php');
+        if (!apiUrl) return sendJson(res, 400, { error: 'Geçersiz bulut adresi' }, origin, null, reqHost);
         const nonce = crypto.randomBytes(16).toString('hex');
         const port = server.address() ? server.address().port : Number(process.env.PORT || 3847);
         pendingPair = {
@@ -625,12 +756,7 @@ function createBrainServer(brain, options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/app/shutdown') {
         sendJson(res, 200, { ok: true, message: 'Sunucu kapatılıyor' }, origin);
-        setTimeout(() => {
-          server.close(() => {
-            brain.stop();
-            process.exit(0);
-          });
-        }, 120);
+        setTimeout(() => stopAndExit(), 120);
         return;
       }
 
@@ -651,12 +777,7 @@ function createBrainServer(brain, options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/app/update-apply') {
         const result = await updater.applyUpdate({
-          onRestart: () => {
-            server.close(() => {
-              brain.stop();
-              process.exit(0);
-            });
-          },
+          onRestart: () => stopAndExit(),
         });
         return sendJson(res, 200, result, origin, null, reqHost);
       }
@@ -1797,7 +1918,7 @@ function createBrainServer(brain, options = {}) {
       if (req.method === 'GET' && !pathname.startsWith('/api/')) {
         const targetRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         const resolved = path.resolve(PUBLIC_DIR, targetRel);
-        if (!resolved.startsWith(PUBLIC_DIR)) {
+        if (!resolved.startsWith(PUBLIC_DIR + path.sep)) {
           res.writeHead(403);
           res.end('Forbidden');
           return;
@@ -1815,9 +1936,40 @@ function createBrainServer(brain, options = {}) {
 
       return sendJson(res, 404, { error: 'Endpoint bulunamadı' }, origin);
     } catch (err) {
-      return sendJson(res, 500, { error: err && err.message ? err.message : String(err) }, origin);
+      if (res.headersSent) {
+        res.destroy();
+        return undefined;
+      }
+      const statusCode = err && err.statusCode ? err.statusCode : 500;
+      // The rest of an oversized upload is not read, so the connection cannot be reused.
+      const headers = statusCode === 413 ? { Connection: 'close' } : null;
+      return sendJson(res, statusCode, { error: err && err.message ? err.message : String(err) }, origin, headers, reqHost);
     }
   });
+
+  /**
+   * Closes the server even while app windows are open: their live-update streams never end
+   * on their own, so a plain server.close() would wait for them forever.
+   * @returns {Promise<void>}
+   */
+  server.closeGracefully = () => new Promise((resolve) => {
+    server.close(() => resolve());
+    for (const c of sseClients) {
+      try { c.end(); } catch { /* ignore */ }
+    }
+    server.closeIdleConnections();
+    setTimeout(() => server.closeAllConnections(), 700).unref();
+  });
+
+  async function stopAndExit() {
+    await server.closeGracefully();
+    cloudSync.stop();
+    if (mysqlStore) {
+      try { await mysqlStore.stop(); } catch { /* ignore */ }
+    }
+    brain.stop();
+    process.exit(0);
+  }
 
   server.on('close', () => {
     brain.events.removeListener('change', onBrainChange);
@@ -1861,13 +2013,12 @@ function startServer() {
     console.log(`Veritabanı Modu: ${mysqlStore.mode}${cloudSync.isConfigured() ? ` | Bulut Yedek: ${cloudSync.url}` : ''}${authConfig.enabled ? ' | Oturum Koruması: AKTİF' : ''}`);
   });
 
-  const shutdown = () => {
-    server.close(async () => {
-      cloudSync.stop();
-      try { await mysqlStore.stop(); } catch { /* ignore */ }
-      brain.stop();
-      process.exit(0);
-    });
+  const shutdown = async () => {
+    await server.closeGracefully();
+    cloudSync.stop();
+    try { await mysqlStore.stop(); } catch { /* ignore */ }
+    brain.stop();
+    process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
@@ -1881,5 +2032,6 @@ if (require.main === module) {
 module.exports = {
   createBrainServer,
   isOriginAllowed,
+  isHostAllowed,
   startServer,
 };

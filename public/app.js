@@ -220,7 +220,7 @@
         const [targetPart, alias] = inner.split('|');
         const target = targetPart.split('#')[0].trim();
         const label = (alias || targetPart).trim();
-        return `<a class="wikilink" data-target="${escapeHtml(target)}">${escapeHtml(label)}</a>`;
+        return `<a class="wikilink" data-target="${target}">${label}</a>`; // already escaped above
       });
       s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, '$1<span class="tag-inline">#$2</span>');
       return s;
@@ -3462,14 +3462,19 @@
         return;
       }
       if (e.target.classList.contains('task-chk')) {
-        const lineIdx = Number(e.target.dataset.line);
+        const taskNo = Array.from(document.querySelectorAll('#md-preview .task-chk')).indexOf(e.target);
         const fmMatch = editor.value.match(/^---\n[\s\S]*?\n---(?:\n|$)/);
         const prefix = fmMatch ? fmMatch[0] : '';
-        const taskText = e.target.nextElementSibling?.textContent?.trim();
         const rawLines = editor.value.slice(prefix.length).split('\n');
-        let targetIdx = rawLines.findIndex((l) => /^\s*[-*]\s+\[[ xX]\]/.test(l) && taskText && l.includes(taskText));
-        if (targetIdx === -1 && rawLines[lineIdx] !== undefined) targetIdx = lineIdx;
-        if (targetIdx !== -1 && rawLines[targetIdx] !== undefined) {
+        // The n-th checkbox on screen is the n-th task line outside code blocks
+        let inCode = false;
+        const taskLines = [];
+        rawLines.forEach((l, idx) => {
+          if (l.trim().startsWith('```')) inCode = !inCode;
+          else if (!inCode && /^\s*[-*]\s+\[[ xX]\]\s+/.test(l)) taskLines.push(idx);
+        });
+        const targetIdx = taskNo >= 0 && taskLines[taskNo] !== undefined ? taskLines[taskNo] : -1;
+        if (targetIdx !== -1) {
           rawLines[targetIdx] = e.target.checked
             ? rawLines[targetIdx].replace(/\[ \]/, '[x]')
             : rawLines[targetIdx].replace(/\[[xX]\]/, '[ ]');

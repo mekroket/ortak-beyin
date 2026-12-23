@@ -8,6 +8,7 @@ const EventEmitter = require('node:events');
 const { DatabaseSync } = require('node:sqlite');
 const {
   buildOmnibaseMcpServerEntry,
+  readJsonConfig,
   registerAntigravityGlobalMcp,
   syncLocalPluginConfigs,
 } = require('../desktop/setup-plugins');
@@ -127,7 +128,6 @@ class BrainEngine {
     this.dbPath = path.join(this.dataDir, 'brain.sqlite');
     this.seedDefaults = seedDefaults;
     this.events = new EventEmitter();
-    this.recentWriteHashes = new Map(); // relPath -> sha256
     this.watcher = null;
     this.watchTimer = null;
     this.pendingWatchPaths = new Set();
@@ -153,6 +153,8 @@ class BrainEngine {
     this._ensureObsidianConfig();
 
     this.db = new DatabaseSync(this.dbPath);
+    // The app and each MCP server open the same file; wait for the other writer instead of failing.
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this._createSchema();
@@ -396,6 +398,14 @@ class BrainEngine {
         last_batch_count INTEGER DEFAULT 0,
         last_error TEXT DEFAULT '',
         updated_at TEXT NOT NULL
+      );
+
+      -- What was deleted and when, so a cloud copy or another device does not bring it back
+      CREATE TABLE IF NOT EXISTS sync_deletions (
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        PRIMARY KEY (kind, item_id)
       );
 
       CREATE TABLE IF NOT EXISTS custom_datasets (
@@ -691,8 +701,6 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const fullPath = path.join(this.vaultDir, normalizedRel);
     fs.mkdirSync(path.dirname(fullPath), { recursive: true });
     const normalizedContent = String(content || '').replace(/\r\n/g, '\n');
-    const hash = sha256(normalizedContent);
-    this.recentWriteHashes.set(normalizedRel, hash);
     fs.writeFileSync(fullPath, normalizedContent, 'utf8');
     this._indexNoteContent(normalizedRel, normalizedContent);
     if (!options.skipEmit) {
@@ -706,7 +714,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const results = [];
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === '.obsidian' || entry.name.startsWith('.git')) continue;
+      if (entry.name.startsWith('.')) continue; // .obsidian, .trash, .git ...
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         results.push(...this._walkMarkdownFiles(full, base));
@@ -728,11 +736,12 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const existingRows = this.db.prepare('SELECT path, content_hash FROM notes').all();
     const existingMap = new Map(existingRows.map((r) => [r.path, r.content_hash]));
 
-    // Remove deleted files
-    for (const oldPath of existingMap.keys()) {
-      if (!diskSet.has(oldPath)) {
-        this._removeNoteFromDb(oldPath);
-      }
+    // Remove deleted files. A few missing notes were deleted or renamed while the app was closed;
+    // many at once more likely means the folder is not fully there, so the cloud copies are kept.
+    const missing = [...existingMap.keys()].filter((oldPath) => !diskSet.has(oldPath));
+    const looksIntentional = this._isPlausibleDeletion(missing.length, existingMap.size);
+    for (const oldPath of missing) {
+      this._removeNoteFromDb(oldPath, { recordDeletion: looksIntentional });
     }
 
     // Index new or changed files
@@ -831,6 +840,9 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       toSqlVal(now)
     );
 
+    // The note exists (again), so an earlier deletion of this path no longer counts
+    this.db.prepare("DELETE FROM sync_deletions WHERE kind = 'note' AND item_id = ?").run(normalizedRel);
+
     // Update notes_fts
     this.db.prepare('DELETE FROM notes_fts WHERE path = ?').run(normalizedRel);
     this.db.prepare('INSERT INTO notes_fts (path, title, body, tags) VALUES (?, ?, ?, ?)').run(
@@ -849,9 +861,51 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     }
   }
 
-  _removeNoteFromDb(relPath) {
+  _isPlausibleDeletion(missingCount, totalCount) {
+    return missingCount <= Math.max(10, Math.floor(totalCount * 0.25));
+  }
+
+  /**
+   * Remembers a deletion for cloud sync. Kinds: note, fact, codeDecision, codeCheckpoint.
+   * @param {string} kind
+   * @param {string} itemId
+   * @param {string} [deletedAt]
+   */
+  recordDeletion(kind, itemId, deletedAt = new Date().toISOString()) {
+    this.db.prepare(`
+      INSERT INTO sync_deletions (kind, item_id, deleted_at) VALUES (?, ?, ?)
+      ON CONFLICT(kind, item_id) DO UPDATE SET deleted_at = MAX(deleted_at, excluded.deleted_at)
+    `).run(kind, itemId, deletedAt);
+  }
+
+  listDeletions() {
+    return this.db.prepare('SELECT kind, item_id AS id, deleted_at FROM sync_deletions').all();
+  }
+
+  /** True when the item was deleted here at or after the given version of it. */
+  wasDeletedAfter(kind, itemId, updatedAt) {
+    const row = this.db.prepare('SELECT deleted_at FROM sync_deletions WHERE kind = ? AND item_id = ?').get(kind, itemId);
+    return Boolean(row) && (Date.parse(row.deleted_at) || 0) >= (Date.parse(updatedAt || '') || 0);
+  }
+
+  /** Removes a note that was deleted on another device, keeping the file in the vault's .trash folder. */
+  trashNote(relPath, deletedAt) {
+    const norm = normalizeRelPath(relPath);
+    const full = path.join(this.vaultDir, norm);
+    if (fs.existsSync(full)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const target = path.join(this.vaultDir, '.trash', norm.replace(/\.md$/i, `.${stamp}.md`));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.renameSync(full, target);
+    }
+    this._removeNoteFromDb(norm);
+    this.recordDeletion('note', norm, deletedAt);
+  }
+
+  _removeNoteFromDb(relPath, { recordDeletion = false } = {}) {
     const normalizedRel = normalizeRelPath(relPath);
-    this.db.prepare('DELETE FROM notes WHERE path = ?').run(normalizedRel);
+    const removed = this.db.prepare('DELETE FROM notes WHERE path = ?').run(normalizedRel);
+    if (recordDeletion && removed.changes > 0) this.recordDeletion('note', normalizedRel);
     this.db.prepare('DELETE FROM notes_fts WHERE path = ?').run(normalizedRel);
     this.db.prepare('DELETE FROM links WHERE source_path = ?').run(normalizedRel);
     this.db.prepare('UPDATE links SET target_path = NULL WHERE target_path = ?').run(normalizedRel);
@@ -907,7 +961,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       this.watcher = fs.watch(this.vaultDir, { recursive: true }, (eventType, filename) => {
         if (!filename) return;
         const rel = normalizeRelPath(String(filename));
-        if (rel.startsWith('.obsidian') || !rel.toLowerCase().endsWith('.md')) return;
+        if (rel.split('/').some((part) => part.startsWith('.')) || !rel.toLowerCase().endsWith('.md')) return;
         this.pendingWatchPaths.add(rel);
         if (this.watchTimer) clearTimeout(this.watchTimer);
         this.watchTimer = setTimeout(() => {
@@ -993,19 +1047,26 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   _flushWatchEvents() {
     const paths = Array.from(this.pendingWatchPaths);
     this.pendingWatchPaths.clear();
+    if (!this.db || !fs.existsSync(this.vaultDir)) return;
     let changed = false;
+    const missingCount = paths.filter((rel) => !fs.existsSync(path.join(this.vaultDir, rel))).length;
+    const looksIntentional = this._isPlausibleDeletion(
+      missingCount,
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM notes').get().cnt
+    );
 
     for (const rel of paths) {
       const fullPath = path.join(this.vaultDir, rel);
       if (!fs.existsSync(fullPath)) {
-        this._removeNoteFromDb(rel);
+        this._removeNoteFromDb(rel, { recordDeletion: looksIntentional });
         changed = true;
         continue;
       }
       const raw = fs.readFileSync(fullPath, 'utf8').replace(/\r\n/g, '\n');
       const hash = sha256(raw);
-      if (this.recentWriteHashes.get(rel) === hash) {
-        continue; // Self-write ignored
+      const indexed = this.db.prepare('SELECT content_hash FROM notes WHERE path = ?').get(rel);
+      if (indexed && indexed.content_hash === hash) {
+        continue; // Already indexed (our own write, or no real change)
       }
       this._indexNoteContent(rel, raw, hash);
       changed = true;
@@ -1165,6 +1226,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   deleteFact(factId) {
     const info = this.db.prepare('DELETE FROM user_facts WHERE id = ?').run(toSqlVal(factId));
     if (info.changes > 0) {
+      this.recordDeletion('fact', String(factId));
       this.refreshCoreBrainFiles();
       this.events.emit('change', { type: 'facts', at: new Date().toISOString() });
     }
@@ -2211,10 +2273,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
   deleteNote(relPath) {
     const norm = normalizeRelPath(relPath);
+    if (!norm.toLowerCase().endsWith('.md')) throw new Error('Yalnızca .md notları silinebilir');
     const full = path.join(this.vaultDir, norm);
     if (!fs.existsSync(full)) return false;
     fs.unlinkSync(full);
-    this._removeNoteFromDb(norm);
+    this._removeNoteFromDb(norm, { recordDeletion: true });
     this._resolveAllLinkTargets();
     this.events.emit('change', { type: 'note-deleted', path: norm, at: new Date().toISOString() });
     return true;
@@ -2222,6 +2285,9 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
   getOrCreateDailyNote(dateStr = null) {
     const targetDate = dateStr || formatLocalDate(new Date());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate) || Number.isNaN(Date.parse(targetDate))) {
+      throw Object.assign(new Error('Tarih YYYY-AA-GG biçiminde olmalı'), { statusCode: 400 });
+    }
     const relPath = `01-Gunluk-Notlar/${targetDate}.md`;
     const full = path.join(this.vaultDir, relPath);
     if (!fs.existsSync(full)) {
@@ -3326,6 +3392,10 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     this.lastCodeRefreshAt.delete(cleanSlug);
     this.db.prepare('DELETE FROM code_files_fts WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_files WHERE project_slug = ?').run(cleanSlug);
+    for (const [kind, table] of [['codeDecision', 'code_decisions'], ['codeCheckpoint', 'code_checkpoints']]) {
+      const rows = this.db.prepare(`SELECT id FROM ${table} WHERE project_slug = ?`).all(cleanSlug);
+      for (const row of rows) this.recordDeletion(kind, row.id);
+    }
     this.db.prepare('DELETE FROM code_decisions WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_checkpoints WHERE project_slug = ?').run(cleanSlug);
     this.db.prepare('DELETE FROM code_questions WHERE project_slug = ?').run(cleanSlug);
@@ -3632,6 +3702,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const row = this.db.prepare('SELECT project_slug FROM code_decisions WHERE id = ?').get(id);
     if (!row) return { deleted: false };
     this.db.prepare('DELETE FROM code_decisions WHERE id = ?').run(id);
+    this.recordDeletion('codeDecision', String(id));
     this.syncCodeProjectVaultNote(row.project_slug);
     this.events.emit('change', { type: 'code-decision', project: row.project_slug, at: new Date().toISOString() });
     return { deleted: true, id };
@@ -4092,9 +4163,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     if (includeMcp) {
       const mcpPath = path.join(proj.rootPath, '.mcp.json');
       let existing = { mcpServers: {} };
-      if (fs.existsSync(mcpPath)) {
-        try { existing = JSON.parse(fs.readFileSync(mcpPath, 'utf8')); } catch { existing = { mcpServers: {} }; }
-      }
+      if (fs.existsSync(mcpPath)) existing = readJsonConfig(mcpPath);
       if (!existing.mcpServers || typeof existing.mcpServers !== 'object') existing.mcpServers = {};
       existing.mcpServers.omnibase = mcpEntry;
       fs.writeFileSync(mcpPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
@@ -4106,9 +4175,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       fs.mkdirSync(claudeDir, { recursive: true });
       const settingsPath = path.join(claudeDir, 'settings.local.json');
       let cfg = {};
-      if (fs.existsSync(settingsPath)) {
-        try { cfg = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch { cfg = {}; }
-      }
+      if (fs.existsSync(settingsPath)) cfg = readJsonConfig(settingsPath);
       if (!cfg.hooks || typeof cfg.hooks !== 'object') cfg.hooks = {};
 
       const sessionCmd = `"${nodeBin}" --no-warnings "${claudeHookScript}" session-start`;
@@ -4158,14 +4225,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       fs.mkdirSync(agentsDir, { recursive: true });
       const hooksPath = path.join(agentsDir, 'hooks.json');
       let hooksCfg = {};
-      if (fs.existsSync(hooksPath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) hooksCfg = parsed;
-        } catch {
-          hooksCfg = {};
-        }
-      }
+      if (fs.existsSync(hooksPath)) hooksCfg = readJsonConfig(hooksPath);
 
       hooksCfg['omnibase-memory'] = {
         enabled: true,
@@ -4658,10 +4718,15 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
     const projectSlug = project && project !== 'auto'
       ? slugify(project)
-      : classifyProject(this.listProjects(), `${cleanTitle} ${bodyText.slice(0, 1000)}`);
+      : classifyProject({ title: cleanTitle, text: bodyText.slice(0, 1000), projects: this.listProjects() }).slug;
 
     const safeSlug = slugify(cleanTitle).slice(0, 72) || `web-${Date.now()}`;
-    const notePath = `04-Bilgi-Bankasi/Web-Kayitlari/${safeSlug}.md`;
+    let notePath = `04-Bilgi-Bankasi/Web-Kayitlari/${safeSlug}.md`;
+    // Clipping the same page again updates its note; another page with the same title gets its own.
+    const sameTitle = this.readNote(notePath);
+    if (sameTitle && parseFrontmatter(sameTitle.content).frontmatter.source_url !== cleanUrl) {
+      notePath = `04-Bilgi-Bankasi/Web-Kayitlari/${safeSlug}-${sha256(cleanUrl).slice(0, 8)}.md`;
+    }
     const nowIso = new Date().toISOString();
     const cleanTags = Array.from(new Set([
       'web-clip',
@@ -4723,11 +4788,12 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const nextMark = done ? 'x' : ' ';
     for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(/^(\s*[-*]\s+)\[([ xX])\](\s+)(.*)$/);
-      if (m && m[4].trim() === targetText) {
-        lines[i] = `${m[1]}[${nextMark}]${m[3]}${m[4]}`;
-        matched = true;
-        break;
-      }
+      if (!m || m[4].trim() !== targetText) continue;
+      matched = true;
+      // The same text can appear twice: change the one that is not in the wanted state yet
+      if ((m[2] !== ' ') === Boolean(done)) continue;
+      lines[i] = `${m[1]}[${nextMark}]${m[3]}${m[4]}`;
+      break;
     }
     if (!matched) throw new Error('Not içinde eşleşen görev bulunamadı');
 
