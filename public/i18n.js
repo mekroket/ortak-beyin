@@ -588,6 +588,7 @@
     "Chat deleted": "Sohbet silindi",
     "Assistant service is not configured yet.": "Sohbet servisi henüz yapılandırılmamış.",
     "Thinking...": "Düşünüyor...",
+    "OmniBase is not running. Open the app again; this page reconnects by itself.": "OmniBase çalışmıyor. Uygulamayı yeniden aç, bu sayfa kendiliğinden bağlanır.",
     "Start Menu &amp; Taskbar Icon": "Başlangıç & Görev Çubuğu İkonu",
     "Install OmniBase with its own Start Menu and Taskbar icon so Windows does not show the Edge logo.": "Windows'un Edge logosu göstermemesi için OmniBase'i kendi Başlangıç ve Görev Çubuğu ikonuyla kur.",
     "Install App Icon": "Uygulama İkonuyla Kur",

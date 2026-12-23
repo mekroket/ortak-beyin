@@ -121,6 +121,7 @@
       const size = Number(el.getAttribute('data-size') || 15);
       el.innerHTML = icon(name, size);
     });
+    document.querySelectorAll('[data-nodi]').forEach((el) => { el.innerHTML = window.nodi('idle', Number(el.dataset.nodi)); });
   }
 
   function applyTheme(theme) {
@@ -139,12 +140,17 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, durationMs = 2600) {
+  function showToast(msg, durationMs = 2600, mark = icon('check', 13)) {
     const el = document.getElementById('toast');
-    el.innerHTML = `${icon('check', 13)}<span>${escapeHtml(msg)}</span>`;
+    el.innerHTML = `${mark}<span>${escapeHtml(msg)}</span>`;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), durationMs);
+  }
+
+  /** For everything that went into the memory: Nodi celebrates */
+  function showSavedToast(msg) {
+    showToast(msg, 2600, window.nodi('saved', 2));
   }
 
   function sourceTagHtml(source) {
@@ -639,7 +645,7 @@
     renderPreviewAndMeta(saved);
     await refreshAllSidebarData();
     await loadInspector(saved.path);
-    if (!silent) showToast(T('Note saved'));
+    if (!silent) showSavedToast(T('Note saved'));
   }
 
   async function navigateWikilink(targetName) {
@@ -659,7 +665,7 @@
     });
     await refreshAllSidebarData();
     await openNote(created.path);
-    showToast(T('Note created: {title}', { title: created.title }));
+    showSavedToast(T('Note created: {title}', { title: created.title }));
   }
 
   function insertFormatting(fmt) {
@@ -835,23 +841,20 @@
     return firstName ? `${base}, ${firstName}` : base;
   }
 
-  function renderAnimatedOmniBaseLogo() {
-    const attrs = 'viewBox="0 0 64 64" fill="none" stroke-width="2.4" stroke-linecap="round"';
-    // Each step lights one node and the edge that leads to the next one
-    const steps = [
-      '<circle cx="32" cy="19" r="4.5"/><path d="M34.4 22.9 42.6 37.1"/>',
-      '<circle cx="45" cy="41" r="4.5"/><path d="M23.5 41h17"/>',
-      '<circle cx="19" cy="41" r="4.5"/><path d="M29.6 22.9 21.4 37.1"/>',
-    ];
-    return `
-      <div class="ob-logo" aria-hidden="true">
-        <svg ${attrs}>
-          <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.25"/>
-          <g class="ob-logo-line">${steps.join('')}</g>
-        </svg>
-        ${steps.map((shapes, i) => `<svg ${attrs} class="ob-logo-glow ob-logo-glow-${i + 1}">${shapes}</svg>`).join('')}
-      </div>
-    `;
+  /** Nodi sleeps while the app's own server does not answer, and the welcome text says why */
+  function setOffline(offline) {
+    if (document.body.classList.contains('is-offline') === offline) return;
+    document.body.classList.toggle('is-offline', offline);
+    renderWelcomeTexts();
+  }
+
+  function renderWelcomeTexts() {
+    const hero = document.querySelector('.ob-welcome-hero');
+    if (!hero) return;
+    hero.querySelector('.ob-welcome-greeting').textContent = getTimeGreeting();
+    hero.querySelector('.ob-welcome-sub').textContent = document.body.classList.contains('is-offline')
+      ? T('OmniBase is not running. Open the app again; this page reconnects by itself.')
+      : T('Ask anything about your saved conversations. Only your own chats are used — external access is off.');
   }
 
   function renderAssistantMessages(pendingUserText = '') {
@@ -875,18 +878,17 @@
         T('What topics have I discussed so far?'),
         T('Find key points from my previous chats'),
       ];
-      // Runs again while the app loads its data; only the texts change then, so the logo does not start over
+      // Runs again while the app loads its data; only the texts change then, so Nodi does not start over
       if (!feed.querySelector('.ob-welcome-hero')) {
         feed.innerHTML = `
           <div class="ob-welcome-hero">
-            ${renderAnimatedOmniBaseLogo()}
+            ${window.nodi('idle', 6)}
             <h3 class="ob-welcome-greeting"></h3>
             <p class="ob-welcome-sub"></p>
           </div>
         `;
       }
-      feed.querySelector('.ob-welcome-greeting').textContent = getTimeGreeting();
-      feed.querySelector('.ob-welcome-sub').textContent = T('Ask anything about your saved conversations. Only your own chats are used — external access is off.');
+      renderWelcomeTexts();
       if (startersWrap) {
         startersWrap.innerHTML = starters
           .map((q) => `<button type="button" class="assistant-starter-btn" data-starter="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
@@ -944,7 +946,7 @@
         </div>
         <div class="assistant-msg assistant">
           <div class="assistant-msg-role">${escapeHtml(T('Assistant'))}</div>
-          <div class="assistant-bubble"><span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
+          <div class="assistant-bubble assistant-thinking">${window.nodi('think', 2)}<span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
         </div>
       `);
     }
@@ -1037,7 +1039,7 @@
   function renderEmptyChatDetail() {
     document.getElementById('chat-detail').innerHTML = `
       <div class="empty-state">
-        ${icon('messages', 26)}
+        ${window.nodi('idle', 4)}
         <div><b>${T('No chats yet')}</b></div>
         <div class="muted" style="max-width:380px">${T('You can import ChatGPT, Gemini and Claude chats automatically with the browser extension, paste the text, or upload an export file.')}</div>
         <div class="inline-row" style="margin-top:8px;">
@@ -1130,7 +1132,7 @@
 
     document.getElementById('btn-extract-chat').onclick = async () => {
       const res = await api(`/api/conversations/${encodeURIComponent(conv.id)}/extract`, { method: 'POST' });
-      showToast(T('{n} facts saved to memory', { n: res.extractedCount }));
+      showSavedToast(T('{n} facts saved to memory', { n: res.extractedCount }));
       await refreshAllSidebarData();
     };
 
@@ -1156,7 +1158,7 @@
       : state.facts;
 
     if (visible.length === 0) {
-      wrap.innerHTML = '<div class="empty-state"><span class="muted">' + escapeHtml(T('No saved facts for this filter.')) + '</span></div>';
+      wrap.innerHTML = '<div class="empty-state">' + window.nodi('idle', 4) + '<span class="muted">' + escapeHtml(T('No saved facts for this filter.')) + '</span></div>';
       return;
     }
 
@@ -2171,7 +2173,7 @@
           });
           await refreshAllSidebarData();
           await openCodeProjectDetail(state.selectedCodeSlug);
-          showToast(T('Question answered and saved to memory'));
+          showSavedToast(T('Question answered and saved to memory'));
         });
       }
 
@@ -3106,7 +3108,7 @@
     statusBox.textContent = T('Documents added: {n}', { n: added });
     if (added) {
       await refreshAllSidebarData();
-      showToast(T('Documents added: {n}', { n: added }));
+      showSavedToast(T('Documents added: {n}', { n: added }));
     }
   }
 
@@ -3132,7 +3134,7 @@
       });
       statusBox.textContent = T('{n} chats imported.', { n: res.importedCount });
       await refreshAllSidebarData();
-      showToast(T('{n} chats imported', { n: res.importedCount }));
+      showSavedToast(T('{n} chats imported', { n: res.importedCount }));
     } catch (err) {
       statusBox.textContent = T('Error: {error}', { error: err.message });
     }
@@ -3206,7 +3208,7 @@
         closeDialog();
         await refreshAllSidebarData();
         if (state.view === 'chats') await loadChats();
-        showToast(T('{n} chats saved', { n: res.importedCount }));
+        showSavedToast(T('{n} chats saved', { n: res.importedCount }));
       };
     });
   }
@@ -3626,7 +3628,7 @@
       inp.value = '';
       await refreshAllSidebarData();
       await loadFacts();
-      showToast(T('Saved to memory'));
+      showSavedToast(T('Saved to memory'));
     });
 
     // Graph interactions
@@ -3915,7 +3917,7 @@
       sumInp.value = '';
       nextInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showToast(T('Checkpoint saved'));
+      showSavedToast(T('Checkpoint saved'));
     });
 
     document.getElementById('btn-code-analyze-q').onclick = async () => {
@@ -4030,7 +4032,7 @@
       ratInp.value = '';
       filesInp.value = '';
       await openCodeProjectDetail(state.selectedCodeSlug);
-      showToast(T('Architecture decision saved'));
+      showSavedToast(T('Architecture decision saved'));
     });
 
     let codeFileSearchTimer = null;
@@ -4267,6 +4269,16 @@
   // ---------------------------------------------------------------------------
   function connectLiveEvents() {
     const es = new EventSource('/api/events');
+    // The browser keeps retrying; a short gap, such as a restart after an update, is not worth showing
+    let offlineTimer = null;
+    es.onopen = () => {
+      clearTimeout(offlineTimer);
+      offlineTimer = null;
+      setOffline(false);
+    };
+    es.onerror = () => {
+      if (!offlineTimer) offlineTimer = setTimeout(() => setOffline(true), 4000);
+    };
     es.onmessage = async (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -4292,12 +4304,12 @@
         if (data.type === 'code-question') {
           showToast(T('{tool} asked a new question (Code Projects)', { tool: toolLabel(data.source) }));
         } else if (data.type === 'code-checkpoint') {
-          showToast(T('{tool} saved a checkpoint', { tool: toolLabel(data.source) }));
+          showSavedToast(T('{tool} saved a checkpoint', { tool: toolLabel(data.source) }));
         } else if (data.type === 'code-index' && data.auto) {
           const ch = Number(data.updatedCount || 0) + Number(data.removedCount || 0);
           if (ch > 0) showToast(T('Code change indexed automatically ({n} files)', { n: ch }));
         } else if (data.type === 'auto-update' || data.type === 'conversation') {
-          showToast(T('Brain updated from {source}', { source: data.source || 'AI' }));
+          showSavedToast(T('Brain updated from {source}', { source: data.source || 'AI' }));
         }
       } catch {
         // ignore

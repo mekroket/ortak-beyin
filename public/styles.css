@@ -3524,36 +3524,57 @@ textarea {
   margin: 0 auto;
 }
 
-/* The light walks around the triangle: one still drawing below, three orange ones fading in and out in turn.
-   Only opacity and transform move, so it stays smooth while the app is still loading. */
-.ob-logo {
-  position: relative;
-  width: 58px;
-  height: 58px;
+/* Nodi, the mascot (nodi.js). Its feet stay on the ground while the head breathes. */
+.nodi {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  color: var(--text);
+  fill: currentColor;
+  shape-rendering: crispEdges;
 }
 
-.ob-logo svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.nodi-body { fill: var(--text-faint); }
+.nodi-light { fill: var(--claude); opacity: 0; }
+.nodi-lid { opacity: 0; }
+.nodi-head { animation: nodiBreathe 3.2s ease-in-out infinite; }
+
+/* Waiting: one node lit, as in the logo, and a blink now and then */
+.nodi-idle .nodi-light-right { opacity: 1; }
+.nodi-idle .nodi-lid { animation: nodiBlink 4.6s step-end infinite; }
+
+/* Thinking: the light walks from node to node */
+.nodi-think .nodi-light { animation: nodiWalk 1.8s linear infinite; }
+.nodi-think .nodi-light-right { animation-delay: -1.2s; }
+.nodi-think .nodi-light-left { animation-delay: -0.6s; }
+
+/* Saved: all three nodes lit and a few jumps */
+.nodi-saved .nodi-light { opacity: 1; }
+.nodi-saved { animation: nodiJump 0.5s ease-in-out 3; }
+
+/* App not reachable: asleep with closed eyes */
+.is-offline .nodi { opacity: 0.6; }
+.is-offline .nodi-light,
+.is-offline .nodi-cheeks { opacity: 0; animation: none; }
+.is-offline .nodi-lid { opacity: 1; animation: none; }
+.is-offline .nodi-head { animation-duration: 5s; }
+
+@keyframes nodiBreathe {
+  50% { transform: translateY(0.45px); }
 }
 
-.ob-logo-line { stroke: var(--text); opacity: 0.8; }
-
-.ob-logo-glow {
-  stroke: var(--claude);
-  opacity: 0;
-  will-change: opacity;
-  animation: obLogoGlow 5.4s ease-in-out infinite;
+@keyframes nodiBlink {
+  0% { opacity: 0; }
+  96% { opacity: 1; }
 }
 
-.ob-logo-glow-2 { animation-delay: -3.6s; }
-.ob-logo-glow-3 { animation-delay: -1.8s; }
+@keyframes nodiWalk {
+  0%, 38%, 100% { opacity: 0; }
+  6%, 32% { opacity: 1; }
+}
 
-@keyframes obLogoGlow {
-  0%, 62%, 100% { opacity: 0; }
-  24%, 34% { opacity: 1; }
+@keyframes nodiJump {
+  50% { transform: translateY(-22%); }
 }
 
 .ob-welcome-hero { animation: obWelcomeIn 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
@@ -3584,7 +3605,11 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ob-logo-glow,
+  .nodi,
+  .nodi * {
+    animation: none !important;
+  }
+
   .ob-welcome-hero,
   #welcome-bg {
     animation: none;
@@ -3737,6 +3762,12 @@ textarea {
   width: 100%;
 }
 
+.assistant-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .assistant-msg-role {
   font-size: 11px;
   font-weight: 600;
@@ -3827,6 +3858,10 @@ textarea {
 }
 
 @media (max-width: 860px) {
+  /* Room for the buttons above, which Nodi would otherwise cover on a phone */
+  .assistant-main-col.is-welcome .assistant-messages {
+    padding-top: 64px;
+  }
   .assistant-layout {
     grid-template-columns: 1fr;
   }
