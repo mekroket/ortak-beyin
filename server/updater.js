@@ -36,6 +36,10 @@ class AppUpdater {
     let version = '1.0.0';
     let builtAt = null;
     let buildId = null;
+    let installedAt = null;
+    let previousVersion = null;
+    let previousBuiltAt = null;
+    const isGitCheckout = fs.existsSync(path.join(this.rootDir, '.git'));
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(this.rootDir, 'package.json'), 'utf8'));
       if (pkg.version) version = String(pkg.version);
@@ -47,16 +51,31 @@ class AppUpdater {
         if (meta.version) version = String(meta.version);
         if (meta.builtAt) builtAt = String(meta.builtAt);
         if (meta.buildId) buildId = String(meta.buildId);
+        if (meta.previousVersion) previousVersion = String(meta.previousVersion);
+        if (meta.previousBuiltAt) previousBuiltAt = String(meta.previousBuiltAt);
+        if (meta.installedAt) installedAt = String(meta.installedAt);
+        // Updaters before 1.1.0 did not note the time; only they and we write a buildId, at install time
+        else if (buildId) installedAt = fs.statSync(metaPath).mtime.toISOString();
+      } else if (isGitCheckout) {
+        // A developer copy is as new as the last published build it contains
+        const published = JSON.parse(fs.readFileSync(path.join(this.rootDir, 'hosting-php', 'downloads', 'manifest.json'), 'utf8'));
+        if (compareSemver(published.version, version) > 0) version = String(published.version);
       }
     } catch { /* ignore */ }
 
-    const isGitCheckout = fs.existsSync(path.join(this.rootDir, '.git'));
     const canAutoApply = !isGitCheckout && (this.platform === 'win32' || this.platform === 'darwin');
-    return { version, builtAt, buildId, isGitCheckout, canAutoApply };
+    return { version, builtAt, buildId, installedAt, previousVersion, previousBuiltAt, isGitCheckout, canAutoApply };
   }
 
   async checkForUpdate({ force = false } = {}) {
     const local = this.getLocalBuildInfo();
+    const installed = {
+      currentVersion: local.version,
+      currentBuiltAt: local.builtAt,
+      installedAt: local.installedAt,
+      previousVersion: local.previousVersion,
+      previousBuiltAt: local.previousBuiltAt,
+    };
     if (!force && this.cachedResult && (Date.now() - this.cachedAt) < CACHE_TTL_MS) {
       return { ...this.cachedResult, cached: true };
     }
@@ -99,9 +118,8 @@ class AppUpdater {
       const result = {
         ok: true,
         available,
-        currentVersion: local.version,
+        ...installed,
         latestVersion,
-        currentBuiltAt: local.builtAt,
         latestBuiltAt,
         isGitCheckout: local.isGitCheckout,
         canAutoApply: local.canAutoApply && Boolean(downloadSha256),
@@ -117,8 +135,7 @@ class AppUpdater {
       return {
         ok: false,
         available: false,
-        currentVersion: local.version,
-        currentBuiltAt: local.builtAt,
+        ...installed,
         isGitCheckout: local.isGitCheckout,
         canAutoApply: local.canAutoApply,
         error: err && err.message ? err.message : String(err),
@@ -199,6 +216,9 @@ class AppUpdater {
           version: check.latestVersion,
           builtAt: check.latestBuiltAt || new Date().toISOString(),
           buildId: check.downloadSha256,
+          installedAt: new Date().toISOString(),
+          previousVersion: check.currentVersion,
+          previousBuiltAt: check.currentBuiltAt || undefined,
         }, null, 2) + '\n',
         'utf8'
       );
@@ -228,6 +248,7 @@ class AppUpdater {
         ok: true,
         updated: true,
         version: check.latestVersion,
+        previousVersion: check.currentVersion,
         builtAt: check.latestBuiltAt,
         restarting: typeof onRestart === 'function',
       };

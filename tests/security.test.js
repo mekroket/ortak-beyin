@@ -230,6 +230,57 @@ test('SYNC 3. Web clips keep their project and never overwrite another page; clo
   });
 });
 
+test('UPD 1. Each build gets a new number, and after an update the app can tell what changed', async () => {
+  const { nextVersion, createZipBuffer } = require('../scripts/build-downloads');
+  assert.equal(nextVersion('1.1.0', null), '1.1.0');
+  assert.equal(nextVersion('1.1.0', '1.0.0'), '1.1.0');
+  assert.equal(nextVersion('1.1.0', '1.1.0'), '1.1.1');
+  assert.equal(nextVersion('1.1.0', '1.1.9'), '1.1.10');
+  assert.equal(nextVersion('2.0.0', '1.1.9'), '2.0.0');
+
+  const { AppUpdater } = require('../server/updater');
+  const isWin = process.platform === 'win32';
+  const prefix = isWin ? '' : 'OmniBase.app/Contents/Resources/app/';
+  const zip = createZipBuffer([
+    { name: `${prefix}server/index.js`, data: Buffer.from('// yeni'), mode: 0o100644, mtime: new Date() },
+  ]);
+  const sha = require('node:crypto').createHash('sha256').update(zip).digest('hex');
+  const builtAt = '2026-12-23T09:00:00.000Z';
+  const manifest = { version: '1.1.1', builtAt, platforms: { windows: { appZipSha256: sha }, mac: { sha256: sha } } };
+  let online = true;
+  const fetchImpl = async (url) => {
+    if (!online) throw new Error('offline');
+    return { ok: true, status: 200, json: async () => manifest, arrayBuffer: async () => zip, url };
+  };
+  const dir = tempDir();
+  try {
+    fs.writeFileSync(path.join(dir, '.omnibase-build.json'), JSON.stringify({ version: '1.1.0', builtAt: '2026-12-22T09:00:00.000Z' }));
+    const updater = new AppUpdater({ rootDir: dir, fetchImpl, platform: isWin ? 'win32' : 'darwin' });
+    const before = await updater.checkForUpdate();
+    assert.equal(before.available, true);
+    assert.equal(before.currentVersion, '1.1.0');
+    assert.equal(before.installedAt, null);
+
+    const applied = await updater.applyUpdate();
+    assert.equal(applied.version, '1.1.1');
+    assert.equal(fs.readFileSync(path.join(dir, 'server', 'index.js'), 'utf8'), '// yeni');
+
+    const after = await updater.checkForUpdate();
+    assert.equal(after.available, false);
+    assert.equal(after.currentVersion, '1.1.1');
+    assert.equal(after.previousVersion, '1.1.0');
+    assert.ok(Date.now() - Date.parse(after.installedAt) < 60000);
+
+    online = false;
+    const offline = await updater.checkForUpdate({ force: true });
+    assert.equal(offline.ok, false);
+    assert.equal(offline.currentVersion, '1.1.1');
+    assert.equal(offline.previousVersion, '1.1.0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('EXT 1. The offline queue keeps every unsent chat, and pages can only use the routes they need', async () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'extension', 'background.js'), 'utf8');
   const store = {};

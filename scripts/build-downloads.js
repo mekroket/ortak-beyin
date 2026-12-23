@@ -24,6 +24,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
+const { compareSemver } = require('../server/updater');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT, 'hosting-php', 'downloads');
@@ -385,15 +386,26 @@ function describe(buf, filename, downloadPath, extra = {}) {
   };
 }
 
+/**
+ * Every published build gets its own number, so the app can show that an update really changed something:
+ * package.json sets it when it is ahead (e.g. 1.2.0), otherwise the last published patch number goes up.
+ */
+function nextVersion(packageVersion, publishedVersion) {
+  const base = String(packageVersion || '1.0.0');
+  if (!publishedVersion || compareSemver(base, publishedVersion) > 0) return base;
+  const [major, minor, patch] = String(publishedVersion).split('.').map((n) => parseInt(n, 10) || 0);
+  return `${major}.${minor}.${(patch || 0) + 1}`;
+}
+
 function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  const appVersion = pkg.version || '1.0.0';
   const pin = loadRuntimePin(rootDir);
   fs.mkdirSync(outputDir, { recursive: true });
 
   const appFiles = collectAppFiles(rootDir);
   const manifestPath = path.join(outputDir, 'manifest.json');
   const previous = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
+  const appVersion = nextVersion(pkg.version, previous && previous.version);
 
   const manifest = {
     version: appVersion,
@@ -484,6 +496,7 @@ module.exports = {
   collectAppFiles,
   buildMacEntries,
   buildDownloads,
+  nextVersion,
 };
 
 if (require.main === module) {

@@ -1,6 +1,6 @@
 {
   "name": "omnibase",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "OmniBase — Local-first Obsidian-compatible Second Brain and Cross-AI Code & Memory Hub for ChatGPT, Gemini, Claude, Claude Code, and Antigravity",
   "type": "commonjs",
   "main": "server/index.js",

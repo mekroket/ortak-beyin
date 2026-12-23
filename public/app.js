@@ -139,12 +139,12 @@
   }
 
   let toastTimer = null;
-  function showToast(msg) {
+  function showToast(msg, durationMs = 2600) {
     const el = document.getElementById('toast');
     el.innerHTML = `${icon('check', 13)}<span>${escapeHtml(msg)}</span>`;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), durationMs);
   }
 
   function sourceTagHtml(source) {
@@ -2911,6 +2911,44 @@
     }
   }
 
+  function formatBuildDate(iso) {
+    const d = new Date(iso || '');
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  /** Shows which version runs now and what the last update changed, also when the update server is unreachable. */
+  function renderInstalledVersion(res) {
+    const installedEl = document.getElementById('update-installed-text');
+    const lastEl = document.getElementById('update-last-text');
+    const built = formatBuildDate(res.currentBuiltAt);
+    installedEl.textContent = built
+      ? T('Installed version: v{ver} (build of {date})', { ver: res.currentVersion, date: built })
+      : T('Installed version: v{ver}', { ver: res.currentVersion });
+    installedEl.classList.remove('hidden');
+
+    const when = formatBuildDate(res.installedAt);
+    let last = '';
+    if (when && res.previousVersion) {
+      last = T('Last update: {date} (v{from} → v{to})', { date: when, from: res.previousVersion, to: res.currentVersion });
+    } else if (when) {
+      last = T('Last update: {date}', { date: when });
+    }
+    lastEl.textContent = last;
+    lastEl.classList.toggle('hidden', !last);
+  }
+
+  /** Says once, after an update, that the new version is the one now running. */
+  function announceNewVersion(res) {
+    const KEY = 'omnibase-last-version';
+    try {
+      const seen = localStorage.getItem(KEY);
+      if (seen === res.currentVersion) return;
+      localStorage.setItem(KEY, res.currentVersion);
+      if (seen) showToast(T('OmniBase updated: v{from} → v{to}', { from: seen, to: res.currentVersion }), 8000);
+    } catch { /* storage is off: Settings still shows the version */ }
+  }
+
   async function checkAppUpdate(force = false) {
     const statusEl = document.getElementById('update-status-text');
     const applyBtn = document.getElementById('btn-apply-update');
@@ -2918,19 +2956,26 @@
     const bannerTxt = document.getElementById('update-banner-text');
     try {
       const res = await api(`/api/app/update-check${force ? '?force=1' : ''}`);
+      renderInstalledVersion(res);
+      announceNewVersion(res);
       if (!res.ok) {
         if (statusEl) statusEl.textContent = T('Could not check updates');
         return;
       }
       if (res.available) {
-        if (statusEl) statusEl.textContent = T('New version ready ({ver})', { ver: res.latestVersion });
+        if (statusEl) {
+          const built = formatBuildDate(res.latestBuiltAt);
+          statusEl.textContent = built
+            ? T('New version ready: v{ver} (build of {date})', { ver: res.latestVersion, date: built })
+            : T('New version ready ({ver})', { ver: res.latestVersion });
+        }
         if (applyBtn) applyBtn.classList.toggle('hidden', !res.canAutoApply);
         if (bannerBtn) {
           bannerBtn.classList.remove('hidden');
           if (bannerTxt) bannerTxt.textContent = T('Update available ({ver})', { ver: res.latestVersion });
         }
       } else {
-        if (statusEl) statusEl.textContent = T('Up to date (v{ver})', { ver: res.currentVersion });
+        if (statusEl) statusEl.textContent = T('Up to date, this is the latest version');
         if (applyBtn) applyBtn.classList.add('hidden');
         if (bannerBtn) bannerBtn.classList.add('hidden');
       }
@@ -2971,7 +3016,7 @@
     try {
       const res = await api('/api/app/update-apply', { method: 'POST' });
       if (res.ok) {
-        showToast(T('Update installed! Refreshing page...'));
+        showToast(T('v{ver} installed! Refreshing page...', { ver: res.version }), 20000);
         waitForServerAndReload();
       }
     } catch (err) {
