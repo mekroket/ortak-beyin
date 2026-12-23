@@ -183,6 +183,7 @@ class CloudSyncClient {
   }
 
   configure({ url, token, autoSync, accountEmail, accountName }) {
+    const previousEmail = this.accountEmail.toLowerCase();
     if (url !== undefined) this.url = this._normalizeApiUrl(url);
     if (token !== undefined && String(token).trim() !== '' && String(token).trim() !== this.token) {
       this.token = String(token).trim();
@@ -190,6 +191,17 @@ class CloudSyncClient {
       this._clearProfile();
     }
     if (accountEmail !== undefined) this.accountEmail = String(accountEmail || '').trim();
+    if (previousEmail && this.accountEmail && this.accountEmail.toLowerCase() !== previousEmail) {
+      // Another person's vault or another vault of the same person: its key, its deletions and its
+      // backup times do not apply there. What was deleted for one account must not be deleted in the other.
+      this.e2eKey = null;
+      this.e2eSalt = '';
+      this.lastPushAt = null;
+      this.lastPullAt = null;
+      this.lastError = null;
+      this.lastErrorCode = null;
+      this.brain.clearDeletions();
+    }
     if (accountName !== undefined) this.accountName = String(accountName || '').trim();
     if (autoSync !== undefined) this.autoSync = Boolean(autoSync);
     this._saveConfig();

@@ -60,7 +60,7 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     const text = await res.text();
     let data = {};
     try { data = JSON.parse(text); } catch { /* redirect */ }
-    const cookies = res.headers.getSetCookie().map((c) => c.split(';')[0]).filter((c) => !c.endsWith('='));
+    const cookies = res.headers.getSetCookie().map((c) => c.split(';')[0]).filter((c) => !/=(deleted)?$/.test(c)); // like a browser, drop cookies that were cleared
     return { status: res.status, data, cookie: cookies.join('; '), location: res.headers.get('location') || '' };
   };
   const tokenOf = async (cookie) => {
@@ -152,6 +152,23 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     // The same Google account keeps its token next time; a different one cannot take the address over
     const again = await googleLogin({ sub: 'g-1', email: 'ayse@example.com', email_verified: true, name: 'Ayse' });
     assert.equal(await tokenOf(again.cookie), newToken);
+    // "Change Account" in the desktop app: asks Google although a session is open, then pairs the chosen account
+    const nonce = '0123456789abcdef0123';
+    const direct = await api('auth/desktop-pair', { cookie: again.cookie, query: `&port=3847&nonce=${nonce}` });
+    assert.ok(direct.location.startsWith('http://127.0.0.1:3847/'));
+    const change = await api('auth/desktop-pair', { cookie: again.cookie, query: `&port=3847&nonce=${nonce}&switch=1` });
+    assert.ok(change.location.endsWith('route=auth/google-start'), change.location);
+    const chooser = await api('auth/google-start', { cookie: `${again.cookie}; ${change.cookie}` });
+    assert.equal(new URL(chooser.location).searchParams.get('prompt'), 'select_account');
+    const pairState = new URL(chooser.location).searchParams.get('state');
+    const cookie = `${again.cookie}; ${change.cookie}; ${chooser.cookie}`;
+    const cancelled = await api('auth/google-callback', { cookie, query: `&error=access_denied&state=${pairState}` });
+    assert.equal(cancelled.location, `http://127.0.0.1:3847/api/cloud-sync/oauth-callback?nonce=${nonce}&cancelled=1`);
+    googleProfile = { sub: 'g-helper', email: 'yardimci@example.com', email_verified: true, name: 'yardimci' };
+    const chosen = new URL((await api('auth/google-callback', { cookie, query: `&code=abc&state=${pairState}` })).location);
+    assert.equal(chosen.host, '127.0.0.1:3847');
+    assert.equal(chosen.searchParams.get('email'), 'yardimci@example.com');
+
     const other = await googleLogin({ sub: 'g-2', email: 'ayse@example.com', email_verified: true, name: 'X' });
     assert.ok(other.location.includes('auth_error'));
 

@@ -680,7 +680,7 @@ function createBrainServer(brain, options = {}) {
           apiUrl,
           expiresAt: Date.now() + 10 * 60 * 1000,
         };
-        const pairUrl = `${apiUrl}?route=auth/desktop-pair&port=${port}&nonce=${nonce}`;
+        const pairUrl = `${apiUrl}?route=auth/desktop-pair&port=${port}&nonce=${nonce}${body.switchAccount ? '&switch=1' : ''}`;
         return sendJson(res, 200, { ok: true, pairUrl, nonce }, origin, null, reqHost);
       }
 
@@ -691,7 +691,10 @@ function createBrainServer(brain, options = {}) {
         const name = String(url.searchParams.get('name') || '').trim();
 
         if (!pendingPair || pendingPair.expiresAt < Date.now() || !safeEqual(pendingPair.nonce, nonce) || !token) {
-          res.writeHead(302, { Location: '/?pair_error=1' });
+          // Cancelled at Google: the account that was connected stays as it is
+          const cancelled = Boolean(pendingPair) && safeEqual(pendingPair.nonce, nonce) && url.searchParams.get('cancelled') === '1';
+          if (cancelled) pendingPair = null;
+          res.writeHead(302, { Location: cancelled ? '/?pair_error=cancelled' : '/?pair_error=1' });
           res.end();
           return;
         }

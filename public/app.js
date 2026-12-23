@@ -4492,8 +4492,17 @@
     // Cloud Sync controls (omnibase.com.tr + 1-Click Google Pairing)
     document.getElementById('btn-cloud-google-pair').onclick = async () => {
       try {
+        const current = await api('/api/cloud-sync/status');
+        const switchAccount = Boolean(current.configured) && current.accountValid !== false;
+        if (switchAccount) {
+          const question = [
+            T('Switch to another Google account? Everything saved on this computer will also be backed up to the account you choose, and that account\'s records will be added here.'),
+            current.encryption ? T('Encryption will be off for the new account until you turn it on again.') : '',
+          ].filter(Boolean).join('\n\n');
+          if (!confirm(question)) return;
+        }
         const cloudUrl = document.getElementById('cloud-sync-url').value.trim() || 'https://omnibase.com.tr/api.php';
-        const res = await api('/api/cloud-sync/pair-start', { method: 'POST', body: { cloudUrl } });
+        const res = await api('/api/cloud-sync/pair-start', { method: 'POST', body: { cloudUrl, switchAccount } });
         window.location.href = res.pairUrl;
       } catch (err) {
         showToast(T('Could not start pairing: {error}', { error: err.message }), 'oops');
@@ -5569,6 +5578,10 @@
       switchView('connect');
       const pulledText = pulled > 0 ? ` · ${T('{n} cloud records downloaded', { n: pulled })}` : '';
       showToast(email ? T('Your Google account is connected ({email}{extra})', { email, extra: pulledText }) : T('Your Google account is connected{extra}', { extra: pulledText }));
+      history.replaceState({}, '', '/');
+    } else if (params.get('pair_error') === 'cancelled') {
+      switchView('connect');
+      showToast(T('No account was chosen, nothing changed'), 'talk');
       history.replaceState({}, '', '/');
     } else if (params.get('pair_error') === '1') {
       switchView('connect');

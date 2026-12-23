@@ -888,6 +888,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     `).run(kind, itemId, deletedAt);
   }
 
+  /** Used when another cloud account is connected: deletions belong to the account they were made for */
+  clearDeletions() {
+    this.db.prepare('DELETE FROM sync_deletions').run();
+  }
+
   listDeletions() {
     return this.db.prepare('SELECT kind, item_id AS id, deleted_at FROM sync_deletions').all();
   }

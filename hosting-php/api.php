@@ -723,8 +723,10 @@ try {
             sendJson(400, ['ok' => false, 'error' => 'Geçersiz masaüstü eşleştirme isteği']);
         }
 
-        // If already signed in on omnibase.com.tr, redirect straight back to local app with personal token
-        if ($auth['authenticated'] && $auth['user']) {
+        // If already signed in on omnibase.com.tr, redirect straight back to local app with personal token.
+        // "Change Account" (switch=1) must ask first, or the same account would come back every time.
+        $switchAccount = ($_GET['switch'] ?? '') === '1' && $googleEnabled;
+        if (!$switchAccount && $auth['authenticated'] && $auth['user']) {
             $u = $auth['user'];
             $qs = http_build_query([
                 'nonce' => $nonce,
@@ -778,6 +780,14 @@ try {
         }
         $code = trim((string) ($_GET['code'] ?? ''));
         if ($code === '') {
+            // Started from the desktop app: go back there instead of leaving the user on the website
+            $pairCtx = json_decode((string) base64_decode((string) ($_COOKIE[$pairCtxCookie] ?? ''), true), true);
+            $pairPort = (int) ($pairCtx['port'] ?? 0);
+            $pairNonce = preg_replace('/[^a-fA-F0-9]/', '', (string) ($pairCtx['nonce'] ?? ''));
+            if ($pairPort >= 1024 && $pairPort <= 65535 && strlen($pairNonce) >= 16) {
+                setCookieSafe($pairCtxCookie, '', time() - 3600, 'Lax');
+                redirectTo("http://127.0.0.1:{$pairPort}/api/cloud-sync/oauth-callback?" . http_build_query(['nonce' => $pairNonce, 'cancelled' => '1']));
+            }
             redirectTo($baseUrl . '/?auth_error=' . urlencode('Google girişi iptal edildi'));
         }
 

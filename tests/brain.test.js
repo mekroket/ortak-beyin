@@ -850,6 +850,36 @@ test('9. Desktop 1-click Google pairing validates one-time nonce and stores acco
     assert.equal(cloudSync.isConfigured(), true);
     assert.equal(cloudSync.getStatus().accountEmail, 'user@gmail.com');
     assert.equal(cloudSync.getStatus().accountName, 'Test User');
+
+    // "Change Account" asks the site to show the account chooser; the first connection does not need it
+    const pairStart = async (body) => (await fetch(`${base}/api/cloud-sync/pair-start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cloudUrl: 'https://omnibase.com.tr/api.php', ...body }),
+    })).json();
+    assert.equal(startData.pairUrl.includes('switch=1'), false);
+    const switching = await pairStart({ switchAccount: true });
+    assert.ok(switching.pairUrl.includes('&switch=1'));
+
+    // Cancelling at Google leaves the connected account alone, and the nonce is used up
+    const cancelUrl = `${base}/api/cloud-sync/oauth-callback?nonce=${switching.nonce}`;
+    assert.equal((await fetch(`${cancelUrl}&cancelled=1`, { redirect: 'manual' })).headers.get('location'), '/?pair_error=cancelled');
+    assert.equal((await fetch(`${cancelUrl}&token=late`, { redirect: 'manual' })).headers.get('location'), '/?pair_error=1');
+    assert.equal(cloudSync.token, 'ob_sync_personal_123');
+
+    // The same account with a new token keeps its key; another account gets neither key nor deletions
+    const { fact } = brain.upsertFact({ category: 'tercih', key: 'gecici', value: 'Silinecek bilgi' });
+    brain.deleteFact(fact.id);
+    cloudSync.e2eKey = { test: true };
+    cloudSync.lastPushAt = new Date().toISOString();
+    cloudSync._saveConfig = () => {};
+    cloudSync.configure({ token: 'ob_sync_personal_456', accountEmail: 'User@gmail.com' });
+    assert.ok(cloudSync.e2eKey);
+    assert.equal(brain.listDeletions().length, 1);
+    cloudSync.configure({ token: 'ob_sync_other', accountEmail: 'other@gmail.com' });
+    assert.equal(cloudSync.e2eKey, null);
+    assert.equal(cloudSync.lastPushAt, null);
+    assert.equal(brain.listDeletions().length, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     cloudSync.stop();
