@@ -13,6 +13,7 @@ declare(strict_types=1);
  *  - HttpOnly + Secure + SameSite=Lax cookie (Lax required for Google OAuth redirect return)
  *  - Per-session CSRF token validation (X-CSRF-Token) + Same-Origin check on mutating requests
  *  - IP-based brute-force rate limiting & 15-minute lockout (ob_auth_attempts), also for new accounts
+ *  - Admin panel routes (admin/*) need a web session of an admin; they return counts and account data, never content
  *  - Linking Google to an unverified e-mail account revokes the old password, token and sessions
  */
 
@@ -397,6 +398,18 @@ function ensureSchema(PDO $pdo, array $config): void
         }
     }
 
+    // Account status and last activity, for the admin panel
+    if (!columnExists($pdo, 'ob_users', 'last_active_at')) {
+        $pdo->exec("ALTER TABLE ob_users
+            ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'active',
+            ADD COLUMN last_active_at INT NOT NULL DEFAULT 0");
+        $upd = $pdo->prepare('UPDATE ob_users SET last_active_at = ? WHERE id = ?');
+        $pushes = $pdo->query("SELECT meta_key, meta_value FROM ob_sync_meta WHERE meta_key LIKE 'last\\_push\\_at:%'")->fetchAll();
+        foreach ($pushes as $row) {
+            $upd->execute([(int) isoToSeconds((string) $row['meta_value']), substr((string) $row['meta_key'], strlen('last_push_at:'))]);
+        }
+    }
+
     // Ensure default owner account exists so existing synced data and local sync_token keep working seamlessly
     $ownerExists = $pdo->query("SELECT id FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
     if (!$ownerExists) {
@@ -488,15 +501,48 @@ function createUserSession(PDO $pdo, string $userId, string $cookieName, int $se
     return ['csrfToken' => $csrfToken, 'sessionHash' => $tokenHash];
 }
 
+/**
+ * 0: normal user, 1: admin (made one in the panel), 2: head admin (the owner account, or an address in
+ * admin_emails of config.php). An address counts only on a Google-linked account, because e-mail sign-up
+ * does not prove who owns it.
+ */
+function adminLevel(array $user, array $config): int
+{
+    if (($user['id'] ?? '') === 'owner') return 2;
+    if (empty($user['google_sub'])) return 0;
+    $heads = array_map(fn($e) => strtolower(trim((string) $e)), (array) ($config['admin_emails'] ?? []));
+    if (in_array(strtolower((string) $user['email']), array_filter($heads), true)) return 2;
+    return ($user['role'] ?? '') === 'admin' ? 1 : 0;
+}
+
+/** Site-wide settings that head admins change in the panel. */
+function loadAppSettings(PDO $pdo): array
+{
+    $raw = $pdo->query("SELECT meta_value FROM ob_sync_meta WHERE meta_key = 'app:settings'")->fetchColumn();
+    $saved = $raw ? json_decode((string) $raw, true) : null;
+    return array_merge(['registrationOpen' => true, 'announcement' => ''], is_array($saved) ? $saved : []);
+}
+
+/** Notes that the account is in use, at most once every five minutes. */
+function touchLastActive(PDO $pdo, array $user): void
+{
+    if ((int) $user['last_active_at'] > time() - 300) return;
+    $pdo->prepare('UPDATE ob_users SET last_active_at = ? WHERE id = ?')->execute([time(), $user['id']]);
+}
+
 function getAuthContext(PDO $pdo, string $cookieName): array
 {
+    $suspended = ['authenticated' => false, 'suspended' => true, 'mode' => 'none', 'user' => null, 'csrfToken' => null, 'sessionHash' => null];
+
     // 1. Per-user Bearer sync token (Local OmniBase desktop sync)
     $bearer = getBearerToken();
     if ($bearer !== '' && strlen($bearer) >= 16) {
-        $stmt = $pdo->prepare('SELECT id, email, name, avatar_url, sync_token, role, google_sub FROM ob_users WHERE sync_token = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT id, email, name, avatar_url, sync_token, role, google_sub, status, last_active_at FROM ob_users WHERE sync_token = ? LIMIT 1');
         $stmt->execute([$bearer]);
         $user = $stmt->fetch();
         if ($user) {
+            if ($user['status'] === 'suspended') return $suspended;
+            touchLastActive($pdo, $user);
             return ['authenticated' => true, 'mode' => 'bearer', 'user' => $user, 'csrfToken' => null, 'sessionHash' => null];
         }
     }
@@ -506,7 +552,7 @@ function getAuthContext(PDO $pdo, string $cookieName): array
     if ($cookie !== '' && strlen($cookie) >= 32) {
         $tokenHash = hash('sha256', $cookie);
         $stmt = $pdo->prepare(
-            'SELECT s.token_hash, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.avatar_url, u.sync_token, u.role, u.google_sub
+            'SELECT s.token_hash, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.avatar_url, u.sync_token, u.role, u.google_sub, u.status, u.last_active_at
              FROM ob_sessions s
              INNER JOIN ob_users u ON u.id = s.user_id
              WHERE s.token_hash = ? LIMIT 1'
@@ -514,6 +560,8 @@ function getAuthContext(PDO $pdo, string $cookieName): array
         $stmt->execute([$tokenHash]);
         $row = $stmt->fetch();
         if ($row && (int) $row['expires_at'] > time()) {
+            if ($row['status'] === 'suspended') return $suspended;
+            touchLastActive($pdo, $row);
             $pdo->prepare('UPDATE ob_sessions SET last_seen_at = ? WHERE token_hash = ?')->execute([time(), $tokenHash]);
             return [
                 'authenticated' => true,
@@ -639,7 +687,9 @@ try {
             'role' => $auth['user']['role'],
             // Lets the desktop app show whether the account is linked to Google
             'provider' => !empty($auth['user']['google_sub']) ? 'google' : 'email',
+            'isAdmin' => $auth['mode'] === 'cookie' && adminLevel($auth['user'], $config) > 0,
         ] : null;
+        $appSettings = loadAppSettings($pdo);
         sendJson(200, [
             'ok' => true,
             'authRequired' => true,
@@ -647,6 +697,8 @@ try {
             'googleEnabled' => $googleEnabled,
             'csrfToken' => $auth['authenticated'] ? $auth['csrfToken'] : null,
             'user' => $userSafe,
+            'registrationOpen' => $appSettings['registrationOpen'],
+            'announcement' => $auth['authenticated'] ? $appSettings['announcement'] : '',
             'domain' => $config['domain'] ?? 'omnibase.com.tr',
         ]);
     }
@@ -747,11 +799,11 @@ try {
         }
 
         // Find by Google account id, then by verified email, or create a brand-new isolated user account
-        $stmt = $pdo->prepare('SELECT id, google_sub FROM ob_users WHERE google_sub = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT id, google_sub, status FROM ob_users WHERE google_sub = ? LIMIT 1');
         $stmt->execute([$googleSub]);
         $existing = $stmt->fetch();
         if (!$existing) {
-            $stmt = $pdo->prepare('SELECT id, google_sub FROM ob_users WHERE email = ? LIMIT 1');
+            $stmt = $pdo->prepare('SELECT id, google_sub, status FROM ob_users WHERE email = ? LIMIT 1');
             $stmt->execute([$email]);
             $existing = $stmt->fetch();
             if ($existing && !empty($existing['google_sub'])) {
@@ -759,6 +811,12 @@ try {
             }
         }
         $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+        if ($existing && $existing['status'] === 'suspended') {
+            redirectTo($baseUrl . '/?auth_error=' . urlencode('Hesabın askıya alındı. Destek: destek@omnibase.com.tr'));
+        }
+        if (!$existing && !loadAppSettings($pdo)['registrationOpen']) {
+            redirectTo($baseUrl . '/?auth_error=' . urlencode('Yeni kayıtlar şu an kapalı'));
+        }
 
         if ($existing) {
             $userId = (string) $existing['id'];
@@ -830,6 +888,10 @@ try {
             sendJson(429, ['ok' => false, 'error' => 'Çok fazla kayıt denemesi. 15 dakika sonra tekrar deneyin.']);
         }
 
+        if (!loadAppSettings($pdo)['registrationOpen']) {
+            sendJson(403, ['ok' => false, 'error' => 'Yeni kayıtlar şu an kapalı', 'code' => 'registration-closed']);
+        }
+
         $body = readJsonBody();
         $name = trim((string) ($body['name'] ?? ''));
         $email = strtolower(trim((string) ($body['email'] ?? '')));
@@ -885,12 +947,12 @@ try {
 
         $user = null;
         if ($email !== '') {
-            $uStmt = $pdo->prepare('SELECT id, password_hash FROM ob_users WHERE email = ? LIMIT 1');
+            $uStmt = $pdo->prepare('SELECT id, password_hash, status FROM ob_users WHERE email = ? LIMIT 1');
             $uStmt->execute([$email]);
             $user = $uStmt->fetch();
         } else {
             // Legacy single-password owner login fallback
-            $user = $pdo->query("SELECT id, password_hash FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
+            $user = $pdo->query("SELECT id, password_hash, status FROM ob_users WHERE id = 'owner' LIMIT 1")->fetch();
         }
 
         // Always spend the time of one check, so the answer time does not tell which addresses have an account
@@ -919,6 +981,9 @@ try {
 
         $pdo->prepare('DELETE FROM ob_auth_attempts WHERE ip_hash = ?')->execute([$ipHash]);
         $userId = (string) $user['id'];
+        if ($user['status'] === 'suspended') {
+            sendJson(403, ['ok' => false, 'error' => 'Hesabın askıya alındı. Destek: destek@omnibase.com.tr', 'code' => 'account-suspended']);
+        }
         $sess = createUserSession($pdo, $userId, $cookieName, $sessionTtl);
         logAudit($pdo, $userId, 'login_success', 'E-posta/şifre ile oturum açıldı');
         sendJson(200, ['ok' => true, 'authenticated' => true, 'csrfToken' => $sess['csrfToken']]);
@@ -937,6 +1002,9 @@ try {
     // -------------------------------------------------------------------------
     // AUTHENTICATED TENANT-ISOLATED ROUTES
     // -------------------------------------------------------------------------
+    if (!empty($auth['suspended'])) {
+        sendJson(403, ['ok' => false, 'error' => 'Hesabın askıya alındı. Destek: destek@omnibase.com.tr', 'code' => 'account-suspended']);
+    }
     if (!$auth['authenticated']) {
         sendJson(401, ['ok' => false, 'error' => 'Oturum gerekli', 'authRequired' => true]);
     }
@@ -946,6 +1014,267 @@ try {
 
     $userId = (string) $auth['user']['id'];
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    // -------------------------------------------------------------------------
+    // ADMIN PANEL (/admin): counts and account management. Never returns notes, chats or facts.
+    // -------------------------------------------------------------------------
+    if (strncmp($route, 'admin/', 6) === 0) {
+        // A sync token lies on disk on every paired computer, so it is not enough here.
+        $myLevel = $auth['mode'] === 'cookie' ? adminLevel($auth['user'], $config) : 0;
+        if ($myLevel < 1) {
+            sendJson(403, ['ok' => false, 'error' => 'Bu sayfa yalnızca yöneticiler içindir', 'code' => 'admin-only']);
+        }
+        $daysAgo = fn(int $days): string => gmdate('Y-m-d\TH:i:s\Z', time() - $days * 86400);
+
+        if ($route === 'admin/overview' && $method === 'GET') {
+            $uStmt = $pdo->prepare(
+                "SELECT COUNT(*) AS total,
+                        COALESCE(SUM(created_at >= ?), 0) AS new7,
+                        COALESCE(SUM(created_at >= ?), 0) AS new30,
+                        COALESCE(SUM(last_active_at >= ?), 0) AS active7,
+                        COALESCE(SUM(last_active_at >= ?), 0) AS active30,
+                        COALESCE(SUM(google_sub IS NOT NULL), 0) AS google,
+                        COALESCE(SUM(status = 'suspended'), 0) AS suspended
+                 FROM ob_users"
+            );
+            $uStmt->execute([$daysAgo(7), $daysAgo(30), time() - 7 * 86400, time() - 30 * 86400]);
+            $users = array_map('intval', $uStmt->fetch());
+            $users['encrypted'] = (int) $pdo->query("SELECT COUNT(*) FROM ob_sync_meta WHERE meta_key LIKE 'e2e:%'")->fetchColumn();
+
+            $content = [];
+            foreach (['notes' => 'ob_notes', 'conversations' => 'ob_conversations', 'facts' => 'ob_facts', 'projects' => 'ob_projects',
+                      'codeDecisions' => 'ob_code_decisions', 'codeCheckpoints' => 'ob_code_checkpoints'] as $key => $table) {
+                $content[$key] = (int) $pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+            }
+
+            $sStmt = $pdo->prepare('SELECT LEFT(created_at, 10) AS day, COUNT(*) AS n FROM ob_users WHERE created_at >= ? GROUP BY LEFT(created_at, 10)');
+            $sStmt->execute([gmdate('Y-m-d', time() - 29 * 86400)]);
+            $perDay = [];
+            foreach ($sStmt->fetchAll() as $row) $perDay[$row['day']] = (int) $row['n'];
+            $signups = [];
+            for ($i = 29; $i >= 0; $i--) {
+                $day = gmdate('Y-m-d', time() - $i * 86400);
+                $signups[] = ['day' => $day, 'count' => $perDay[$day] ?? 0];
+            }
+
+            $sources = array_map(
+                fn($r) => ['source' => (string) $r['source_ai'], 'count' => (int) $r['n']],
+                $pdo->query('SELECT source_ai, COUNT(*) AS n FROM ob_conversations GROUP BY source_ai ORDER BY n DESC LIMIT 8')->fetchAll()
+            );
+
+            $fStmt = $pdo->prepare("SELECT COUNT(*) FROM ob_audit_log WHERE created_at >= ? AND event_type IN ('login_failed', 'login_lockout')");
+            $fStmt->execute([$daysAgo(1)]);
+            $lStmt = $pdo->prepare('SELECT COUNT(*) FROM ob_auth_attempts WHERE locked_until > ?');
+            $lStmt->execute([time()]);
+            $release = json_decode((string) @file_get_contents(__DIR__ . '/downloads/manifest.json'), true);
+
+            sendJson(200, [
+                'ok' => true,
+                'level' => $myLevel,
+                'users' => $users,
+                'content' => $content,
+                'signups' => $signups,
+                'sources' => $sources,
+                'security' => ['failedLogins24h' => (int) $fStmt->fetchColumn(), 'lockedNow' => (int) $lStmt->fetchColumn()],
+                'system' => [
+                    'databaseBytes' => (int) $pdo->query('SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchColumn(),
+                    'php' => PHP_VERSION,
+                    'database' => (string) $pdo->query('SELECT VERSION()')->fetchColumn(),
+                    'appVersion' => is_array($release) ? ($release['version'] ?? null) : null,
+                    'appBuiltAt' => is_array($release) ? ($release['builtAt'] ?? null) : null,
+                    'googleEnabled' => $googleEnabled,
+                ],
+            ]);
+        }
+
+        if ($route === 'admin/users' && $method === 'GET') {
+            $perPage = 25;
+            $page = max(1, min(100000, (int) ($_GET['page'] ?? 1)));
+            $orders = ['newest' => 'created_at DESC', 'active' => 'last_active_at DESC', 'email' => 'email ASC'];
+            $order = $orders[(string) ($_GET['sort'] ?? '')] ?? $orders['newest'];
+            $where = [];
+            $args = [];
+            $q = trim((string) ($_GET['q'] ?? ''));
+            if ($q !== '') {
+                $like = '%' . addcslashes(substr($q, 0, 200), '\\%_') . '%';
+                $where[] = '(email LIKE ? OR name LIKE ?)';
+                array_push($args, $like, $like);
+            }
+            if (($_GET['status'] ?? '') === 'suspended') $where[] = "status = 'suspended'";
+            $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+
+            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM ob_users $whereSql");
+            $cStmt->execute($args);
+            $total = (int) $cStmt->fetchColumn();
+            $offset = ($page - 1) * $perPage;
+            $uStmt = $pdo->prepare(
+                "SELECT id, email, name, google_sub, role, status, created_at, last_active_at
+                 FROM ob_users $whereSql ORDER BY $order, id ASC LIMIT $perPage OFFSET $offset"
+            );
+            $uStmt->execute($args);
+            $rows = $uStmt->fetchAll();
+
+            // Counts and sizes only for the accounts on this page
+            $usage = [];
+            $encrypted = [];
+            if ($rows) {
+                $ids = array_column($rows, 'id');
+                $marks = implode(',', array_fill(0, count($ids), '?'));
+                $parts = ['notes' => ['ob_notes', 'LENGTH(content)'], 'conversations' => ['ob_conversations', 'LENGTH(messages_json)'], 'facts' => ['ob_facts', 'LENGTH(value)']];
+                foreach ($parts as $key => [$table, $size]) {
+                    $gStmt = $pdo->prepare("SELECT user_id, COUNT(*) AS n, COALESCE(SUM($size), 0) AS bytes FROM $table WHERE user_id IN ($marks) GROUP BY user_id");
+                    $gStmt->execute($ids);
+                    foreach ($gStmt->fetchAll() as $g) {
+                        $usage[$g['user_id']][$key] = (int) $g['n'];
+                        $usage[$g['user_id']]['bytes'] = ($usage[$g['user_id']]['bytes'] ?? 0) + (int) $g['bytes'];
+                    }
+                }
+                $eStmt = $pdo->prepare("SELECT meta_key FROM ob_sync_meta WHERE meta_key IN ($marks)");
+                $eStmt->execute(array_map(fn($id) => 'e2e:' . $id, $ids));
+                $encrypted = array_flip($eStmt->fetchAll(PDO::FETCH_COLUMN));
+            }
+
+            sendJson(200, [
+                'ok' => true,
+                'level' => $myLevel,
+                'total' => $total,
+                'page' => $page,
+                'pages' => max(1, (int) ceil($total / $perPage)),
+                'users' => array_map(function ($u) use ($config, $usage, $encrypted, $myLevel, $userId) {
+                    $level = adminLevel($u, $config);
+                    $own = $usage[$u['id']] ?? [];
+                    return [
+                        'id' => $u['id'],
+                        'email' => $u['email'],
+                        'name' => $u['name'],
+                        'provider' => !empty($u['google_sub']) ? 'google' : 'email',
+                        'level' => $level,
+                        'status' => $u['status'],
+                        'createdAt' => $u['created_at'],
+                        'lastActiveAt' => (int) $u['last_active_at'] > 0 ? gmdate('Y-m-d\TH:i:s\Z', (int) $u['last_active_at']) : null,
+                        'notes' => $own['notes'] ?? 0,
+                        'conversations' => $own['conversations'] ?? 0,
+                        'facts' => $own['facts'] ?? 0,
+                        'bytes' => $own['bytes'] ?? 0,
+                        'encrypted' => isset($encrypted['e2e:' . $u['id']]),
+                        'isMe' => $u['id'] === $userId,
+                        'canManage' => $u['id'] !== $userId && $level < $myLevel,
+                    ];
+                }, $rows),
+            ]);
+        }
+
+        if ($route === 'admin/user-action' && $method === 'POST') {
+            $body = readJsonBody();
+            $action = (string) ($body['action'] ?? '');
+            $tStmt = $pdo->prepare('SELECT id, email, google_sub, role FROM ob_users WHERE id = ?');
+            $tStmt->execute([(string) ($body['id'] ?? '')]);
+            $target = $tStmt->fetch();
+            if (!$target) sendJson(404, ['ok' => false, 'error' => 'Kullanıcı bulunamadı']);
+            $targetId = (string) $target['id'];
+            // Nobody can lock themselves out, and an admin cannot act against an equal or higher one
+            if ($targetId === $userId || adminLevel($target, $config) >= $myLevel) {
+                sendJson(403, ['ok' => false, 'error' => 'Bu hesap üzerinde işlem yetkin yok']);
+            }
+            if (in_array($action, ['make-admin', 'remove-admin'], true) && $myLevel < 2) {
+                sendJson(403, ['ok' => false, 'error' => 'Yönetici yetkisini yalnızca baş yönetici değiştirebilir']);
+            }
+
+            // Ends every web session and unpairs every computer
+            $revokeAccess = function () use ($pdo, $targetId, $nowIso): void {
+                $pdo->prepare('DELETE FROM ob_sessions WHERE user_id = ?')->execute([$targetId]);
+                $pdo->prepare('UPDATE ob_users SET sync_token = ?, updated_at = ? WHERE id = ?')
+                    ->execute(['ob_sync_' . bin2hex(random_bytes(20)), $nowIso, $targetId]);
+            };
+
+            if ($action === 'suspend') {
+                $pdo->prepare("UPDATE ob_users SET status = 'suspended', updated_at = ? WHERE id = ?")->execute([$nowIso, $targetId]);
+                $pdo->prepare('DELETE FROM ob_sessions WHERE user_id = ?')->execute([$targetId]);
+            } elseif ($action === 'activate') {
+                $pdo->prepare("UPDATE ob_users SET status = 'active', updated_at = ? WHERE id = ?")->execute([$nowIso, $targetId]);
+            } elseif ($action === 'sign-out') {
+                $revokeAccess();
+            } elseif ($action === 'make-admin') {
+                if (empty($target['google_sub'])) {
+                    sendJson(400, ['ok' => false, 'error' => 'Yalnızca Google ile giriş yapan hesaplar yönetici olabilir (e-posta doğrulanmış olmalı)']);
+                }
+                $pdo->prepare("UPDATE ob_users SET role = 'admin', updated_at = ? WHERE id = ?")->execute([$nowIso, $targetId]);
+            } elseif ($action === 'remove-admin') {
+                $pdo->prepare("UPDATE ob_users SET role = 'user', updated_at = ? WHERE id = ?")->execute([$nowIso, $targetId]);
+            } elseif ($action === 'delete') {
+                if (strcasecmp(trim((string) ($body['confirm'] ?? '')), (string) $target['email']) !== 0) {
+                    sendJson(400, ['ok' => false, 'error' => 'Silmek için hesabın e-posta adresini aynen yaz']);
+                }
+                $pdo->beginTransaction();
+                try {
+                    foreach (['ob_projects', 'ob_notes', 'ob_facts', 'ob_conversations', 'ob_code_decisions', 'ob_code_checkpoints',
+                              'ob_deletions', 'ob_sessions', 'ob_audit_log'] as $table) {
+                        $pdo->prepare("DELETE FROM $table WHERE user_id = ?")->execute([$targetId]);
+                    }
+                    $pdo->prepare('DELETE FROM ob_sync_meta WHERE meta_key IN (?, ?)')->execute(['last_push_at:' . $targetId, 'e2e:' . $targetId]);
+                    $pdo->prepare('DELETE FROM ob_users WHERE id = ?')->execute([$targetId]);
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    $pdo->rollBack();
+                    throw $e;
+                }
+            } else {
+                sendJson(400, ['ok' => false, 'error' => 'Bilinmeyen işlem']);
+            }
+            logAudit($pdo, $userId, 'admin_' . str_replace('-', '_', $action), 'Hesap: ' . $targetId);
+            sendJson(200, ['ok' => true]);
+        }
+
+        if ($route === 'admin/audit' && $method === 'GET') {
+            $where = ['a.id < ?'];
+            $args = [max(1, (int) ($_GET['before'] ?? PHP_INT_MAX))];
+            $groups = [
+                'security' => ['login_failed', 'login_lockout', 'token_rotated', 'logout_all', 'google_linked'],
+                'accounts' => ['register', 'google_login', 'login_success', 'desktop_paired'],
+            ];
+            $group = (string) ($_GET['group'] ?? '');
+            if (isset($groups[$group])) {
+                $where[] = 'a.event_type IN (' . implode(',', array_fill(0, count($groups[$group]), '?')) . ')';
+                array_push($args, ...$groups[$group]);
+            } elseif ($group === 'admin') {
+                $where[] = "a.event_type LIKE 'admin\\_%'";
+            } else {
+                $where[] = "a.event_type <> 'sync_push'"; // one per backup, would bury everything else
+            }
+            $aStmt = $pdo->prepare(
+                'SELECT a.id, a.event_type, a.ip_masked, a.detail, a.created_at, u.email
+                 FROM ob_audit_log a LEFT JOIN ob_users u ON u.id = a.user_id
+                 WHERE ' . implode(' AND ', $where) . ' ORDER BY a.id DESC LIMIT 51'
+            );
+            $aStmt->execute($args);
+            $events = $aStmt->fetchAll();
+            sendJson(200, ['ok' => true, 'events' => array_slice($events, 0, 50), 'hasMore' => count($events) > 50]);
+        }
+
+        if ($route === 'admin/settings' && $method === 'GET') {
+            sendJson(200, ['ok' => true, 'level' => $myLevel, 'settings' => loadAppSettings($pdo)]);
+        }
+
+        if ($route === 'admin/settings' && $method === 'POST') {
+            if ($myLevel < 2) sendJson(403, ['ok' => false, 'error' => 'Ayarları yalnızca baş yönetici değiştirebilir']);
+            $body = readJsonBody();
+            $settings = loadAppSettings($pdo);
+            if (is_bool($body['registrationOpen'] ?? null)) $settings['registrationOpen'] = $body['registrationOpen'];
+            if (is_string($body['announcement'] ?? null)) {
+                $text = trim($body['announcement']);
+                if (strlen($text) > 600) sendJson(400, ['ok' => false, 'error' => 'Duyuru çok uzun']);
+                $settings['announcement'] = $text;
+            }
+            $pdo->prepare(
+                "INSERT INTO ob_sync_meta (meta_key, meta_value, updated_at) VALUES ('app:settings', ?, ?)
+                 ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value), updated_at = VALUES(updated_at)"
+            )->execute([json_encode($settings, JSON_UNESCAPED_UNICODE), $nowIso]);
+            logAudit($pdo, $userId, 'admin_settings', 'Kayıtlar ' . ($settings['registrationOpen'] ? 'açık' : 'kapalı') . ', duyuru ' . ($settings['announcement'] === '' ? 'yok' : 'var'));
+            sendJson(200, ['ok' => true, 'settings' => $settings]);
+        }
+
+        sendJson(404, ['ok' => false, 'error' => 'Endpoint bulunamadı']);
+    }
+
     $syncMetaKey = 'last_push_at:' . $userId;
     $e2eMetaKey = 'e2e:' . $userId;
 

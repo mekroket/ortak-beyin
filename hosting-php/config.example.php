@@ -23,6 +23,12 @@ return [
     'sync_token' => 'change-me-long-random-sync-token',
     'session_secret' => 'change-me-random-session-secret',
 
+    // Yönetici paneline (/admin) girebilecek hesaplar. Bu adreslerle GOOGLE üzerinden giriş yapılmalıdır;
+    // e-posta/şifre ile açılan hesaplar adres doğrulanmadığı için yönetici sayılmaz.
+    'admin_emails' => [
+        // 'adin@gmail.com',
+    ],
+
     // Google ile Giriş (Google Cloud Console -> OAuth 2.0 Client ID)
     // Authorized redirect URI: https://omnibase.com.tr/api.php?route=auth/google-callback
     'google_client_id' => '',

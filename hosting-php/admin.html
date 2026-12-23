@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>OmniBase Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/admin.css" />
+</head>
+<body class="admin-body">
+  <!-- Everything below is built by admin.js from text, never from HTML, because names and e-mails are user input -->
+  <header class="admin-top">
+    <a class="admin-brand" href="/app.html"><img src="/icon.svg" alt="" width="20" height="20" /><span>OmniBase</span></a>
+    <nav id="admin-tabs" class="admin-tabs"></nav>
+    <div class="admin-top-actions">
+      <button id="btn-lang" class="btn btn-sm" type="button"></button>
+      <a id="link-back" class="btn btn-sm" href="/app.html"></a>
+    </div>
+  </header>
+  <main id="admin-main" class="admin-main" tabindex="-1"></main>
+  <dialog id="admin-dialog" class="admin-dialog"></dialog>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/i18n.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>

@@ -38,10 +38,11 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
   const q = (v) => `'${String(v).replace(/[\\']/g, '\\$&')}'`;
   fs.writeFileSync(path.join(dir, 'config.php'), `<?php return [
     'domain' => '127.0.0.1', 'base_url' => ${q(base)},
-    'db' => ['host' => ${q(process.env.OMNIBASE_PHP_TEST_DB_HOST || '127.0.0.1')}, 'port' => 3306, 'name' => ${q(dbName)},
+    'db' => ['host' => ${q(process.env.OMNIBASE_PHP_TEST_DB_HOST || '127.0.0.1')}, 'port' => ${Number(process.env.OMNIBASE_PHP_TEST_DB_PORT) || 3306}, 'name' => ${q(dbName)},
              'user' => ${q(process.env.OMNIBASE_PHP_TEST_DB_USER || 'root')}, 'pass' => ${q(process.env.OMNIBASE_PHP_TEST_DB_PASS || '')}],
     'owner_email' => 'owner@example.com', 'owner_name' => 'Owner', 'auth_password_hash' => '',
     'sync_token' => 'owner-token-for-tests-only', 'session_secret' => 'secret-for-tests-only',
+    'admin_emails' => ['Boss@example.com'],
     'google_client_id' => 'test-client', 'google_client_secret' => 'test-secret',
   ];`);
 
@@ -153,6 +154,87 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     assert.equal(await tokenOf(again.cookie), newToken);
     const other = await googleLogin({ sub: 'g-2', email: 'ayse@example.com', email_verified: true, name: 'X' });
     assert.ok(other.location.includes('auth_error'));
+
+    // Admin panel: only for a Google-proven address from config.php (or admins it appoints), only in a web session
+    const signIn = async (sub, email) => {
+      const login = await googleLogin({ sub, email, email_verified: true, name: email.split('@')[0] });
+      const status = (await api('auth/status', { cookie: login.cookie })).data;
+      return { cookie: login.cookie, csrf: status.csrfToken, id: status.user && status.user.id, isAdmin: status.user && status.user.isAdmin, location: login.location };
+    };
+    const fake = await api('auth/register', { method: 'POST', body: { name: 'Sahte', email: 'boss@example.com', password: 'parola-12345' } });
+    assert.equal((await api('auth/status', { cookie: fake.cookie })).data.user.isAdmin, false);
+    assert.equal((await api('admin/overview', { cookie: fake.cookie })).status, 403);
+    const boss = await signIn('g-boss', 'boss@example.com');
+    assert.equal(boss.isAdmin, true);
+    assert.equal((await api('admin/overview', { cookie: fake.cookie })).status, 401);
+    assert.equal((await api('admin/overview')).status, 401);
+    assert.equal((await api('admin/overview', { token: await tokenOf(boss.cookie) })).status, 403);
+
+    const user = await signIn('g-1', 'ayse@example.com');
+    const helper = await signIn('g-helper', 'yardimci@example.com');
+    assert.equal(user.isAdmin, false);
+    for (const route of ['overview', 'users', 'audit', 'settings']) {
+      assert.equal((await api(`admin/${route}`, { cookie: user.cookie })).status, 403, route);
+      assert.equal((await api(`admin/${route}`, { cookie: boss.cookie })).status, 200, `${route} ${phpLog}`);
+    }
+    const overview = (await api('admin/overview', { cookie: boss.cookie })).data;
+    assert.equal(overview.users.total, 4); // owner, ayse, boss, yardimci
+    assert.equal(overview.users.new7, 4);
+    assert.equal(overview.signups.at(-1).count + overview.signups.at(-2).count, 4);
+    assert.ok(overview.users.active7 >= 3);
+    assert.ok(overview.content.notes >= 2 && overview.system.databaseBytes > 0);
+
+    const list = async (query = '') => (await api('admin/users', { cookie: boss.cookie, query })).data;
+    const found = await list('&q=AYSE&sort=active');
+    assert.equal(found.total, 1);
+    assert.ok(found.users[0].notes >= 2 && found.users[0].bytes > 0 && found.users[0].lastActiveAt);
+    assert.equal((await list('&q=%25')).total, 0);
+    // Neither content nor credentials leave the server
+    const everything = JSON.stringify([overview, await list(), (await api('admin/audit', { cookie: boss.cookie })).data]);
+    for (const secret of ['kalacak', 'webden', 'ob_sync_', 'password', '$2y$', 'owner-token']) assert.ok(!everything.includes(secret), secret);
+
+    const act = (who, id, action, extra = {}) => api('admin/user-action', { method: 'POST', cookie: who.cookie, csrf: who.csrf, body: { id, action, ...extra } });
+    assert.equal((await api('admin/user-action', { method: 'POST', cookie: boss.cookie, body: { id: user.id, action: 'suspend' } })).status, 403); // no CSRF token
+    assert.equal((await act(boss, boss.id, 'suspend')).status, 403);
+    assert.equal((await act(boss, 'owner', 'delete', { confirm: 'owner@example.com' })).status, 403);
+    assert.equal((await act(user, helper.id, 'suspend')).status, 403);
+    assert.equal((await act(boss, helper.id, 'make-admin')).status, 200);
+    assert.equal((await api('admin/overview', { cookie: helper.cookie })).status, 200);
+    assert.equal((await act(helper, boss.id, 'suspend')).status, 403);
+    assert.equal((await act(helper, user.id, 'make-admin')).status, 403);
+    assert.equal((await api('admin/settings', { method: 'POST', cookie: helper.cookie, csrf: helper.csrf, body: { registrationOpen: false } })).status, 403);
+
+    // Suspended: web session, sync token and Google sign-in all stop; reactivating brings the data back
+    assert.equal((await act(helper, user.id, 'suspend')).status, 200);
+    assert.equal((await api('sync/pull', { token: newToken })).data.code, 'account-suspended');
+    assert.equal((await api('bootstrap', { cookie: user.cookie })).status, 401);
+    assert.ok((await signIn('g-1', 'ayse@example.com')).location.includes('auth_error'));
+    assert.equal((await list('&status=suspended')).total, 1);
+    assert.equal((await act(helper, user.id, 'activate')).status, 200);
+    assert.ok((await pull(newToken)).notes.length >= 2);
+    assert.equal((await act(helper, user.id, 'sign-out')).status, 200);
+    assert.equal((await api('sync/pull', { token: newToken })).status, 401);
+
+    // Settings: closed sign-up and the announcement
+    const setSettings = (body) => api('admin/settings', { method: 'POST', cookie: boss.cookie, csrf: boss.csrf, body });
+    assert.equal((await setSettings({ registrationOpen: false, announcement: 'Bakım <b>22:00</b>' })).status, 200);
+    assert.equal((await api('auth/register', { method: 'POST', body: { name: 'Yeni', email: 'yeni@example.com', password: 'parola-12345' } })).status, 403);
+    assert.ok((await signIn('g-new', 'yeni@example.com')).location.includes('auth_error'));
+    const userAgain = await signIn('g-1', 'ayse@example.com');
+    assert.equal((await api('auth/status', { cookie: userAgain.cookie })).data.announcement, 'Bakım <b>22:00</b>');
+    assert.equal((await api('auth/status')).data.announcement, '');
+    assert.equal((await setSettings({ registrationOpen: true, announcement: '' })).status, 200);
+
+    // Deleting needs the address typed, removes everything of that account and nothing of others
+    const before = (await list()).users.find((u) => u.id === boss.id);
+    assert.equal((await act(boss, user.id, 'delete', { confirm: 'baska@example.com' })).status, 400);
+    assert.equal((await act(boss, user.id, 'delete', { confirm: 'ayse@example.com' })).status, 200);
+    assert.equal((await list('&q=ayse')).total, 0);
+    assert.equal((await api('bootstrap', { cookie: userAgain.cookie })).status, 401);
+    assert.equal((await api('admin/overview', { cookie: boss.cookie })).data.content.notes, 0);
+    assert.ok(before && (await list()).users.some((u) => u.id === boss.id));
+    const log = (await api('admin/audit', { cookie: boss.cookie, query: '&group=admin' })).data.events.map((e) => e.event_type);
+    assert.ok(log.includes('admin_delete') && log.includes('admin_suspend') && log.every((e) => e.startsWith('admin_')));
 
     // Sign-up limit per address
     let last;

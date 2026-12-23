@@ -24,6 +24,7 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'server', 'assistant-chat.js'),
     path.join(ROOT, 'server', 'datasets.js'),
     path.join(ROOT, 'hosting-php', 'app.js'),
+    path.join(ROOT, 'hosting-php', 'admin.js'),
     path.join(ROOT, 'hosting-php', 'landing.js'),
     path.join(ROOT, 'hosting-php', 'pages.js'),
     path.join(ROOT, 'hosting-php', 'sw.js'),
@@ -44,6 +45,25 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
   for (const f of files) {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
   }
+});
+
+test('UI 1b. Every website file is deployed, and the admin panel is translated and safe under the site CSP', () => {
+  const site = path.join(ROOT, 'hosting-php');
+  const deploy = fs.readFileSync(path.join(ROOT, '.cpanel.yml'), 'utf8');
+  const missing = fs.readdirSync(site, { withFileTypes: true })
+    .filter((f) => f.isFile() && f.name !== 'config.php' && !deploy.includes(`hosting-php/${f.name} `))
+    .map((f) => f.name);
+  assert.deepEqual(missing, [], 'missing in .cpanel.yml');
+
+  const js = fs.readFileSync(path.join(site, 'admin.js'), 'utf8');
+  assert.equal(/innerHTML|insertAdjacentHTML|document\.write/.test(js), false, 'user names must never be parsed as HTML');
+  const html = fs.readFileSync(path.join(site, 'admin.html'), 'utf8');
+  assert.equal(/<script(?![^>]*src=)|\sstyle=|\son\w+=/.test(html), false);
+  // eslint-style check without a dependency: both languages have the same keys, and every used key exists
+  const { en, tr } = new Function(`return ${js.match(/const TEXT = (\{[\s\S]*?\n  \});/)[1]}`)();
+  assert.deepEqual(Object.keys(tr).sort(), Object.keys(en).sort());
+  assert.deepEqual(Object.keys(tr.ev).sort(), Object.keys(en.ev).sort());
+  for (const m of js.matchAll(/\bt\('(\w+)'/g)) assert.ok(en[m[1]], `missing text: ${m[1]}`);
 });
 
 test('UI 2. Every getElementById in app.js exists in index.html and zero emojis remain in index.html/app.js', () => {

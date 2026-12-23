@@ -33,6 +33,18 @@ Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yükle
    - **AI Bağlantısı & Uygulama** sekmesinde **Bulut Yedekleme & Mobil Erişim (omnibase.com.tr)** kartında **Şimdi Senkronize Et** butonuna bas.
    - Bundan sonra yaptığın her değişiklik otomatik olarak `omnibase.com.tr` üzerine yedeklenir!
 
+### Yönetici Paneli (`https://omnibase.com.tr/admin`)
+
+1. cPanel Dosya Yöneticisi ile `~/omnibase.com.tr/config.php` dosyasını aç ve `return [` satırının altına kendi Google adresini ekle:
+   ```php
+   'admin_emails' => ['adin@gmail.com'],
+   ```
+2. Sitede **Google ile Devam Et** ile o hesaptan giriş yap, sonra `/admin` adresini aç (web kasasının sol menüsünde de **Yönetici** bağlantısı çıkar).
+
+- Adres yalnızca Google ile giriş yapılmışsa geçerlidir; e-posta/şifre ile açılan hesaplar yönetici sayılmaz.
+- Panel yalnızca sayıları ve hesap bilgilerini gösterir; not, sohbet ve hafıza içerikleri görünmez.
+- Diğer yöneticileri panelden ekleyebilirsin. Onlar normal kullanıcıları yönetebilir ama ayarları ve yönetici yetkilerini değiştiremez.
+
 ---
 
 ## 2. Telefona PWA Olarak Kurma (iOS & Android)

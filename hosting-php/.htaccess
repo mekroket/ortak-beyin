@@ -40,6 +40,9 @@ ServerSignature Off
   RewriteRule ^(hakkimizda|about)/?$ hakkimizda.html [L,NC]
   RewriteRule ^(guide|docs|rehber|nasil-kullanilir)/?$ guide.html [L,NC]
 
+  # Admin panel (the API behind it checks who is asking)
+  RewriteRule ^(admin|yonetim)/?$ admin.html [L,NC]
+
   # OS-specific desktop installer downloads
   RewriteRule ^indir/windows/?$ api.php?route=download&platform=windows [L,NC,QSA]
   RewriteRule ^indir/mac(os)?/?$ api.php?route=download&platform=mac [L,NC,QSA]

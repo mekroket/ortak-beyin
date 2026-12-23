@@ -21,6 +21,7 @@
 
   // Turkish text for elements marked with data-i18n / data-i18n-attr in app.html.
   const STATIC_TR = {
+    'nav.admin': 'Yönetici',
     'auth.desc': 'Kişisel bilgi tabanına erişmek için kasayı aç. Oturumlar sunucu tarafında doğrulanır ve CSRF/hız sınırlaması ile korunur.',
     'auth.password': 'Erişim Şifresi',
     'auth.passwordPh': 'Şifreni gir',

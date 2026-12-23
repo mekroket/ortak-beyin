@@ -853,6 +853,9 @@
     const status = await api('auth/status');
     if (status.authenticated) {
       state.csrfToken = status.csrfToken;
+      el('nav-admin').classList.toggle('hidden', !status.user.isAdmin);
+      el('announcement').textContent = status.announcement || '';
+      el('announcement').classList.toggle('hidden', !status.announcement);
       showAppShell();
       await Promise.all([loadBootstrap(), loadSecurityOverview()]);
     } else {

@@ -797,6 +797,16 @@ input:focus, select:focus, textarea:focus {
   width: min(360px, 100%);
 }
 
+a.nav-item { text-decoration: none; }
+
+.announcement {
+  padding: 9px 18px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  white-space: pre-line;
+}
+
 .card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
