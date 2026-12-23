@@ -851,7 +851,9 @@
     loadStoredE2EKey();
 
     const status = await api('auth/status');
-    if (status.authenticated) {
+    if (status.authenticated && status.user.adminOnly) {
+      window.location.replace('/admin');
+    } else if (status.authenticated) {
       state.csrfToken = status.csrfToken;
       el('nav-admin').classList.toggle('hidden', !status.user.isAdmin);
       el('announcement').textContent = status.announcement || '';

@@ -166,6 +166,9 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     assert.equal((await api('admin/overview', { cookie: fake.cookie })).status, 403);
     const boss = await signIn('g-boss', 'boss@example.com');
     assert.equal(boss.isAdmin, true);
+    // The head admin lands in the panel, everybody else in the vault
+    assert.ok(boss.location.endsWith('/admin'), boss.location);
+    assert.equal((await api('auth/status', { cookie: boss.cookie })).data.user.adminOnly, true);
     assert.equal((await api('admin/overview', { cookie: fake.cookie })).status, 401);
     assert.equal((await api('admin/overview')).status, 401);
     assert.equal((await api('admin/overview', { token: await tokenOf(boss.cookie) })).status, 403);
@@ -178,25 +181,47 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     const user = await signIn('g-1', 'ayse@example.com');
     const helper = await signIn('g-helper', 'yardimci@example.com');
     assert.equal(user.isAdmin, false);
-    for (const route of ['overview', 'users', 'audit', 'settings']) {
+    assert.ok(user.location.endsWith('/app.html'), user.location);
+    for (const route of ['overview', 'data', 'users', 'audit', 'settings']) {
       assert.equal((await api(`admin/${route}`, { cookie: user.cookie })).status, 403, route);
       assert.equal((await api(`admin/${route}`, { cookie: boss.cookie })).status, 200, `${route} ${phpLog}`);
     }
     const overview = (await api('admin/overview', { cookie: boss.cookie })).data;
     assert.equal(overview.users.total, 4); // owner, ayse, boss, yardimci
-    assert.equal(overview.users.new7, 4);
-    assert.equal(overview.signups.at(-1).count + overview.signups.at(-2).count, 4);
+    assert.equal(overview.users.newInPeriod, 4);
+    const sum = (series) => series.reduce((n, d) => n + d.count, 0);
+    assert.equal(overview.signups.length, 30);
+    assert.equal(sum(overview.signups), 4);
+    assert.ok(sum(overview.logins) >= 5 && sum(overview.backups) >= 5);
+    assert.equal(overview.users.backingUp, 2); // ayse and owner
+    assert.equal(overview.newest.length, 4);
+    assert.equal((await api('admin/overview', { cookie: boss.cookie, query: '&days=7' })).data.signups.length, 7);
+    const data = (await api('admin/data', { cookie: boss.cookie })).data;
+    assert.ok(data.content.notes.count >= 2 && data.content.notes.bytes > 0 && data.content.notes.users === 1);
+    assert.deepEqual(data.sources, [{ source: 'chatgpt', count: 1, users: 1 }]);
+    assert.equal(data.largest[0].email, 'ayse@example.com');
+    assert.equal(sum(data.newChats), 1);
     assert.ok(overview.users.active7 >= 3);
-    assert.ok(overview.content.notes >= 2 && overview.system.databaseBytes > 0);
+    assert.ok(overview.content.notes >= 2 && data.system.databaseBytes > 0);
 
     const list = async (query = '') => (await api('admin/users', { cookie: boss.cookie, query })).data;
     const found = await list('&q=AYSE&sort=active');
     assert.equal(found.total, 1);
-    assert.ok(found.users[0].notes >= 2 && found.users[0].bytes > 0 && found.users[0].lastActiveAt);
+    assert.ok(found.users[0].content.notes.count >= 2 && found.users[0].bytes > 0 && found.users[0].lastActiveAt && found.users[0].lastBackupAt);
+    assert.equal((await list('&sort=size')).users[0].email, 'ayse@example.com');
+    assert.equal((await list('&filter=google')).total, 3);
+    assert.equal((await list('&filter=email')).total, 1);
+    assert.equal((await list('&filter=inactive')).total, 0);
+    const person = (await api('admin/user', { cookie: boss.cookie, query: `&id=${user.id}` })).data;
+    assert.equal(person.user.email, 'ayse@example.com');
+    assert.ok(person.sessions.length >= 1 && person.events.length >= 5 && sum(person.logins) >= 1 && sum(person.backups) >= 5);
+    assert.deepEqual(person.sources, [{ source: 'chatgpt', count: 1 }]);
+    assert.equal((await api('admin/user', { cookie: user.cookie, query: `&id=${boss.id}` })).status, 403);
+    assert.equal((await api('admin/user', { cookie: boss.cookie, query: '&id=yok' })).status, 404);
     assert.equal((await list('&q=%25')).total, 0);
     // Neither content nor credentials leave the server
-    const everything = JSON.stringify([overview, await list(), (await api('admin/audit', { cookie: boss.cookie })).data]);
-    for (const secret of ['kalacak', 'webden', 'ob_sync_', 'password', '$2y$', 'owner-token']) assert.ok(!everything.includes(secret), secret);
+    const everything = JSON.stringify([overview, data, person, await list(), (await api('admin/audit', { cookie: boss.cookie })).data]);
+    for (const secret of ['kalacak', 'webden', 'b.md', 'yeniden', 'ob_sync_', 'token_hash', 'csrf', 'password', '$2y$', 'owner-token']) assert.ok(!everything.includes(secret), secret);
 
     const act = (who, id, action, extra = {}) => api('admin/user-action', { method: 'POST', cookie: who.cookie, csrf: who.csrf, body: { id, action, ...extra } });
     assert.equal((await api('admin/user-action', { method: 'POST', cookie: boss.cookie, body: { id: user.id, action: 'suspend' } })).status, 403); // no CSRF token
@@ -214,7 +239,7 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     assert.equal((await api('sync/pull', { token: newToken })).data.code, 'account-suspended');
     assert.equal((await api('bootstrap', { cookie: user.cookie })).status, 401);
     assert.ok((await signIn('g-1', 'ayse@example.com')).location.includes('auth_error'));
-    assert.equal((await list('&status=suspended')).total, 1);
+    assert.equal((await list('&filter=suspended')).total, 1);
     assert.equal((await act(helper, user.id, 'activate')).status, 200);
     assert.ok((await pull(newToken)).notes.length >= 2);
     assert.equal((await act(helper, user.id, 'sign-out')).status, 200);

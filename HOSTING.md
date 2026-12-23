@@ -39,7 +39,7 @@ Repoda hazır bulunan **`.cpanel.yml`** sayesinde her güncellemede dosya yükle
    ```php
    'admin_emails' => ['adin@gmail.com'],
    ```
-2. Sitede **Google ile Devam Et** ile o hesaptan giriş yap, sonra `/admin` adresini aç (web kasasının sol menüsünde de **Yönetici** bağlantısı çıkar).
+2. Sitede **Google ile Devam Et** ile o hesaptan giriş yap, panel kendiliğinden açılır. Bu hesapta web kasası yerine her zaman `/admin` açılır; masaüstü eşitlemesi etkilenmez.
 
 - Adres yalnızca Google ile giriş yapılmışsa geçerlidir; e-posta/şifre ile açılan hesaplar yönetici sayılmaz.
 - Panel yalnızca sayıları ve hesap bilgilerini gösterir; not, sohbet ve hafıza içerikleri görünmez.

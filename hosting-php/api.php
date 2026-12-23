@@ -696,6 +696,8 @@ try {
             // Lets the desktop app show whether the account is linked to Google
             'provider' => !empty($auth['user']['google_sub']) ? 'google' : 'email',
             'isAdmin' => $auth['mode'] === 'cookie' && adminLevel($auth['user'], $config) > 0,
+            // The Google head admins of config.php only manage the site; the web vault sends them to /admin
+            'adminOnly' => $auth['mode'] === 'cookie' && $auth['user']['id'] !== 'owner' && adminLevel($auth['user'], $config) === 2,
         ] : null;
         $appSettings = loadAppSettings($pdo);
         sendJson(200, [
@@ -874,7 +876,9 @@ try {
             }
         }
 
-        redirectTo($baseUrl . '/app.html');
+        $aStmt = $pdo->prepare('SELECT id, email, google_sub, role FROM ob_users WHERE id = ?');
+        $aStmt->execute([$userId]);
+        redirectTo($baseUrl . (adminLevel($aStmt->fetch(), $config) > 0 ? '/admin' : '/app.html'));
     }
 
     // -------------------------------------------------------------------------
@@ -1033,60 +1037,145 @@ try {
         }
         $daysAgo = fn(int $days): string => gmdate('Y-m-d\TH:i:s\Z', time() - $days * 86400);
 
+        $isoAt = fn($unix): ?string => (int) $unix > 0 ? gmdate('Y-m-d\TH:i:s\Z', (int) $unix) : null;
+        $days = in_array((int) ($_GET['days'] ?? 30), [7, 30, 90], true) ? (int) ($_GET['days'] ?? 30) : 30;
+
+        // [{day, count}] for every day of the period, days without rows included
+        $countPerDay = function (string $table, string $column, int $days, string $where = '', array $args = []) use ($pdo): array {
+            $stmt = $pdo->prepare(
+                "SELECT LEFT($column, 10) AS day, COUNT(*) AS n FROM $table WHERE $column >= ?" . ($where !== '' ? " AND $where" : '') . " GROUP BY LEFT($column, 10)"
+            );
+            $stmt->execute([gmdate('Y-m-d', time() - ($days - 1) * 86400), ...$args]);
+            $found = [];
+            foreach ($stmt->fetchAll() as $row) $found[$row['day']] = (int) $row['n'];
+            $series = [];
+            for ($i = $days - 1; $i >= 0; $i--) {
+                $day = gmdate('Y-m-d', time() - $i * 86400);
+                $series[] = ['day' => $day, 'count' => $found[$day] ?? 0];
+            }
+            return $series;
+        };
+        $loginEvents = "event_type IN ('login_success', 'google_login')";
+
+        // What each account stores, as counts and bytes. The content itself is never selected.
+        $contentTables = [
+            'notes' => ['ob_notes', 'LENGTH(content)'],
+            'conversations' => ['ob_conversations', 'LENGTH(messages_json)'],
+            'facts' => ['ob_facts', 'LENGTH(value)'],
+            'projects' => ['ob_projects', "LENGTH(COALESCE(description, ''))"],
+            'codeDecisions' => ['ob_code_decisions', 'LENGTH(rationale)'],
+            'codeCheckpoints' => ['ob_code_checkpoints', 'LENGTH(summary)'],
+        ];
+        $describeUsers = function (array $rows) use ($pdo, $config, $contentTables, $myLevel, $userId, $isoAt): array {
+            if (!$rows) return [];
+            $ids = array_column($rows, 'id');
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $usage = [];
+            foreach ($contentTables as $key => [$table, $size]) {
+                $gStmt = $pdo->prepare("SELECT user_id, COUNT(*) AS n, COALESCE(SUM($size), 0) AS bytes FROM $table WHERE user_id IN ($marks) GROUP BY user_id");
+                $gStmt->execute($ids);
+                foreach ($gStmt->fetchAll() as $g) $usage[$g['user_id']][$key] = ['count' => (int) $g['n'], 'bytes' => (int) $g['bytes']];
+            }
+            $mStmt = $pdo->prepare("SELECT meta_key, meta_value FROM ob_sync_meta WHERE meta_key IN ($marks, $marks)");
+            $mStmt->execute([...array_map(fn($id) => 'e2e:' . $id, $ids), ...array_map(fn($id) => 'last_push_at:' . $id, $ids)]);
+            $meta = $mStmt->fetchAll(PDO::FETCH_KEY_PAIR);
+            return array_map(function ($u) use ($config, $contentTables, $usage, $meta, $myLevel, $userId, $isoAt) {
+                $level = adminLevel($u, $config);
+                $content = [];
+                foreach ($contentTables as $key => $_) $content[$key] = $usage[$u['id']][$key] ?? ['count' => 0, 'bytes' => 0];
+                return [
+                    'id' => $u['id'],
+                    'email' => $u['email'],
+                    'name' => $u['name'],
+                    'provider' => !empty($u['google_sub']) ? 'google' : 'email',
+                    'level' => $level,
+                    'status' => $u['status'],
+                    'createdAt' => $u['created_at'],
+                    'lastActiveAt' => $isoAt($u['last_active_at']),
+                    'lastBackupAt' => $meta['last_push_at:' . $u['id']] ?? null,
+                    'encrypted' => isset($meta['e2e:' . $u['id']]),
+                    'content' => $content,
+                    'bytes' => array_sum(array_column($content, 'bytes')),
+                    'isMe' => $u['id'] === $userId,
+                    'canManage' => $u['id'] !== $userId && $level < $myLevel,
+                ];
+            }, $rows);
+        };
+        $userColumns = 'id, email, name, google_sub, role, status, created_at, last_active_at';
+        $sizeSql = '((SELECT COALESCE(SUM(LENGTH(content)), 0) FROM ob_notes WHERE user_id = ob_users.id)
+                   + (SELECT COALESCE(SUM(LENGTH(messages_json)), 0) FROM ob_conversations WHERE user_id = ob_users.id))';
+
         if ($route === 'admin/overview' && $method === 'GET') {
             $uStmt = $pdo->prepare(
                 "SELECT COUNT(*) AS total,
-                        COALESCE(SUM(created_at >= ?), 0) AS new7,
-                        COALESCE(SUM(created_at >= ?), 0) AS new30,
+                        COALESCE(SUM(created_at >= ?), 0) AS newInPeriod,
+                        COALESCE(SUM(created_at >= ? AND created_at < ?), 0) AS newBefore,
+                        COALESCE(SUM(last_active_at >= ?), 0) AS active1,
                         COALESCE(SUM(last_active_at >= ?), 0) AS active7,
                         COALESCE(SUM(last_active_at >= ?), 0) AS active30,
+                        COALESCE(SUM(last_active_at = 0), 0) AS neverActive,
                         COALESCE(SUM(google_sub IS NOT NULL), 0) AS google,
                         COALESCE(SUM(status = 'suspended'), 0) AS suspended
                  FROM ob_users"
             );
-            $uStmt->execute([$daysAgo(7), $daysAgo(30), time() - 7 * 86400, time() - 30 * 86400]);
+            $uStmt->execute([$daysAgo($days), $daysAgo(2 * $days), $daysAgo($days), time() - 86400, time() - 7 * 86400, time() - 30 * 86400]);
             $users = array_map('intval', $uStmt->fetch());
             $users['encrypted'] = (int) $pdo->query("SELECT COUNT(*) FROM ob_sync_meta WHERE meta_key LIKE 'e2e:%'")->fetchColumn();
+            $users['backingUp'] = (int) $pdo->query("SELECT COUNT(*) FROM ob_sync_meta WHERE meta_key LIKE 'last\\_push\\_at:%'")->fetchColumn();
 
             $content = [];
-            foreach (['notes' => 'ob_notes', 'conversations' => 'ob_conversations', 'facts' => 'ob_facts', 'projects' => 'ob_projects',
-                      'codeDecisions' => 'ob_code_decisions', 'codeCheckpoints' => 'ob_code_checkpoints'] as $key => $table) {
-                $content[$key] = (int) $pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
-            }
-
-            $sStmt = $pdo->prepare('SELECT LEFT(created_at, 10) AS day, COUNT(*) AS n FROM ob_users WHERE created_at >= ? GROUP BY LEFT(created_at, 10)');
-            $sStmt->execute([gmdate('Y-m-d', time() - 29 * 86400)]);
-            $perDay = [];
-            foreach ($sStmt->fetchAll() as $row) $perDay[$row['day']] = (int) $row['n'];
-            $signups = [];
-            for ($i = 29; $i >= 0; $i--) {
-                $day = gmdate('Y-m-d', time() - $i * 86400);
-                $signups[] = ['day' => $day, 'count' => $perDay[$day] ?? 0];
-            }
-
-            $sources = array_map(
-                fn($r) => ['source' => (string) $r['source_ai'], 'count' => (int) $r['n']],
-                $pdo->query('SELECT source_ai, COUNT(*) AS n FROM ob_conversations GROUP BY source_ai ORDER BY n DESC LIMIT 8')->fetchAll()
-            );
+            foreach ($contentTables as $key => [$table]) $content[$key] = (int) $pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
 
             $fStmt = $pdo->prepare("SELECT COUNT(*) FROM ob_audit_log WHERE created_at >= ? AND event_type IN ('login_failed', 'login_lockout')");
             $fStmt->execute([$daysAgo(1)]);
             $lStmt = $pdo->prepare('SELECT COUNT(*) FROM ob_auth_attempts WHERE locked_until > ?');
             $lStmt->execute([time()]);
-            $release = json_decode((string) @file_get_contents(__DIR__ . '/downloads/manifest.json'), true);
+            $sStmt = $pdo->prepare('SELECT COUNT(*) FROM ob_sessions WHERE expires_at > ?');
+            $sStmt->execute([time()]);
 
             sendJson(200, [
                 'ok' => true,
                 'level' => $myLevel,
+                'days' => $days,
                 'users' => $users,
                 'content' => $content,
-                'signups' => $signups,
+                'signups' => $countPerDay('ob_users', 'created_at', $days),
+                'logins' => $countPerDay('ob_audit_log', 'created_at', $days, $loginEvents),
+                'backups' => $countPerDay('ob_audit_log', 'created_at', $days, "event_type = 'sync_push'"),
+                'newest' => $describeUsers($pdo->query("SELECT $userColumns FROM ob_users ORDER BY created_at DESC, id ASC LIMIT 5")->fetchAll()),
+                'security' => [
+                    'failedLogins24h' => (int) $fStmt->fetchColumn(),
+                    'lockedNow' => (int) $lStmt->fetchColumn(),
+                    'openSessions' => (int) $sStmt->fetchColumn(),
+                ],
+            ]);
+        }
+
+        if ($route === 'admin/data' && $method === 'GET') {
+            $content = [];
+            foreach ($contentTables as $key => [$table, $size]) {
+                $row = $pdo->query("SELECT COUNT(*) AS n, COALESCE(SUM($size), 0) AS bytes, COUNT(DISTINCT user_id) AS users FROM $table")->fetch();
+                $content[$key] = ['count' => (int) $row['n'], 'bytes' => (int) $row['bytes'], 'users' => (int) $row['users']];
+            }
+            $sources = array_map(
+                fn($r) => ['source' => (string) $r['source_ai'], 'count' => (int) $r['n'], 'users' => (int) $r['users']],
+                $pdo->query('SELECT source_ai, COUNT(*) AS n, COUNT(DISTINCT user_id) AS users FROM ob_conversations GROUP BY source_ai ORDER BY n DESC LIMIT 8')->fetchAll()
+            );
+            $release = json_decode((string) @file_get_contents(__DIR__ . '/downloads/manifest.json'), true);
+            sendJson(200, [
+                'ok' => true,
+                'days' => $days,
+                'content' => $content,
+                'newChats' => $countPerDay('ob_conversations', 'created_at', $days),
+                'changedNotes' => $countPerDay('ob_notes', 'updated_at', $days),
+                'newFacts' => $countPerDay('ob_facts', 'created_at', $days),
                 'sources' => $sources,
-                'security' => ['failedLogins24h' => (int) $fStmt->fetchColumn(), 'lockedNow' => (int) $lStmt->fetchColumn()],
+                'largest' => $describeUsers($pdo->query("SELECT $userColumns FROM ob_users ORDER BY $sizeSql DESC, id ASC LIMIT 8")->fetchAll()),
                 'system' => [
                     'databaseBytes' => (int) $pdo->query('SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchColumn(),
                     'php' => PHP_VERSION,
                     'database' => (string) $pdo->query('SELECT VERSION()')->fetchColumn(),
+                    'uploadLimit' => (string) ini_get('post_max_size'),
                     'appVersion' => is_array($release) ? ($release['version'] ?? null) : null,
                     'appBuiltAt' => is_array($release) ? ($release['builtAt'] ?? null) : null,
                     'googleEnabled' => $googleEnabled,
@@ -1097,77 +1186,70 @@ try {
         if ($route === 'admin/users' && $method === 'GET') {
             $perPage = 25;
             $page = max(1, min(100000, (int) ($_GET['page'] ?? 1)));
-            $orders = ['newest' => 'created_at DESC', 'active' => 'last_active_at DESC', 'email' => 'email ASC'];
+            $orders = ['newest' => 'created_at DESC', 'active' => 'last_active_at DESC', 'email' => 'email ASC', 'size' => "$sizeSql DESC"];
             $order = $orders[(string) ($_GET['sort'] ?? '')] ?? $orders['newest'];
             $where = [];
             $args = [];
             $q = trim((string) ($_GET['q'] ?? ''));
             if ($q !== '') {
-                $like = '%' . addcslashes(substr($q, 0, 200), '\\%_') . '%';
+                $like = '%' . addcslashes($q, '\\%_') . '%';
                 $where[] = '(email LIKE ? OR name LIKE ?)';
                 array_push($args, $like, $like);
             }
-            if (($_GET['status'] ?? '') === 'suspended') $where[] = "status = 'suspended'";
+            $filters = [
+                'suspended' => "status = 'suspended'",
+                'google' => 'google_sub IS NOT NULL',
+                'email' => 'google_sub IS NULL',
+                'inactive' => 'last_active_at < ' . (time() - 30 * 86400),
+            ];
+            $filter = (string) ($_GET['filter'] ?? '');
+            if (isset($filters[$filter])) $where[] = $filters[$filter];
             $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
             $cStmt = $pdo->prepare("SELECT COUNT(*) FROM ob_users $whereSql");
             $cStmt->execute($args);
             $total = (int) $cStmt->fetchColumn();
             $offset = ($page - 1) * $perPage;
-            $uStmt = $pdo->prepare(
-                "SELECT id, email, name, google_sub, role, status, created_at, last_active_at
-                 FROM ob_users $whereSql ORDER BY $order, id ASC LIMIT $perPage OFFSET $offset"
-            );
+            $uStmt = $pdo->prepare("SELECT $userColumns FROM ob_users $whereSql ORDER BY $order, id ASC LIMIT $perPage OFFSET $offset");
             $uStmt->execute($args);
-            $rows = $uStmt->fetchAll();
-
-            // Counts and sizes only for the accounts on this page
-            $usage = [];
-            $encrypted = [];
-            if ($rows) {
-                $ids = array_column($rows, 'id');
-                $marks = implode(',', array_fill(0, count($ids), '?'));
-                $parts = ['notes' => ['ob_notes', 'LENGTH(content)'], 'conversations' => ['ob_conversations', 'LENGTH(messages_json)'], 'facts' => ['ob_facts', 'LENGTH(value)']];
-                foreach ($parts as $key => [$table, $size]) {
-                    $gStmt = $pdo->prepare("SELECT user_id, COUNT(*) AS n, COALESCE(SUM($size), 0) AS bytes FROM $table WHERE user_id IN ($marks) GROUP BY user_id");
-                    $gStmt->execute($ids);
-                    foreach ($gStmt->fetchAll() as $g) {
-                        $usage[$g['user_id']][$key] = (int) $g['n'];
-                        $usage[$g['user_id']]['bytes'] = ($usage[$g['user_id']]['bytes'] ?? 0) + (int) $g['bytes'];
-                    }
-                }
-                $eStmt = $pdo->prepare("SELECT meta_key FROM ob_sync_meta WHERE meta_key IN ($marks)");
-                $eStmt->execute(array_map(fn($id) => 'e2e:' . $id, $ids));
-                $encrypted = array_flip($eStmt->fetchAll(PDO::FETCH_COLUMN));
-            }
-
             sendJson(200, [
                 'ok' => true,
                 'level' => $myLevel,
                 'total' => $total,
                 'page' => $page,
                 'pages' => max(1, (int) ceil($total / $perPage)),
-                'users' => array_map(function ($u) use ($config, $usage, $encrypted, $myLevel, $userId) {
-                    $level = adminLevel($u, $config);
-                    $own = $usage[$u['id']] ?? [];
-                    return [
-                        'id' => $u['id'],
-                        'email' => $u['email'],
-                        'name' => $u['name'],
-                        'provider' => !empty($u['google_sub']) ? 'google' : 'email',
-                        'level' => $level,
-                        'status' => $u['status'],
-                        'createdAt' => $u['created_at'],
-                        'lastActiveAt' => (int) $u['last_active_at'] > 0 ? gmdate('Y-m-d\TH:i:s\Z', (int) $u['last_active_at']) : null,
-                        'notes' => $own['notes'] ?? 0,
-                        'conversations' => $own['conversations'] ?? 0,
-                        'facts' => $own['facts'] ?? 0,
-                        'bytes' => $own['bytes'] ?? 0,
-                        'encrypted' => isset($encrypted['e2e:' . $u['id']]),
-                        'isMe' => $u['id'] === $userId,
-                        'canManage' => $u['id'] !== $userId && $level < $myLevel,
-                    ];
-                }, $rows),
+                'users' => $describeUsers($uStmt->fetchAll()),
+            ]);
+        }
+
+        if ($route === 'admin/user' && $method === 'GET') {
+            $id = (string) ($_GET['id'] ?? '');
+            $uStmt = $pdo->prepare("SELECT $userColumns FROM ob_users WHERE id = ?");
+            $uStmt->execute([$id]);
+            $user = $describeUsers($uStmt->fetchAll())[0] ?? null;
+            if (!$user) sendJson(404, ['ok' => false, 'error' => 'Kullanıcı bulunamadı']);
+
+            $cStmt = $pdo->prepare('SELECT source_ai, COUNT(*) AS n FROM ob_conversations WHERE user_id = ? GROUP BY source_ai ORDER BY n DESC LIMIT 8');
+            $cStmt->execute([$id]);
+            $sStmt = $pdo->prepare('SELECT ip_masked, ua_summary, created_at, last_seen_at FROM ob_sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC LIMIT 20');
+            $sStmt->execute([$id, time()]);
+            $eStmt = $pdo->prepare('SELECT event_type, ip_masked, ua_summary, detail, created_at FROM ob_audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 30');
+            $eStmt->execute([$id]);
+            sendJson(200, [
+                'ok' => true,
+                'level' => $myLevel,
+                'days' => $days,
+                'user' => $user,
+                'sources' => array_map(fn($r) => ['source' => (string) $r['source_ai'], 'count' => (int) $r['n']], $cStmt->fetchAll()),
+                'sessions' => array_map(fn($s) => [
+                    'ip' => $s['ip_masked'],
+                    'ua' => $s['ua_summary'],
+                    'createdAt' => $isoAt($s['created_at']),
+                    'lastSeenAt' => $isoAt($s['last_seen_at']),
+                ], $sStmt->fetchAll()),
+                'logins' => $countPerDay('ob_audit_log', 'created_at', $days, "user_id = ? AND $loginEvents", [$id]),
+                'backups' => $countPerDay('ob_audit_log', 'created_at', $days, "user_id = ? AND event_type = 'sync_push'", [$id]),
+                'events' => $eStmt->fetchAll(),
             ]);
         }
 

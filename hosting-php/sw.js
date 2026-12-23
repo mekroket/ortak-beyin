@@ -1,5 +1,5 @@
 /* OmniBase Cloud PWA Service Worker v14 */
-const CACHE = 'omnibase-cloud-v19';
+const CACHE = 'omnibase-cloud-v20';
 const ASSETS = ['/', '/app.html', '/guide.html', '/hakkimizda.html', '/landing.css', '/landing.js', '/pages.js', '/styles.css', '/icons.js', '/i18n.js', '/e2e.js', '/app.js', '/manifest.json', '/hero-landscape.jpg', '/footer-dome.jpg', '/bento-chat.jpg', '/bento-layers.jpg', '/bento-vault.jpg', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
