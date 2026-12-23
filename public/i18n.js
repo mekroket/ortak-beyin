@@ -301,6 +301,7 @@
     "Edit / Read (Ctrl+E)": "Düzenle / Okuma (Ctrl+E)",
     "Enter your password to access your personal memory.": "Kişisel hafızana erişmek için şifreni gir.",
     "Error: {error}": "Hata: {error}",
+    "Export everything": "Tümünü dışa aktar",
     "Export All to Excel (.xlsx)": "Tümünü Excel (.xlsx)",
     "Export All to SQL (.sql)": "Tümünü SQL (.sql)",
     "Extract Facts": "Bilgi Çıkar",

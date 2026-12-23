@@ -3009,6 +3009,14 @@ textarea {
 }
 
 
+@media (max-width: 720px) {
+  .quick-fact-bar { flex-wrap: wrap; }
+  #quick-fact-input { flex: 1 1 100%; min-width: 0; order: -1; }
+  .memory-filters { flex-wrap: wrap; padding-bottom: 10px; }
+  .memory-filter-right { flex: 1 1 100%; min-width: 0; }
+  #fact-search-input { flex: 1; min-width: 0; }
+}
+
 /* ---------------------------------------------------------------------------
  * Structured Dataset Hub (Hugging Face-style Data Viewer & Exporter)
  * --------------------------------------------------------------------------- */
@@ -3029,11 +3037,23 @@ textarea {
   gap: 10px;
 }
 
+.pane-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pane-head-row h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pane-head-row p { margin: 2px 0 0; }
+
 .ds-bulk-exports {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
+
+.ds-bulk-exports .muted-xs { grid-column: 1 / -1; }
 
 .ds-bulk-exports .btn {
   display: inline-flex;
