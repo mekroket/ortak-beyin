@@ -3524,46 +3524,69 @@ textarea {
   margin: 0 auto;
 }
 
-.ob-logo-anim {
-  width: 54px;
-  height: 54px;
-  display: block;
+/* The light walks around the triangle: one still drawing below, three orange ones fading in and out in turn.
+   Only opacity and transform move, so it stays smooth while the app is still loading. */
+.ob-logo {
+  position: relative;
+  width: 58px;
+  height: 58px;
 }
 
-.ob-logo-anim .ob-edge {
-  stroke-dasharray: 22;
-  stroke-dashoffset: 0;
-  opacity: 0.7;
-  animation: obEdgePulse 4.6s ease-in-out infinite;
+.ob-logo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.ob-logo-anim .ob-edge-2 { animation-delay: 1.5s; }
-.ob-logo-anim .ob-edge-3 { animation-delay: 3.0s; }
+.ob-logo-line { stroke: var(--text); opacity: 0.8; }
 
-.ob-logo-anim .ob-node {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: obNodeBreathe 4.6s ease-in-out infinite;
+.ob-logo-glow {
+  stroke: var(--claude);
+  opacity: 0;
+  will-change: opacity;
+  animation: obLogoGlow 5.4s ease-in-out infinite;
 }
 
-.ob-logo-anim .ob-node-2 { animation-delay: 1.5s; }
-.ob-logo-anim .ob-node-3 { animation-delay: 3.0s; }
+.ob-logo-glow-2 { animation-delay: -3.6s; }
+.ob-logo-glow-3 { animation-delay: -1.8s; }
 
-@keyframes obEdgePulse {
-  0%, 100% { stroke: var(--text); opacity: 0.42; }
-  35% { stroke: var(--claude); opacity: 1; }
-  65% { stroke: var(--text); opacity: 0.65; }
+@keyframes obLogoGlow {
+  0%, 62%, 100% { opacity: 0; }
+  24%, 34% { opacity: 1; }
 }
 
-@keyframes obNodeBreathe {
-  0%, 100% { transform: scale(1); stroke: var(--text); opacity: 0.78; }
-  35% { transform: scale(1.13); stroke: var(--claude); opacity: 1; }
-  65% { transform: scale(1); stroke: var(--text); opacity: 0.85; }
+.ob-welcome-hero { animation: obWelcomeIn 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+@keyframes obWelcomeIn {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Pixel grid and falling squares behind the greeting (welcome-bg.js) */
+#welcome-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: obBackdropIn 1.6s ease-out both;
+}
+
+@keyframes obBackdropIn {
+  from { opacity: 0; }
+}
+
+.assistant-main-col:not(.is-welcome) #welcome-bg { display: none; }
+
+.assistant-main-col.is-welcome .assistant-messages,
+.assistant-main-col.is-welcome .assistant-composer {
+  position: relative;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ob-logo-anim .ob-edge,
-  .ob-logo-anim .ob-node {
+  .ob-logo-glow,
+  .ob-welcome-hero,
+  #welcome-bg {
     animation: none;
   }
 }

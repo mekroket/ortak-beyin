@@ -836,18 +836,21 @@
   }
 
   function renderAnimatedOmniBaseLogo() {
+    const attrs = 'viewBox="0 0 64 64" fill="none" stroke-width="2.4" stroke-linecap="round"';
+    // Each step lights one node and the edge that leads to the next one
+    const steps = [
+      '<circle cx="32" cy="19" r="4.5"/><path d="M34.4 22.9 42.6 37.1"/>',
+      '<circle cx="45" cy="41" r="4.5"/><path d="M23.5 41h17"/>',
+      '<circle cx="19" cy="41" r="4.5"/><path d="M29.6 22.9 21.4 37.1"/>',
+    ];
     return `
-      <svg class="ob-logo-anim" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
-        <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.25"/>
-        <g fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path class="ob-edge ob-edge-1" d="M29.6 22.9 21.4 37.1"/>
-          <path class="ob-edge ob-edge-2" d="M34.4 22.9 42.6 37.1"/>
-          <path class="ob-edge ob-edge-3" d="M23.5 41h17"/>
-          <circle class="ob-node ob-node-1" cx="32" cy="19" r="4.5"/>
-          <circle class="ob-node ob-node-2" cx="19" cy="41" r="4.5"/>
-          <circle class="ob-node ob-node-3" cx="45" cy="41" r="4.5"/>
-        </g>
-      </svg>
+      <div class="ob-logo" aria-hidden="true">
+        <svg ${attrs}>
+          <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.25"/>
+          <g class="ob-logo-line">${steps.join('')}</g>
+        </svg>
+        ${steps.map((shapes, i) => `<svg ${attrs} class="ob-logo-glow ob-logo-glow-${i + 1}">${shapes}</svg>`).join('')}
+      </div>
     `;
   }
 
@@ -872,13 +875,18 @@
         T('What topics have I discussed so far?'),
         T('Find key points from my previous chats'),
       ];
-      feed.innerHTML = `
-        <div class="ob-welcome-hero">
-          ${renderAnimatedOmniBaseLogo()}
-          <h3 class="ob-welcome-greeting">${escapeHtml(getTimeGreeting())}</h3>
-          <p class="ob-welcome-sub">${escapeHtml(T('Ask anything about your saved conversations. Only your own chats are used — external access is off.'))}</p>
-        </div>
-      `;
+      // Runs again while the app loads its data; only the texts change then, so the logo does not start over
+      if (!feed.querySelector('.ob-welcome-hero')) {
+        feed.innerHTML = `
+          <div class="ob-welcome-hero">
+            ${renderAnimatedOmniBaseLogo()}
+            <h3 class="ob-welcome-greeting"></h3>
+            <p class="ob-welcome-sub"></p>
+          </div>
+        `;
+      }
+      feed.querySelector('.ob-welcome-greeting').textContent = getTimeGreeting();
+      feed.querySelector('.ob-welcome-sub').textContent = T('Ask anything about your saved conversations. Only your own chats are used — external access is off.');
       if (startersWrap) {
         startersWrap.innerHTML = starters
           .map((q) => `<button type="button" class="assistant-starter-btn" data-starter="${escapeHtml(q)}">${escapeHtml(q)}</button>`)

@@ -1,11 +1,12 @@
 /* OmniBase PWA Service Worker */
-const CACHE_NAME = 'omnibase-shell-v12';
+const CACHE_NAME = 'omnibase-shell-v13';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',
   '/i18n.js',
   '/icons.js',
   '/app.js',
+  '/welcome-bg.js',
   '/manifest.json',
   '/icon.svg',
   '/icon-192.png',
