@@ -40,6 +40,8 @@ npm run build:downloads
 ```
 `hosting-php/downloads/` içine `OmniBase-Setup.exe` (Windows kurulum dosyası), `OmniBase-macOS.zip` (`OmniBase.app`) ve `manifest.json` üretir. Kurulum dosyası Windows'un yerleşik IExpress aracıyla derlendiği için bu komut Windows'ta çalıştırılmalıdır; başka bir sistemde mevcut `OmniBase-Setup.exe` korunur. Node.js sürümünü güncellemek için `packaging/node-runtime.json` dosyasındaki sürümü ve SHA-256 değerlerini `https://nodejs.org/dist/<sürüm>/SHASUMS256.txt` dosyasından alın.
 
+Güncellemeler imzalıdır: derleme `OMNIBASE_UPDATE_SIGNING_KEY` ortam değişkenindeki özel anahtarı ister (GitHub Actions secret), yüklü uygulamalar imzası tutmayan güncellemeyi kurmaz. Yerel deneme için `node scripts/build-downloads.js --unsigned` kullanılabilir; bu çıktı yayınlanmamalıdır. Özel anahtar asla depoya konmaz.
+
 ### Testleri Çalıştırma
 ```bash
 npm test

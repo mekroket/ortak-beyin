@@ -6,6 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync, spawn } = require('node:child_process');
 
+const { TRUSTED_UPDATE_KEYS, verifyManifest } = require('./update-signature');
+
 const DEFAULT_MANIFEST_URL = 'https://omnibase.com.tr/downloads/manifest.json';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -20,9 +22,10 @@ function compareSemver(a, b) {
 
 class AppUpdater {
   /**
-   * @param {{ rootDir: string, manifestUrl?: string, fetchImpl?: typeof fetch, platform?: string }} options
+   * @param {{ rootDir: string, manifestUrl?: string, fetchImpl?: typeof fetch, platform?: string, trustedKeys?: string[] }} options
    */
-  constructor({ rootDir, manifestUrl, fetchImpl, platform } = {}) {
+  constructor({ rootDir, manifestUrl, fetchImpl, platform, trustedKeys } = {}) {
+    this.trustedKeys = trustedKeys || TRUSTED_UPDATE_KEYS;
     this.rootDir = path.resolve(rootDir || path.join(__dirname, '..'));
     this.manifestUrl = String(manifestUrl || process.env.OMNIBASE_UPDATE_MANIFEST_URL || DEFAULT_MANIFEST_URL).trim();
     this.fetchImpl = fetchImpl || globalThis.fetch.bind(globalThis);
@@ -98,9 +101,13 @@ class AppUpdater {
         ? String(platInfo.appZipSha256 || platInfo.sha256 || '')
         : '';
 
+      // Only a manifest signed by our key may offer an update; the website alone is not trusted
+      const signatureOk = verifyManifest(manifest, this.trustedKeys);
+
       let available = false;
-      if (compareSemver(latestVersion, local.version) > 0) {
-        available = true;
+      if (compareSemver(latestVersion, local.version) !== 0) {
+        // Never step back: an old but correctly signed version could bring back a fixed hole
+        available = compareSemver(latestVersion, local.version) > 0;
       } else if (latestBuildId && local.buildId && latestBuildId !== local.buildId) {
         available = true;
       } else if (latestBuiltAt && local.builtAt && Date.parse(latestBuiltAt) > Date.parse(local.builtAt) + 5000) {
@@ -117,12 +124,13 @@ class AppUpdater {
 
       const result = {
         ok: true,
-        available,
+        available: available && signatureOk,
+        rejected: available && !signatureOk,
         ...installed,
         latestVersion,
         latestBuiltAt,
         isGitCheckout: local.isGitCheckout,
-        canAutoApply: local.canAutoApply && Boolean(downloadSha256),
+        canAutoApply: local.canAutoApply && Boolean(downloadSha256) && signatureOk,
         installCommand: (platInfo && platInfo.installCommand) || null,
         downloadUrl: `${baseOrigin}/downloads/${downloadFilename}`,
         downloadSha256,
@@ -161,6 +169,12 @@ class AppUpdater {
     }
     if (check.isGitCheckout) {
       throw new Error('Geliştirici git klasöründe otomatik güncelleme kapalıdır. "git pull" ile güncelleyebilirsiniz.');
+    }
+    if (check.rejected) {
+      throw new Error('Bu güncellemenin imzası doğrulanamadı, bu yüzden kurulmadı. Yüklü sürümün çalışmaya devam ediyor.');
+    }
+    if (!check.available) {
+      throw new Error('Kurulacak daha yeni bir sürüm yok.');
     }
     if (!check.downloadSha256 || !/^[0-9a-f]{64}$/i.test(check.downloadSha256)) {
       throw new Error('Güncelleme paketinin SHA-256 doğrulama bilgisi eksik.');

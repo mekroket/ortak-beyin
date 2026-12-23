@@ -25,6 +25,7 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { compareSemver } = require('../server/updater');
+const { TRUSTED_UPDATE_KEYS, signManifest, verifyManifest } = require('../server/update-signature');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT, 'hosting-php', 'downloads');
@@ -397,7 +398,7 @@ function nextVersion(packageVersion, publishedVersion) {
   return `${major}.${minor}.${(patch || 0) + 1}`;
 }
 
-function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
+function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR, signingKey = '', trustedKeys = TRUSTED_UPDATE_KEYS } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   const pin = loadRuntimePin(rootDir);
   fs.mkdirSync(outputDir, { recursive: true });
@@ -486,6 +487,11 @@ function buildDownloads({ rootDir = ROOT, outputDir = OUTPUT_DIR } = {}) {
   // Old portable zip is replaced by the installer + clean app zip.
   fs.rmSync(path.join(outputDir, 'OmniBase-Windows.zip'), { force: true });
 
+  if (signingKey) {
+    manifest.signature = signManifest(manifest, signingKey);
+    // A wrong key would publish an update that every installed copy refuses
+    if (!verifyManifest(manifest, trustedKeys)) throw new Error('The signing key does not belong to a key in server/update-signature.js');
+  }
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   return manifest;
 }
@@ -500,7 +506,12 @@ module.exports = {
 };
 
 if (require.main === module) {
-  const manifest = buildDownloads();
+  const signingKey = process.env.OMNIBASE_UPDATE_SIGNING_KEY || '';
+  if (!signingKey && !process.argv.includes('--unsigned')) {
+    process.stderr.write('OMNIBASE_UPDATE_SIGNING_KEY is missing. Installed copies refuse unsigned updates; add --unsigned only for a local try-out.\n');
+    process.exit(1);
+  }
+  const manifest = buildDownloads({ signingKey });
   for (const [key, info] of Object.entries(manifest.platforms)) {
     const kb = Math.round(info.bytes / 1024);
     process.stdout.write(`[${key}] ${info.filename} -> ${kb} KB (sha256:${info.sha256.slice(0, 12)})\n`);

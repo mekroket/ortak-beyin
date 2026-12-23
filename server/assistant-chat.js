@@ -11,6 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { toTurkishLower } = require('./intelligence');
+const { isReminderRequest } = require('./reminders');
 
 const DEFAULT_DAILY_REQUEST_LIMIT = 100;
 const DEFAULT_DAILY_TOKEN_LIMIT = 200000;
@@ -502,12 +503,48 @@ class AssistantChatService {
     };
   }
 
+  _answerReminder(sessionId, message, cfg) {
+    const english = /\b(remind me|set a reminder)\b/i.test(message);
+    let reminder = null;
+    let reply;
+    try {
+      reminder = this.reminders.add({ sentence: message });
+      const when = new Date(reminder.dueAt).toLocaleString(english ? 'en-US' : 'tr-TR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+      const repeat = english
+        ? { none: '', daily: ' It repeats every day.', weekly: ' It repeats every week.', monthly: ' It repeats every month.' }[reminder.repeat]
+        : { none: '', daily: ' Her gün tekrarlanacak.', weekly: ' Her hafta tekrarlanacak.', monthly: ' Her ay tekrarlanacak.' }[reminder.repeat];
+      reply = english ? `Done. I will remind you on **${when}**: ${reminder.text}.${repeat}` : `Tamam, **${when}** için kurdum: ${reminder.text}.${repeat}`;
+    } catch (err) {
+      if (!err.code) throw err;
+      reply = english ? {
+        REMINDER_PAST: 'That time has passed. Can you give me a later one?',
+        REMINDER_INVALID: 'I could not understand that date or time.',
+        REMINDER_WHEN: 'When should I remind you? For example: "Friday at 3pm" or "in 2 hours".',
+        REMINDER_WHAT: 'What should I remind you about?',
+      }[err.code] : err.message;
+    }
+    const session = (sessionId && this.brain.getAssistantSession(sessionId)) || this.brain.createAssistantSession('Yeni Sohbet');
+    const userMessage = this.brain.appendAssistantMessage(session.id, { role: 'user', content: message, sources: [] });
+    const assistantMessage = this.brain.appendAssistantMessage(session.id, { role: 'assistant', content: reply, sources: [] });
+    return {
+      session: this.brain.getAssistantSession(session.id),
+      userMessage,
+      assistantMessage,
+      reminder,
+      sources: [],
+      usage: this.brain.getAssistantDailyUsage(),
+      limits: { dailyRequests: cfg.dailyRequestLimit, dailyTokens: cfg.dailyTokenLimit },
+    };
+  }
+
   /**
    * Sends a user message within an isolated local chat session.
    * @param {{ sessionId?: string, message: string }} input
    */
   async sendMessage({ sessionId = '', message = '' } = {}) {
     const cfg = this._getConfig();
+    // Reminders are set on this computer: no AI, no quota, and it works without a configured service
+    if (this.reminders && isReminderRequest(message)) return this._answerReminder(sessionId, String(message).trim(), cfg);
     if (!cfg.configured) {
       const err = new Error('Sohbet servisi henüz yapılandırılmamış.');
       err.statusCode = 503;

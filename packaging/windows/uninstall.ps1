@@ -25,6 +25,7 @@ if ($startupDir) {
   Remove-Item (Join-Path $startupDir 'OmniBase-Server.lnk') -Force
 }
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OmniBase' -Recurse -Force
+Remove-Item 'HKCU:\Software\Classes\AppUserModelId\OmniBase.App' -Recurse -Force -ErrorAction SilentlyContinue
 
 # This script lives inside the folder being removed: finish from a separate process.
 $cmd = "Start-Sleep -Seconds 2; Remove-Item -LiteralPath '$installDir' -Recurse -Force"

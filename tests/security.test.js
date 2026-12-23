@@ -246,7 +246,22 @@ test('UPD 1. Each build gets a new number, and after an update the app can tell 
   ]);
   const sha = require('node:crypto').createHash('sha256').update(zip).digest('hex');
   const builtAt = '2026-12-23T09:00:00.000Z';
-  const manifest = { version: '1.1.1', builtAt, platforms: { windows: { appZipSha256: sha }, mac: { sha256: sha } } };
+  const { signManifest } = require('../server/update-signature');
+  const newKey = () => {
+    const pair = require('node:crypto').generateKeyPairSync('ed25519');
+    return { pem: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), der: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+  };
+  const ours = newKey();
+  const sign = (m, key = ours) => ({ ...m, signature: signManifest(m, key.pem) });
+  const unsigned = {
+    version: '1.1.1',
+    builtAt,
+    platforms: {
+      windows: { filename: 'OmniBase-Setup.exe', sha256: 'c'.repeat(64), appZipFilename: 'OmniBase-Windows-App.zip', appZipSha256: sha },
+      mac: { filename: 'OmniBase-macOS.zip', sha256: sha },
+    },
+  };
+  let manifest = sign(unsigned);
   let online = true;
   const fetchImpl = async (url) => {
     if (!online) throw new Error('offline');
@@ -255,7 +270,31 @@ test('UPD 1. Each build gets a new number, and after an update the app can tell 
   const dir = tempDir();
   try {
     fs.writeFileSync(path.join(dir, '.omnibase-build.json'), JSON.stringify({ version: '1.1.0', builtAt: '2026-12-22T09:00:00.000Z' }));
-    const updater = new AppUpdater({ rootDir: dir, fetchImpl, platform: isWin ? 'win32' : 'darwin' });
+    const updater = new AppUpdater({ rootDir: dir, fetchImpl, platform: isWin ? 'win32' : 'darwin', trustedKeys: [ours.der] });
+
+    // Whoever controls the website can change the manifest, but not sign it
+    const attacks = {
+      'no signature': unsigned,
+      'signed with another key': sign(unsigned, newKey()),
+      'changed after signing': { ...manifest, platforms: { ...manifest.platforms, windows: { ...manifest.platforms.windows, appZipSha256: 'd'.repeat(64) }, mac: { ...manifest.platforms.mac, sha256: 'd'.repeat(64) } } },
+      'version raised after signing': { ...manifest, version: '9.9.9' },
+    };
+    const genuine = manifest;
+    for (const [name, attack] of Object.entries(attacks)) {
+      manifest = attack;
+      const check = await updater.checkForUpdate({ force: true });
+      assert.equal(check.available, false, name);
+      assert.equal(check.rejected, true, name);
+      assert.equal(check.canAutoApply, false, name);
+      await assert.rejects(updater.applyUpdate(), /imzası doğrulanamadı/, name);
+      assert.equal(fs.existsSync(path.join(dir, 'server')), false, name);
+    }
+    // An old version stays refused even though we once signed it
+    manifest = sign({ ...unsigned, version: '1.0.9' });
+    assert.equal((await updater.checkForUpdate({ force: true })).available, false);
+    await assert.rejects(updater.applyUpdate(), /daha yeni bir sürüm yok/);
+    manifest = genuine;
+    updater.cachedResult = null;
     const before = await updater.checkForUpdate();
     assert.equal(before.available, true);
     assert.equal(before.currentVersion, '1.1.0');
@@ -279,6 +318,21 @@ test('UPD 1. Each build gets a new number, and after an update the app can tell 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('UPD 2. The app trusts a real signing key, and the published manifest is signed with it', () => {
+  const crypto = require('node:crypto');
+  const { TRUSTED_UPDATE_KEYS, verifyManifest } = require('../server/update-signature');
+  assert.ok(TRUSTED_UPDATE_KEYS.length >= 1);
+  for (const der of TRUSTED_UPDATE_KEYS) {
+    assert.equal(crypto.createPublicKey({ key: Buffer.from(der, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType, 'ed25519');
+  }
+  const root = path.join(__dirname, '..');
+  const published = JSON.parse(fs.readFileSync(path.join(root, 'hosting-php', 'downloads', 'manifest.json'), 'utf8'));
+  // 1.1.5 was the last version published without a signature
+  if (published.version !== '1.1.5') assert.equal(verifyManifest(published), true);
+  const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'build-downloads.yml'), 'utf8');
+  assert.ok(workflow.includes('secrets.OMNIBASE_UPDATE_SIGNING_KEY'));
 });
 
 test('EXT 1. The offline queue keeps every unsent chat, and pages can only use the routes they need', async () => {

@@ -39,6 +39,9 @@ jobs:
           node-version: '24'
 
       - name: Build Windows Setup (.exe) and macOS (.zip) packages
+        env:
+          # Signs the update manifest; installed copies refuse updates without it
+          OMNIBASE_UPDATE_SIGNING_KEY: ${{ secrets.OMNIBASE_UPDATE_SIGNING_KEY }}
         run: npm run build:downloads
 
       - name: Upload built installers as workflow artifacts

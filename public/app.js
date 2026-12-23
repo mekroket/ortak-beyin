@@ -9,7 +9,7 @@
     assistant: T('Assistant Chat'),
     flow: T('Memory Flow'),
     editor: T('Notes'),
-    digest: T('Daily Digest'),
+    digest: T('Summary & Reminders'),
     chats: T('Chats'),
     memory: T('Learned Memory'),
     graph: T('Knowledge Graph'),
@@ -217,7 +217,7 @@
       ['talk', 'Has news', 'It tells you what just happened.'],
       ['wink', 'Copied', 'The text is on your clipboard.'],
       ['search', 'Searching', 'Nothing matched your search or filter.'],
-      ['ask', 'Needs you', 'A question is waiting, or something is missing.'],
+      ['ask', 'Needs you', 'A reminder is due, or a question is waiting.'],
       ['oops', 'Problem', 'Something went wrong. It tells you what.'],
       ['party', 'Celebrating', 'OmniBase was updated.'],
       ['sleep', 'Asleep', 'OmniBase is closed. It wakes up when you open the app.'],
@@ -1101,6 +1101,7 @@
       }
       renderAssistantStatus();
       renderAssistantMessages();
+      if (res.reminder) showToast(T('I will remind you: {when}', { when: reminderWhen(res.reminder.dueAt) }), 'saved');
 
       const sessRes = await api('/api/assistant/sessions');
       state.assistantSessions = sessRes.sessions || [];
@@ -2939,15 +2940,239 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Weekly summary
+  // ---------------------------------------------------------------------------
+  let weekOffset = 0;
+  const WEEK_KINDS = [
+    ['chats', '{n} chat', '{n} chats', 'Chats'],
+    ['notes', '{n} note', '{n} notes', 'Notes'],
+    ['facts', '{n} new fact', '{n} new facts', 'Facts'],
+    ['decisions', '{n} decision', '{n} decisions', 'Decisions'],
+  ];
+
+  function weekCountsText(counts) {
+    return WEEK_KINDS.filter(([k]) => counts[k] > 0)
+      .map(([k, one, many]) => T(counts[k] === 1 ? one : many, { n: counts[k] })).join(', ');
+  }
+
+  /** "2026-12-21" as a local date; new Date() alone would read it as UTC */
+  function localDate(ymd) {
+    const [y, m, d] = ymd.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+
+  function weekSentence(week) {
+    if (week.total === 0) return T(week.offset === 0 ? 'Nothing saved yet this week. I am ready when you are.' : 'Nothing was saved that week.');
+    const parts = [T(week.offset === 0 ? 'So far this week: {list}.' : 'That week: {list}.', { list: weekCountsText(week.counts) })];
+    if (week.topProject && week.topProject.count > 1) parts.push(T('Most of it was about {project}.', { project: week.topProject.name }));
+    if (week.offset === 0 && week.openTasks > 0) parts.push(T(week.openTasks === 1 ? '{n} task is still open.' : '{n} tasks are still open.', { n: week.openTasks }));
+    return parts.join(' ');
+  }
+
+  async function loadWeek() {
+    const week = await api(`/api/weekly?offset=${weekOffset}`);
+    const short = { day: 'numeric', month: 'short' };
+    document.getElementById('week-title').textContent = T(week.offset === 0 ? 'This week' : week.offset === -1 ? 'Last week' : 'Week summary');
+    document.getElementById('week-range').textContent = `${localDate(week.start).toLocaleDateString(i18n.locale, short)} – ${localDate(week.end).toLocaleDateString(i18n.locale, short)}`;
+    document.getElementById('btn-week-next').disabled = week.offset === 0;
+    const max = Math.max(1, ...week.days.map((d) => d.total));
+    const today = new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD in local time
+    const body = document.getElementById('week-body');
+    body.innerHTML = `
+      <div class="week-say">${window.nodi(week.total === 0 ? 'idle' : 'talk', 4)}<div class="nodi-bubble">${escapeHtml(weekSentence(week))}</div></div>
+      <div class="week-stats">
+        ${WEEK_KINDS.map(([k, , , label]) => {
+          const diff = week.counts[k] - week.previous[k];
+          return `<div class="digest-kpi"><span class="muted-xs">${escapeHtml(T(label))}</span><strong>${week.counts[k]}</strong><span class="muted-xs">${escapeHtml(T('Week before: {n}', { n: week.previous[k] }))}${diff > 0 ? ` (+${diff})` : ''}</span></div>`;
+        }).join('')}
+      </div>
+      <div class="week-bars" role="list" aria-label="${escapeHtml(T('Saved per day'))}">
+        ${week.days.map((d) => {
+          const name = localDate(d.date).toLocaleDateString(i18n.locale, { weekday: 'short' });
+          const detail = `${localDate(d.date).toLocaleDateString(i18n.locale, { weekday: 'long', day: 'numeric', month: 'long' })}: ${weekCountsText(d) || T('nothing saved')}`;
+          return `<div class="week-bar${d.date === today ? ' is-today' : ''}" role="listitem" title="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}"><span class="week-bar-n">${d.total || ''}</span><span class="week-bar-track"><i style="height:${Math.round((d.total / max) * 100)}%"></i></span><span class="week-bar-day">${escapeHtml(name)}</span></div>`;
+        }).join('')}
+      </div>
+      <div class="week-chats">${week.chats.map((c) => `<button type="button" class="week-chat" data-chat="${escapeHtml(c.id)}">${sourceTagHtml(c.source)}<span>${escapeHtml(c.title)}</span></button>`).join('')}</div>
+    `;
+    body.querySelectorAll('.week-chat').forEach((btn) => {
+      btn.onclick = async () => {
+        switchView('chats');
+        await openChatDetail(btn.dataset.chat);
+      };
+    });
+  }
+
+  /** Once a week, Nodi sums up the week that ended */
+  async function greetNewWeek() {
+    const now = new Date();
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)).toLocaleDateString('sv-SE');
+    if (localStorage.getItem('cv_week_seen') === monday) return;
+    const week = await api('/api/weekly?offset=-1');
+    if (week.total > 0) {
+      if (!document.getElementById('nodi-card').classList.contains('hidden')) return; // a reminder comes first; try next time
+      showNodiCard('wave', T('Last week you saved {list}.', { list: weekCountsText(week.counts) }), [
+        [T('Show the summary'), () => { weekOffset = -1; switchView('digest'); }],
+        [T('Close'), () => {}],
+      ]);
+    }
+    localStorage.setItem('cv_week_seen', monday);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reminders
+  // ---------------------------------------------------------------------------
+  const REMINDER_ERRORS = {
+    REMINDER_PAST: 'That time has passed. Pick a later one.',
+    REMINDER_INVALID: 'I could not understand that date or time.',
+    REMINDER_WHEN: 'Add when, for example "Friday 3pm" or "in 2 hours".',
+    REMINDER_WHAT: 'What should I remind you about?',
+  };
+
+  function reminderWhen(iso) {
+    const d = new Date(iso);
+    const now = new Date();
+    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    const time = d.toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
+    const day = days === 0 ? T('Today') : days === 1 ? T('Tomorrow') : d.toLocaleDateString(i18n.locale, days > 1 && days < 7
+      ? { weekday: 'long' }
+      : { day: 'numeric', month: 'long', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    return `${day} ${time}`;
+  }
+
+  function repeatLabel(repeat) {
+    return { daily: T('every day'), weekly: T('every week'), monthly: T('every month') }[repeat] || '';
+  }
+
+  /** Nodi in the corner with something that waits for an answer; a toast moves up to stay readable */
+  function showNodiCard(mood, text, actions, note = '') {
+    const el = document.getElementById('nodi-card');
+    el.innerHTML = `
+      <div class="nodi-bubble"><span class="toast-name">Nodi</span>${escapeHtml(text)}${note ? `<span class="muted-xs nodi-card-note">${escapeHtml(note)}</span>` : ''}
+        <div class="nodi-card-actions">${actions.map(([label], i) => `<button type="button" data-act="${i}">${escapeHtml(label)}</button>`).join('')}</div>
+      </div>
+      <button type="button" class="nodi-btn" title="Nodi" aria-label="Nodi">${window.nodi(mood, 3)}</button>
+    `;
+    el.querySelector('.nodi-btn').onclick = openNodiDialog;
+    el.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.onclick = () => {
+        hideNodiCard();
+        actions[Number(btn.dataset.act)][1]();
+      };
+    });
+    el.classList.remove('hidden');
+    document.body.style.setProperty('--nodi-card-h', `${el.offsetHeight + 10}px`);
+  }
+
+  function hideNodiCard() {
+    document.getElementById('nodi-card').classList.add('hidden');
+    document.body.style.removeProperty('--nodi-card-h');
+  }
+
+  let shownReminderId = null;
+
+  async function loadReminders() {
+    const { reminders } = await api('/api/reminders');
+    const due = reminders.filter((r) => r.isDue);
+    const first = due[0];
+    if (first) {
+      const answer = (path, body = {}) => async () => {
+        shownReminderId = null;
+        try {
+          await api(`/api/reminders/${encodeURIComponent(first.id)}/${path}`, { method: 'POST', body });
+        } catch (err) {
+          showToast(T('Error: {msg}', { msg: err.message }), 'oops');
+        }
+        await loadReminders();
+      };
+      const notes = [reminderWhen(first.dueAt), due.length > 1 ? T('{n} more waiting', { n: due.length - 1 }) : ''].filter(Boolean).join(' · ');
+      showNodiCard('ask', first.text, [
+        [T('Done'), answer('done')],
+        [T('In 10 minutes'), answer('snooze', { minutes: 10 })],
+        [T('In 1 hour'), answer('snooze', { minutes: 60 })],
+      ], notes);
+      shownReminderId = first.id;
+      // A hidden window does not count: then the system notification should come
+      if (document.visibilityState === 'visible') api('/api/reminders/seen', { method: 'POST', body: { ids: due.map((r) => r.id) } }).catch(() => {});
+    } else if (shownReminderId) {
+      shownReminderId = null;
+      hideNodiCard();
+    }
+
+    const listEl = document.getElementById('reminders-list');
+    listEl.innerHTML = reminders.length ? '' : `<div class="muted-xs">${escapeHtml(T('No reminders yet. You can also write "remind me on Friday" in the chat.'))}</div>`;
+    for (const r of reminders) {
+      const row = document.createElement('div');
+      row.className = `digest-row reminder-row${r.isDue ? ' is-due' : ''}`;
+      row.innerHTML = `
+        <label class="digest-task-label"><input type="checkbox" /><span>${escapeHtml(r.text)}</span></label>
+        <span class="muted-xs reminder-when">${escapeHtml([reminderWhen(r.dueAt), repeatLabel(r.repeat)].filter(Boolean).join(' · '))}</span>
+        <button type="button" class="icon-btn-xs danger-hover" title="${escapeHtml(T('Delete'))}" aria-label="${escapeHtml(T('Delete'))}">${icon('trash', 12)}</button>
+      `;
+      const act = (url, opts) => async () => {
+        try {
+          await api(url, opts);
+        } catch (err) {
+          showToast(T('Error: {msg}', { msg: err.message }), 'oops');
+        }
+        await loadReminders();
+      };
+      row.querySelector('input').onchange = act(`/api/reminders/${encodeURIComponent(r.id)}/done`, { method: 'POST', body: {} });
+      row.querySelector('button').onclick = act(`/api/reminders/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+      listEl.appendChild(row);
+    }
+  }
+
+  function wireReminderForm() {
+    const input = document.getElementById('reminder-input');
+    const preview = document.getElementById('reminder-preview');
+    let timer = null;
+    let asked = 0;
+    const say = (text, isError = false) => {
+      preview.textContent = text;
+      preview.classList.toggle('is-error', isError);
+    };
+    input.oninput = () => {
+      clearTimeout(timer);
+      const sentence = input.value.trim();
+      const turn = ++asked;
+      if (!sentence) return say('');
+      timer = setTimeout(async () => {
+        try {
+          const p = await api('/api/reminders/preview', { method: 'POST', body: { sentence } });
+          if (turn !== asked) return; // typed on in the meantime
+          if (p.dueAt) say([p.text, reminderWhen(p.dueAt), repeatLabel(p.repeat)].filter(Boolean).join(' · '));
+          else say(p.error ? T(REMINDER_ERRORS[p.error === 'past' ? 'REMINDER_PAST' : 'REMINDER_INVALID']) : T(REMINDER_ERRORS.REMINDER_WHEN));
+        } catch {
+          // the preview is optional; adding still reports problems
+        }
+      }, 250);
+    };
+    document.getElementById('reminder-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const sentence = input.value.trim();
+      if (!sentence) return input.focus();
+      clearTimeout(timer);
+      asked += 1;
+      try {
+        const { reminder } = await api('/api/reminders', { method: 'POST', body: { sentence } });
+        input.value = '';
+        say('');
+        showToast(T('I will remind you: {when}', { when: reminderWhen(reminder.dueAt) }), 'saved');
+        await loadReminders();
+      } catch (err) {
+        say(REMINDER_ERRORS[err.code] ? T(REMINDER_ERRORS[err.code]) : err.message, true);
+      }
+      input.focus();
+    };
+  }
+
   async function loadDigestView() {
     try {
+      await Promise.all([loadWeek(), loadReminders()]);
       const days = Number(document.getElementById('digest-days-select').value || 7);
       const data = await api(`/api/digest?days=${days}&project=${encodeURIComponent(state.activeProject || 'all')}`);
-      const s = data.summary || {};
-      document.getElementById('digest-kpi-tasks').textContent = String(s.openTasksCount || 0);
-      document.getElementById('digest-kpi-chats').textContent = String(s.recentChatsCount || 0);
-      document.getElementById('digest-kpi-decisions').textContent = String(s.recentDecisionsCount || 0);
-      document.getElementById('digest-kpi-notes').textContent = String(s.recentNotesCount || 0);
 
       const tasksEl = document.getElementById('digest-tasks-list');
       const tasks = data.openTasks || [];
@@ -3073,7 +3298,11 @@
         if (statusEl) statusEl.textContent = T('Could not check updates');
         return;
       }
-      if (res.available) {
+      if (res.rejected) {
+        if (statusEl) statusEl.textContent = T('A new version ({ver}) was announced, but its signature is not ours. It will not be installed.', { ver: res.latestVersion });
+        if (applyBtn) applyBtn.classList.add('hidden');
+        if (bannerBtn) bannerBtn.classList.add('hidden');
+      } else if (res.available) {
         if (statusEl) {
           const built = formatBuildDate(res.latestBuiltAt);
           statusEl.textContent = built
@@ -4392,7 +4621,11 @@
     es.onmessage = async (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        if (data.type === 'connected') return;
+        // After a pause a reminder may have become due while nobody was listening
+        if (data.type === 'connected' || data.type === 'reminder-due' || data.type === 'reminders-changed') {
+          await loadReminders();
+          return;
+        }
         await refreshAllSidebarData();
         if (state.view === 'chats') await loadChats();
         if (state.view === 'memory') await loadFacts();
@@ -5187,7 +5420,7 @@
       }
     }
     addAction(T('Open Notes'), true, () => switchView('editor'));
-    addAction(T('Daily Digest'), false, () => switchView('digest'));
+    addAction(T('Summary & Reminders'), false, () => switchView('digest'));
   }
 
   async function boot() {
@@ -5224,6 +5457,10 @@
       });
     }
 
+    wireReminderForm();
+    document.getElementById('btn-week-prev').onclick = () => { weekOffset -= 1; loadWeek(); };
+    document.getElementById('btn-week-next').onclick = () => { weekOffset = Math.min(0, weekOffset + 1); loadWeek(); };
+    setTimeout(() => greetNewWeek().catch(() => {}), 4000);
     document.getElementById('btn-digest-refresh').onclick = () => loadDigestView();
     document.getElementById('digest-days-select').onchange = () => loadDigestView();
     document.getElementById('btn-flow-refresh').onclick = () => loadMemoryFlowView().then(() => showToast(T('Memory flow refreshed')));

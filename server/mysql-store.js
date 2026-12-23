@@ -270,6 +270,8 @@ class MySqlSyncStore {
       }
     }
 
+    // Rows from another installation may repeat facts that are already here
+    if (hydrated > 0) this.brain.mergeDuplicateMemory();
     return { hydrated };
   }
 

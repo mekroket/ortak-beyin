@@ -686,6 +686,9 @@ class CloudSyncClient {
       }
     }
 
+    // Another installation may have stored the same facts under its own ids
+    if (applied.facts > 0 || applied.codeDecisions > 0) this.brain.mergeDuplicateMemory();
+
     if (
       applied.deleted > 0 ||
       applied.notes > 0 ||

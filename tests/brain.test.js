@@ -1882,16 +1882,20 @@ test('20. Web Clipper, Daily Digest & Open Tasks toggle, and In-App Auto-Updater
   const brain = new BrainEngine({ rootDir: tmpDir });
   brain.init();
 
+  const crypto = require('node:crypto');
+  const { signManifest } = require('../server/update-signature');
+  const keys = crypto.generateKeyPairSync('ed25519');
   const mockManifestFetch = async () => ({
     ok: true,
     status: 200,
     async json() {
-      return {
+      const manifest = {
         version: '1.2.0',
         builtAt: new Date(Date.now() + 60000).toISOString(),
         platforms: {
           windows: {
             filename: 'OmniBase-Setup.exe',
+            sha256: 'c'.repeat(64),
             appZipFilename: 'OmniBase-Windows-App.zip',
             appZipSha256: 'a'.repeat(64),
             installCommand: 'irm https://omnibase.com.tr/install-win.ps1 | iex',
@@ -1903,6 +1907,7 @@ test('20. Web Clipper, Daily Digest & Open Tasks toggle, and In-App Auto-Updater
           },
         },
       };
+      return { ...manifest, signature: signManifest(manifest, keys.privateKey.export({ type: 'pkcs8', format: 'pem' })) };
     },
   });
 
@@ -1910,6 +1915,7 @@ test('20. Web Clipper, Daily Digest & Open Tasks toggle, and In-App Auto-Updater
     rootDir: tmpDir,
     manifestUrl: 'https://omnibase.com.tr/downloads/manifest.json',
     fetchImpl: mockManifestFetch,
+    trustedKeys: [keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')],
   });
 
   const server = createBrainServer(brain, { updater });

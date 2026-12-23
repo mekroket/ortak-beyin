@@ -26,6 +26,8 @@ const { MySqlSyncStore } = require('./mysql-store');
 const { CloudSyncClient } = require('./cloud-sync');
 const { AssistantChatService } = require('./assistant-chat');
 const { AppUpdater } = require('./updater');
+const { ReminderService, parseReminder, notifyDesktop } = require('./reminders');
+const { getWeeklySummary } = require('./weekly');
 const {
   listAllDatasets,
   queryDatasetRows,
@@ -442,6 +444,8 @@ function createBrainServer(brain, options = {}) {
   const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
   const assistantChat = options.assistantChat || new AssistantChatService(brain, { env: process.env });
+  const reminders = options.reminders || new ReminderService(brain);
+  assistantChat.reminders = reminders;
   const updater = options.updater || new AppUpdater({ rootDir: brain.rootDir });
   const authThrottle = createAuthThrottle();
   let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
@@ -457,6 +461,7 @@ function createBrainServer(brain, options = {}) {
     }
   };
   brain.events.on('change', onBrainChange);
+  brain.events.on('reminder', onBrainChange); // separate, so reminders do not start a cloud backup
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -844,6 +849,47 @@ function createBrainServer(brain, options = {}) {
         const body = await readJsonBody(req);
         const result = brain.toggleNoteTask(body.path, body.text, Boolean(body.done));
         return sendJson(res, 200, result, origin, null, reqHost);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/weekly') {
+        return sendJson(res, 200, getWeeklySummary(brain, { offset: Number(url.searchParams.get('offset') || 0) }), origin, null, reqHost);
+      }
+
+      // -----------------------------------------------------------------------
+      // Reminders
+      // -----------------------------------------------------------------------
+      if (pathname === '/api/reminders' || pathname.startsWith('/api/reminders/')) {
+        const [id, action] = pathname.slice('/api/reminders/'.length).split('/');
+        if (req.method === 'GET' && !id) {
+          return sendJson(res, 200, { reminders: reminders.list() }, origin, null, reqHost);
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req);
+          if (!id) {
+            try {
+              return sendJson(res, 200, { reminder: reminders.add(body) }, origin, null, reqHost);
+            } catch (err) {
+              if (!err.code) throw err;
+              return sendJson(res, err.statusCode, { error: err.message, code: err.code }, origin, null, reqHost);
+            }
+          }
+          if (id === 'preview') {
+            const { text, dueAt, repeat, error } = parseReminder(String(body.sentence || '').slice(0, 400));
+            return sendJson(res, 200, { text, dueAt, repeat, error: error || null }, origin, null, reqHost);
+          }
+          if (id === 'seen') {
+            reminders.markSeen(body.ids);
+            return sendJson(res, 200, { ok: true }, origin, null, reqHost);
+          }
+          if (action === 'done' || action === 'snooze') {
+            const reminder = action === 'done' ? reminders.done(id) : reminders.snooze(id, body.minutes);
+            return sendJson(res, reminder ? 200 : 404, reminder ? { reminder } : { error: 'Hatırlatma bulunamadı' }, origin, null, reqHost);
+          }
+        }
+        if (req.method === 'DELETE' && id && !action) {
+          const removed = reminders.remove(id);
+          return sendJson(res, removed ? 200 : 404, removed ? { ok: true } : { error: 'Hatırlatma bulunamadı' }, origin, null, reqHost);
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/memory-flow') {
@@ -1963,6 +2009,7 @@ function createBrainServer(brain, options = {}) {
 
   async function stopAndExit() {
     await server.closeGracefully();
+    reminders.stop();
     cloudSync.stop();
     if (mysqlStore) {
       try { await mysqlStore.stop(); } catch { /* ignore */ }
@@ -1973,6 +2020,8 @@ function createBrainServer(brain, options = {}) {
 
   server.on('close', () => {
     brain.events.removeListener('change', onBrainChange);
+    brain.events.removeListener('reminder', onBrainChange);
+    reminders.stop();
     for (const c of sseClients) {
       try { c.end(); } catch { /* ignore */ }
     }
@@ -2001,7 +2050,14 @@ function startServer() {
 
   const port = Number(process.env.PORT || 3847);
   const host = String(process.env.HOST || '127.0.0.1').trim();
-  const server = createBrainServer(brain, { mysqlStore, cloudSync, authConfig });
+  const reminders = new ReminderService(brain, {
+    notify: (title, body) => notifyDesktop(title, body, {
+      url: `http://127.0.0.1:${port}/`,
+      iconPath: path.join(rootDir, 'public', 'icon-192.png'),
+    }),
+  });
+  reminders.start();
+  const server = createBrainServer(brain, { mysqlStore, cloudSync, authConfig, reminders });
 
   mysqlStore.init().catch((err) => {
     console.warn(`[OmniBase MySQL] Başlatma uyarısı: ${err && err.message ? err.message : err}`);

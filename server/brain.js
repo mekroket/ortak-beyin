@@ -30,6 +30,7 @@ const {
   extractFactsFromConversation,
   classifyProject,
 } = require('./intelligence');
+const { topicWords, countHits, isRelevant, detectRecall } = require('./relevance');
 
 const { extractDocumentText, DocumentError } = require('./documents');
 const { SemanticIndex } = require('./semantic');
@@ -113,6 +114,14 @@ function sha256(str) {
   return crypto.createHash('sha256').update(String(str || ''), 'utf8').digest('hex');
 }
 
+/** The bare sentence of a fact, so copies are found despite case, punctuation or "Siz şunu dediniz:" */
+function normalizeMemoryText(text) {
+  return toTurkishLower(String(text || ''))
+    .replace(/^\s*(?:(?:siz\s+)?şunu dediniz|you said)\s*:?\s*/u, '')
+    .replace(/[^\p{L}\p{N}%+#]+/gu, ' ')
+    .trim();
+}
+
 class BrainEngine {
   /**
    * @param {{ rootDir: string, dataRoot?: string, seedDefaults?: boolean }} options
@@ -174,6 +183,7 @@ class BrainEngine {
 
     this.syncVaultFromDisk();
     this._cleanStoredUiNoiseOnce();
+    if (this.mergeDuplicateMemory() > 0) this.refreshCoreBrainFiles();
     this.semantic = new SemanticIndex(this);
     this.initialized = true;
   }
@@ -408,6 +418,20 @@ class BrainEngine {
         PRIMARY KEY (kind, item_id)
       );
 
+      CREATE TABLE IF NOT EXISTS reminders (
+        id TEXT PRIMARY KEY,
+        text TEXT NOT NULL,
+        due_at TEXT NOT NULL,
+        repeat_kind TEXT NOT NULL DEFAULT 'none',
+        repeat_day INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'active',
+        fired_at TEXT,
+        done_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, due_at);
+
       CREATE TABLE IF NOT EXISTS custom_datasets (
         id TEXT PRIMARY KEY,
         slug TEXT UNIQUE NOT NULL,
@@ -579,21 +603,7 @@ class BrainEngine {
     this._ensureProjectRow('genel', 'Genel', 'Projeye özel olmayan genel notlar, kişisel profil ve sohbetler.', ['genel', 'not']);
     this._ensureProjectRow('ortak-beyin-sistemi', 'Ortak Beyin Sistemi', 'ChatGPT Free, Gemini Pro ve Claude Pro için yerel Obsidian uyumlu ortak hafıza ve bilgi grafiği sistemi.', ['ortak-beyin', 'obsidian', 'chatgpt', 'gemini', 'claude', 'hafıza', 'lokal', 'mcp']);
 
-    // Initial high-value facts from user profile
-    const initialFacts = [
-      { category: 'teknoloji', key: 'kullanilan-yapay-zekalar', value: 'ChatGPT (Free), Gemini (Pro), Claude (Pro)', confidence: 0.98, sourceAi: 'manual' },
-      { category: 'kisit', key: 'maliyet-ve-abonelik', value: 'Obsidian veya ek bulut senkronizasyonuna ücret ödemek istemiyor; %100 ücretsiz ve lokal sistem istiyor', confidence: 0.98, sourceAi: 'manual' },
-      { category: 'hedef', key: 'ortak-hafiza-mimarisi', value: 'Tüm yapay zekaların tek bir yerel beyne bağlanıp proje proje ayrılmış, sohbetleri birleştiren ve kendini güncelleyen yedek beyin kurması', confidence: 0.96, sourceAi: 'manual' },
-      { category: 'tercih', key: 'veri-duzeni', value: 'Obsidian uyumlu yerel Markdown vault + proje klasörleri + birleşik sohbet arşivi', confidence: 0.95, sourceAi: 'manual' },
-    ];
-    for (const f of initialFacts) {
-      this._insertFactDirect({
-        ...f,
-        sourceRef: 'Kurulum',
-        projectSlug: 'ortak-beyin-sistemi',
-        now,
-      });
-    }
+    // No starter facts: what is stored about the user must come from the user
 
     // Templates
     this._writeVaultFile('05-Sablonlar/Proje-Sablonu.md', serializeFrontmatter({
@@ -1157,7 +1167,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       WHERE category = ? AND fact_key = ? AND status = 'active'
     `).all(cleanCat, cleanKey);
 
-    const exactMatch = activeRows.find((r) => toTurkishLower(r.fact_value) === toTurkishLower(cleanVal));
+    // The same sentence under another key is the same fact too
+    const sameText = normalizeMemoryText(cleanVal);
+    const exactMatch = activeRows.find((r) => normalizeMemoryText(r.fact_value) === sameText)
+      || this.db.prepare("SELECT * FROM user_facts WHERE category = ? AND status = 'active'").all(cleanCat)
+        .find((r) => normalizeMemoryText(r.fact_value) === sameText);
     if (exactMatch) {
       const nextConf = Math.max(exactMatch.confidence || 0, conf);
       this.db.prepare(`
@@ -1202,6 +1216,45 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       supersededCount: activeRows.length,
       fact: inserted,
     };
+  }
+
+  /**
+   * Removes copies of the same active fact or code decision, which pile up when several
+   * installations sync to one account. Every device keeps the same copy (cleanest text,
+   * then oldest, then smallest id), so two devices cleaning up at once do not delete both.
+   * The removals travel to the other devices through sync_deletions.
+   * @returns {number} how many copies were removed
+   */
+  mergeDuplicateMemory() {
+    let removed = 0;
+    const mergeRows = (rows, { textOf, groupOf, table, kind }) => {
+      const groups = new Map();
+      for (const row of rows) {
+        const text = normalizeMemoryText(textOf(row));
+        if (!text) continue;
+        const key = `${groupOf(row)}\n${text}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
+      }
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        group.sort((a, b) => textOf(a).length - textOf(b).length
+          || String(a.created_at).localeCompare(String(b.created_at))
+          || String(a.id).localeCompare(String(b.id)));
+        for (const copy of group.slice(1)) {
+          this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(copy.id);
+          this.recordDeletion(kind, String(copy.id));
+          removed += 1;
+        }
+      }
+    };
+    mergeRows(this.db.prepare("SELECT id, category, fact_value, created_at FROM user_facts WHERE status = 'active'").all(), {
+      textOf: (r) => r.fact_value, groupOf: (r) => r.category, table: 'user_facts', kind: 'fact',
+    });
+    mergeRows(this.db.prepare("SELECT id, project_slug, kind, title, created_at FROM code_decisions WHERE status = 'active'").all(), {
+      textOf: (r) => r.title, groupOf: (r) => `${r.project_slug}/${r.kind}`, table: 'code_decisions', kind: 'codeDecision',
+    });
+    return removed;
   }
 
   listFacts({ category, status = 'active', project } = {}) {
@@ -2738,65 +2791,20 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
     const lowerPrompt = toTurkishLower(rawPrompt);
 
-    // 1. Detect explicit platform intent ("GEMİNİDEN", "CHATGPT'DEN", "CLAUDE'DAN")
-    let requestedSource = 'all';
-    if (/\bgemini\p{L}*/iu.test(lowerPrompt)) {
-      requestedSource = 'gemini';
-    } else if (/\b(?:chatgpt|gpt)\p{L}*/iu.test(lowerPrompt)) {
-      requestedSource = 'chatgpt';
-    } else if (/\bclaude\p{L}*/iu.test(lowerPrompt)) {
-      requestedSource = 'claude';
-    }
-
-    // 2. Detect explicit recall intent ("sohbetini getir", "özetle", "hatırla", "hepsini getir", "tamamını")
-    const isRecallIntent = requestedSource !== 'all' ||
-      /\b(getir|hepsi\p{L}*|tamam\p{L}*|tüm\p{L}*|tum\p{L}*|sohbet\p{L}*|konuşma\p{L}*|konusma\p{L}*|hatırla\p{L}*|hatirla\p{L}*|özetle\p{L}*|ozetle\p{L}*|geçmiş\p{L}*|gecmis\p{L}*|önceki\p{L}*|onceki\p{L}*|kayıtlı\p{L}*|kayitli\p{L}*|hafıza\p{L}*|hafiza\p{L}*)\b/iu.test(lowerPrompt);
+    // 1. Full chats are added only when the user asks to bring one back
+    const { isRecall: isRecallIntent, source: requestedSource } = detectRecall(rawPrompt);
 
     const reqBudget = Number(maxChars);
     const budget = isRecallIntent
       ? Math.max(4000, Math.min(80000, Number.isFinite(reqBudget) && reqBudget > 0 ? reqBudget : 60000))
       : Math.max(600, Math.min(8000, Number.isFinite(reqBudget) && reqBudget > 0 ? Math.min(reqBudget, 4000) : 3200));
 
-    const GENERIC_PROMPT_WORDS = new Set([
-      'merhaba', 'selam', 'nasilsin', 'nasılsın', 'tesekkur', 'teşekkür', 'tesekkurler', 'teşekkürler',
-      'tamam', 'evet', 'hayir', 'hayır', 'lutfen', 'lütfen', 'yardim', 'yardım', 'hello', 'thanks',
-      'please', 'okay', 'yap', 'yaz', 'ver', 'anlat', 'goster', 'göster', 'nedir', 'hakkinda',
-      'hakkında', 'ilgili', 'detay', 'detaylar', 'bilgi', 'bana', 'bunu', 'sunu', 'şunu', 'nasil',
-      'nasıl', 'neden', 'kadar', 'uzere', 'üzere', 'simdi', 'şimdi', 'sonra', 'once', 'önce',
-      'istiyorum', 'lazim', 'lazım', 'gerek', 'gerekiyor', 'olsun', 'edelim', 'yapalim', 'yapalım',
-      'konuda', 'konusunda', 'benim', 'senin', 'bizim', 'veri', 'veriler',
-      'getir', 'sohbet', 'sohbeti', 'sohbetini', 'sohbetler', 'konusma', 'konuşma', 'konuşmayı',
-      'ozetle', 'özetle', 'hatirla', 'hatırla', 'bul', 'bak', 'bakalım', 'gecmis', 'geçmiş',
-      'gemini', 'geminiden', 'geminide', 'geminideki', 'chatgpt', 'chatgptden', 'chatgptde',
-      'claude', 'claudedan', 'claudeda', 'claudedaki',
-    ]);
-
-    const rawWords = (lowerPrompt.match(/[\p{L}\p{N}_-]+/gu) || [])
-      .filter((w) => w.length >= 3 && !GENERIC_PROMPT_WORDS.has(w) && !/^(gemini|chatgpt|claude)/i.test(w));
-    const uniqueWords = Array.from(new Set(rawWords));
+    // 2. What the prompt is about; "main'e gönder" is about nothing we could look up
+    const uniqueWords = topicWords(rawPrompt);
     if (uniqueWords.length === 0) {
       return { matched: false, matchCount: 0, items: [], appendixText: '', elapsedMs: Date.now() - startedAt };
     }
-
-    // Build stem-friendly matchers (handles Turkish suffixes like planı -> plan, şeması -> şema)
-    const matchers = uniqueWords.map((w) => ({
-      word: w,
-      stem: w.length >= 6 ? w.slice(0, w.length - 2) : (w.length >= 5 ? w.slice(0, 4) : w),
-    }));
-
-    const countWordHits = (text) => {
-      const hay = toTurkishLower(text || '');
-      let exact = 0;
-      let stem = 0;
-      for (const m of matchers) {
-        if (hay.includes(m.word)) {
-          exact += 1;
-        } else if (m.stem.length >= 4 && hay.includes(m.stem)) {
-          stem += 1;
-        }
-      }
-      return { exact, stem, total: exact + stem * 0.7 };
-    };
+    const countWordHits = (text) => countHits(uniqueWords, text);
 
     const topicQuery = uniqueWords.join(' ');
     const qVec = computeTfVector(topicQuery || rawPrompt);
@@ -2809,10 +2817,11 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       if (p.slug === 'genel') continue;
       const pNameLower = toTurkishLower(p.name);
       const pSlugLower = toTurkishLower(p.slug);
-      const kwList = Array.isArray(p.keywords) ? p.keywords.map((k) => toTurkishLower(k)).filter((k) => k.length >= 4) : [];
+      const nameWords = topicWords(p.name);
+      if (nameWords.length === 0) continue; // a project called just "Proje" is named in almost every prompt
       const directNameHit = (pNameLower.length >= 4 && lowerPrompt.includes(pNameLower))
         || (pSlugLower.length >= 4 && lowerPrompt.includes(pSlugLower));
-      const kwHits = kwList.filter((k) => lowerPrompt.includes(k)).length;
+      const kwHits = countHits(topicWords((Array.isArray(p.keywords) ? p.keywords : []).join(' ')), rawPrompt).exact;
       if (directNameHit || kwHits >= 2) {
         const desc = String(p.description || '').trim();
         if (desc && !this._isSensitiveMemoryText(desc)) {
@@ -2831,8 +2840,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     for (const f of activeFacts) {
       const combined = `${f.fact_key} ${f.fact_value}`;
       if (this._isSensitiveMemoryText(combined)) continue;
+      if (!isRelevant(uniqueWords, String(f.fact_key || '').replace(/-/g, ' '), f.fact_value)) continue;
       const hits = countWordHits(combined);
-      if (hits.total < 1) continue;
       const cos = cosineSimilarity(qVec, computeTfVector(combined));
       const keyHit = f.fact_key && f.fact_key.length >= 4 && lowerPrompt.includes(toTurkishLower(f.fact_key).replace(/-/g, ' '));
       const sourceBoost = (requestedSource !== 'all' && f.source_ai === requestedSource) ? 0.25 : 0;
@@ -2897,6 +2906,13 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
         Math.min(0.25, summaryHits.total * 0.08);
 
       if (topicScore < 0.28) continue;
+      if (!isRecallIntent && !isRelevant(uniqueWords, cleanTitle, this._cleanAiUiNoise(c.summary || ''))) {
+        // The title says nothing, but one message may still be exactly about this
+        if (!fts || uniqueWords.length < 2) continue;
+        const inOneMessage = this.db.prepare('SELECT content FROM messages WHERE conversation_id = ?').all(c.id)
+          .some((m) => countWordHits(m.content).distinct >= Math.max(2, Math.ceil(uniqueWords.length * 0.6)));
+        if (!inOneMessage) continue;
+      }
 
       const sourceMatchBoost = (requestedSource !== 'all' && c.source === requestedSource) ? 0.45 : 0;
       const richContentBoost = (c.message_count || 0) >= 4 ? 0.12 : 0;
@@ -2926,7 +2942,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       const srcLabel = SOURCE_LABELS[fullConv.source] || fullConv.source;
       const dateStr = String(fullConv.updated_at || fullConv.created_at || '').slice(0, 10);
 
-      if (isRecallIntent || entry.titleCoverage >= 0.5) {
+      if (isRecallIntent) {
         const recallCap = entry === scoredConvs[0]
           ? Math.floor(budget * 0.88)
           : Math.min(8000, Math.floor(budget * 0.25));
@@ -2965,13 +2981,13 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     // 4. Vault notes via hybridSearch
     const searchHits = this.hybridSearch({ query: topicQuery || rawPrompt, project: projFilter, limit: 6 });
     for (const n of (searchHits.notes || []).slice(0, 4)) {
-      if (n.path.startsWith('00-Merkez-Beyin/') || n.path.startsWith('03-Sohbet-Arsivi/')) continue;
+      // Generated files repeat the titles of everything else, so they would match almost any topic
+      if (/^(00-Merkez-Beyin|03-Sohbet-Arsivi|05-Sablonlar)\/|-Index\.md$/.test(n.path)) continue;
       const noteObj = this.readNote(n.path);
       if (!noteObj || !noteObj.content) continue;
       if (this._isSensitiveMemoryText(noteObj.content)) continue;
+      if (!isRelevant(uniqueWords, n.title, noteObj.content.slice(0, 4000))) continue;
       const hits = countWordHits(`${n.title}\n${noteObj.content.slice(0, 4000)}`);
-      if (hits.total < 1) continue;
-      if (n.score < 0.22 && hits.exact < 2) continue;
       const titleCov = uniqueWords.length > 0 ? countWordHits(n.title).total / uniqueWords.length : 0;
       const snippet = (isRecallIntent || titleCov >= 0.5)
         ? String(parseFrontmatter(noteObj.content).body || noteObj.content).trim().slice(0, 12000)
@@ -2990,8 +3006,8 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     for (const d of decisions) {
       const combined = `${d.title} ${d.rationale || ''}`;
       if (this._isSensitiveMemoryText(combined)) continue;
+      if (!isRelevant(uniqueWords, d.title, d.rationale)) continue;
       const hits = countWordHits(combined);
-      if (hits.total < 1) continue;
       const cos = cosineSimilarity(qVec, computeTfVector(combined));
       const score = cos * 0.55 + Math.min(0.45, hits.exact * 0.24 + hits.stem * 0.12);
       if (score >= 0.26 || hits.exact >= 2) {
@@ -3675,6 +3691,22 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const cleanKind = ['karar', 'kisit', 'mimari', 'hata-cozumu'].includes(kind) ? kind : 'karar';
     const cleanFiles = Array.isArray(files) ? files.map((s) => String(s).trim()).filter(Boolean).slice(0, 8) : [];
     const now = new Date().toISOString();
+
+    // Claude Code and Antigravity often log the same decision: refresh it instead of adding a copy
+    const same = this.db.prepare("SELECT * FROM code_decisions WHERE project_slug = ? AND kind = ? AND status = 'active'")
+      .all(proj.slug, cleanKind).find((r) => normalizeMemoryText(r.title) === normalizeMemoryText(cleanTitle));
+    if (same) {
+      this.db.prepare('UPDATE code_decisions SET rationale = ?, files_json = ?, updated_at = ? WHERE id = ?').run(
+        String(rationale || '').trim() || same.rationale,
+        cleanFiles.length > 0 ? JSON.stringify(cleanFiles) : same.files_json,
+        now,
+        same.id
+      );
+      this.syncCodeProjectVaultNote(proj.slug);
+      this.events.emit('change', { type: 'code-decision', project: proj.slug, source: sourceTool, at: now });
+      return this.listCodeDecisions(proj.slug).find((d) => d.id === same.id);
+    }
+
     const id = `dec_${crypto.randomBytes(6).toString('hex')}`;
 
     this.db.prepare(`

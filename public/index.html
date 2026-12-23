@@ -48,7 +48,7 @@
         </button>
         <button class="nav-item" data-view="digest">
           <span data-icon="check-square" data-size="15"></span>
-          <span class="nav-label" data-i18n>Daily Digest</span>
+          <span class="nav-label" data-i18n>Summary &amp; Reminders</span>
           <span class="nav-count" id="nav-badge-tasks">0</span>
         </button>
         <button class="nav-item" data-view="chats">
@@ -1129,24 +1129,42 @@
           <div class="settings-scroll">
             <div class="page-head">
               <div>
-                <h1 data-i18n>Daily Digest &amp; Open Tasks</h1>
-                <p class="muted" data-i18n>Open tasks, recent decisions, web clips, and project activity across your entire brain.</p>
+                <h1 data-i18n>Summary &amp; Reminders</h1>
+                <p class="muted" data-i18n>Your week, what you want to be reminded of, and your open tasks.</p>
               </div>
-              <div class="inline-row">
-                <select id="digest-days-select" class="styled-select">
-                  <option value="1" data-i18n>Last 24 hours</option>
-                  <option value="7" selected data-i18n>Last 7 days</option>
-                  <option value="30" data-i18n>Last 30 days</option>
-                </select>
-                <button class="btn btn-sm" id="btn-digest-refresh" data-i18n>Refresh</button>
-              </div>
+              <button class="btn btn-sm" id="btn-digest-refresh" data-i18n>Refresh</button>
             </div>
 
-            <div class="digest-kpis">
-              <div class="digest-kpi"><span class="muted-xs" data-i18n>Open Tasks</span><strong id="digest-kpi-tasks">0</strong></div>
-              <div class="digest-kpi"><span class="muted-xs" data-i18n>Recent Chats</span><strong id="digest-kpi-chats">0</strong></div>
-              <div class="digest-kpi"><span class="muted-xs" data-i18n>Code Decisions</span><strong id="digest-kpi-decisions">0</strong></div>
-              <div class="digest-kpi"><span class="muted-xs" data-i18n>Updated Notes</span><strong id="digest-kpi-notes">0</strong></div>
+            <div class="digest-top">
+              <section class="week-card" aria-labelledby="week-title">
+                <div class="week-head">
+                  <h2 id="week-title"></h2>
+                  <div class="week-nav">
+                    <button type="button" class="icon-btn week-prev" id="btn-week-prev" title="Previous week" aria-label="Previous week" data-i18n-attr="title,aria-label"><span data-icon="chevron-right" data-size="15"></span></button>
+                    <span id="week-range" class="muted-xs"></span>
+                    <button type="button" class="icon-btn" id="btn-week-next" title="Next week" aria-label="Next week" data-i18n-attr="title,aria-label"><span data-icon="chevron-right" data-size="15"></span></button>
+                  </div>
+                </div>
+                <div id="week-body"></div>
+              </section>
+
+              <section class="week-card" aria-labelledby="reminders-title">
+                <h2 id="reminders-title" data-i18n>Reminders</h2>
+                <form id="reminder-form" class="reminder-form">
+                  <input id="reminder-input" type="text" maxlength="400" autocomplete="off" aria-label="New reminder" placeholder="Friday 3pm call the bank" data-i18n-attr="placeholder,aria-label" />
+                  <button type="submit" class="btn btn-primary btn-sm" data-i18n>Add</button>
+                </form>
+                <p id="reminder-preview" class="muted-xs reminder-preview" aria-live="polite"></p>
+                <div id="reminders-list" class="digest-list"></div>
+              </section>
+            </div>
+
+            <div class="digest-filter">
+              <select id="digest-days-select" class="styled-select" aria-label="Period" data-i18n-attr="aria-label">
+                <option value="1" data-i18n>Last 24 hours</option>
+                <option value="7" selected data-i18n>Last 7 days</option>
+                <option value="30" data-i18n>Last 30 days</option>
+              </select>
             </div>
 
             <div class="digest-grid">
@@ -1431,6 +1449,7 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
+  <div id="nodi-card" class="toast nodi-card-pop hidden" role="alert"></div>
 
   <script src="/i18n.js"></script>
   <script src="/icons.js"></script>
