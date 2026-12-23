@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/landing.css" />
 </head>
 <body>
-  <!-- Atmospheric Full-Bleed Hero -->
+  <!-- Atmospheric Full-Bleed Hero with Floating App Showcase -->
   <section class="hero">
     <header class="nav">
       <a href="/" class="nav-brand">
@@ -23,60 +23,301 @@
         <span>OmniBase</span>
       </a>
       <nav class="nav-links" aria-label="Main menu" data-i18n-attr="aria-label:nav.aria">
+        <a href="#neden" data-i18n="nav.why">Why OmniBase</a>
         <a href="#ozellikler" data-i18n="nav.features">Features</a>
         <a href="/guide" data-i18n="nav.guide">Guide</a>
-        <a href="#indir" data-i18n="nav.download">Download Desktop</a>
-        <a href="#guvenlik" data-i18n="nav.security">Security</a>
+        <a href="#indir" data-i18n="nav.download">Download</a>
         <a href="/about" data-i18n="nav.about">About</a>
       </nav>
       <div class="nav-actions">
         <button id="btn-lang" class="nav-lang" type="button" lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
-        <button id="btn-nav-auth" class="nav-cta">Get Started</button>
+        <button id="btn-nav-login" class="nav-pill-light" type="button" data-i18n="nav.login">Sign In</button>
+        <button id="btn-nav-auth" class="nav-pill-dark" type="button">Get Started</button>
       </div>
     </header>
 
     <div class="hero-content">
-      <div class="hero-pill" data-i18n="hero.pill">OmniBase 2.2 · Private AI Chat, Web Clipper &amp; Shared Memory &rarr;</div>
-      <h1 class="hero-title" data-i18n="hero.title">One Persistent Brain<br />for All Your AIs</h1>
-      <p class="hero-sub" data-i18n="hero.sub">Keep everything ChatGPT, Gemini, Claude and your code editors learn on your own computer, and reach it from your phone anywhere with an encrypted cloud backup.</p>
+      <div class="hero-pill" data-i18n="hero.pill">Shared local &amp; cloud memory for AI</div>
+      <h1 class="hero-title" data-i18n="hero.title">One persistent brain<br />for all your AIs</h1>
+      <p class="hero-sub" data-i18n="hero.sub">Unify everything ChatGPT, Gemini, Claude, and your code editors learn — stored locally on your machine and synced privately to your phone.</p>
       <div class="hero-ctas">
-        <button id="btn-hero-start" class="cta-dark">Start for Free</button>
-        <a id="btn-hero-dl-windows" href="/indir/windows" download="OmniBase-Setup.exe" class="cta-light hero-dl">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5 10.8 2.3v8.9H2V3.5zm9.9-1.3L22 .8v10.4H11.9V2.2zM2 12.6h8.8v8.9L2 20.3v-7.7zm9.9 0H22v10.6l-10.1-1.4v-9.2z"/></svg>
-          <span id="btn-hero-dl-windows-label">Download for Windows</span>
-        </a>
-        <a id="btn-hero-dl-mac" href="/indir/mac" download="OmniBase-macOS.zip" class="cta-outline hero-dl">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.59.68-1.11 1.78-.97 2.84 1.04.08 2.09-.52 2.73-1.3z"/></svg>
-          <span id="btn-hero-dl-mac-label">Download for macOS</span>
-        </a>
+        <button id="btn-hero-start" class="cta-pill-white" type="button">Start for Free</button>
+        <span class="hero-os-group">
+          <a id="btn-hero-dl-windows" href="/indir/windows" download="OmniBase-Setup.exe" class="cta-light hero-dl">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5 10.8 2.3v8.9H2V3.5zm9.9-1.3L22 .8v10.4H11.9V2.2zM2 12.6h8.8v8.9L2 20.3v-7.7zm9.9 0H22v10.6l-10.1-1.4v-9.2z"/></svg>
+            <span id="btn-hero-dl-windows-label">Windows</span>
+          </a>
+          <a id="btn-hero-dl-mac" href="/indir/mac" download="OmniBase-macOS.zip" class="cta-outline hero-dl">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.59.68-1.11 1.78-.97 2.84 1.04.08 2.09-.52 2.73-1.3z"/></svg>
+            <span id="btn-hero-dl-mac-label">macOS</span>
+          </a>
+        </span>
+        <div class="hero-trust-badge">
+          <div class="hero-trust-top">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="#f5b942" aria-hidden="true"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>
+            <strong data-i18n="hero.badgeTitle">Local-First</strong>
+          </div>
+          <span class="hero-trust-sub" data-i18n="hero.badgeSub">Obsidian .md · AES-256</span>
+        </div>
       </div>
-      <div class="hero-trust" data-i18n="hero.trust">Local-first · Obsidian compatible · One-click Google sign-in</div>
     </div>
 
-    <div class="hero-logos" aria-label="Supported platforms" data-i18n-attr="aria-label:hero.logosAria">
-      <div class="hero-logo-item">
-        <img src="/logos/chatgpt.svg" alt="ChatGPT" width="20" height="20" />
-        <span>ChatGPT</span>
+    <!-- Floating Desktop App Preview Rising From Horizon -->
+    <div class="hero-showcase-outer" aria-hidden="true">
+      <div class="hero-showcase-bezel">
+        <div class="hero-app-window">
+          <!-- Left Dark Studio Sidebar -->
+          <div class="mock-sidebar">
+            <div class="mock-brand">
+              <img src="/icon.svg" alt="" width="18" height="18" />
+              <span>OmniBase</span>
+            </div>
+            <div class="mock-search">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+              <span data-i18n="mock.search">Search...</span>
+              <kbd>Ctrl K</kbd>
+            </div>
+            <div class="mock-nav-group" data-i18n="mock.overview">WORKSPACE</div>
+            <div class="mock-nav-item"><i class="m-dot"></i><span data-i18n="mock.chat">Assistant Chat</span></div>
+            <div class="mock-nav-item active"><i class="m-dot green"></i><span data-i18n="mock.flow">Memory Flow</span></div>
+            <div class="mock-nav-item"><i class="m-dot"></i><span data-i18n="mock.notes">Notes (.md)</span></div>
+            <div class="mock-nav-item"><i class="m-dot"></i><span data-i18n="mock.code">Code Projects</span></div>
+            <div class="mock-nav-item"><i class="m-dot"></i><span data-i18n="mock.data">Data Hub</span></div>
+
+            <div class="mock-nav-group" data-i18n="mock.projects">PROJECTS</div>
+            <div class="mock-nav-item"><i class="m-dot amber"></i><span>OmniBase Core</span></div>
+            <div class="mock-nav-item"><i class="m-dot blue"></i><span>Cross-AI Sync</span></div>
+            <div class="mock-nav-item"><i class="m-dot"></i><span>Mobile PWA</span></div>
+          </div>
+
+          <!-- Right Editorial Paper Live Canvas -->
+          <div class="mock-main">
+            <div class="mock-topbar">
+              <div class="mock-crumb">
+                <span>OmniBase</span> / <span>00-Central-Brain</span> / <strong data-i18n="mock.crumb">Shared Memory Flow</strong>
+              </div>
+              <div class="mock-topbar-right">
+                <span class="mock-synced"><i class="m-live"></i><span data-i18n="mock.synced">Synced just now</span></span>
+                <div class="mock-avatar-stack">
+                  <span class="mock-ai-chip"><img src="/logos/chatgpt.svg" alt="" width="12" height="12" /></span>
+                  <span class="mock-ai-chip"><img src="/logos/claude.svg" alt="" width="12" height="12" /></span>
+                  <span class="mock-ai-chip"><img src="/logos/gemini.svg" alt="" width="12" height="12" /></span>
+                </div>
+                <span class="mock-btn-ghost" data-i18n="mock.vault">Vault</span>
+                <span class="mock-btn-solid" data-i18n="mock.syncBtn">Sync</span>
+              </div>
+            </div>
+
+            <div class="mock-body">
+              <div class="mock-canvas">
+                <div class="mock-canvas-head">
+                  <span class="mock-canvas-title" data-i18n="mock.canvasTitle">Cross-AI Memory Pipeline</span>
+                  <span class="mock-canvas-badge">LIVE</span>
+                </div>
+
+                <!-- Curved Flow Diagram inside Canvas -->
+                <div class="mock-flow-grid">
+                  <svg class="mock-flow-wires" viewBox="0 0 564 248" preserveAspectRatio="none">
+                    <path d="M101 64 C101 88, 106 88, 106 112" fill="none" stroke="#c5c3ba" stroke-width="1.6" />
+                    <path d="M198 148 C284 148, 284 82, 370 82" fill="none" stroke="#d97706" stroke-width="1.8" />
+                    <path d="M198 166 C284 166, 284 182, 370 182" fill="none" stroke="#c5c3ba" stroke-width="1.6" />
+                    <circle cx="101" cy="64" r="3" fill="#c5c3ba" />
+                    <circle cx="106" cy="112" r="3" fill="#d97706" />
+                    <circle cx="198" cy="148" r="3.2" fill="#d97706" />
+                    <circle cx="370" cy="82" r="3" fill="#d97706" />
+                    <circle cx="198" cy="166" r="3" fill="#c5c3ba" />
+                    <circle cx="370" cy="182" r="3" fill="#c5c3ba" />
+                  </svg>
+
+                  <div class="mf-node mf-trigger">
+                    <div class="mf-node-head">
+                      <span class="mf-icon amber"></span>
+                      <strong data-i18n="mock.n1t">AI Capture</strong>
+                    </div>
+                    <div class="mf-node-sub" data-i18n="mock.n1d">ChatGPT · Claude · Gemini</div>
+                  </div>
+
+                  <div class="mf-node mf-vault-focus">
+                    <div class="mf-node-head">
+                      <span class="mf-icon orange"></span>
+                      <strong data-i18n="mock.n2t">Local Vault &amp; Index</strong>
+                    </div>
+                    <div class="mf-node-sub" data-i18n="mock.n2d">Obsidian .md · SQLite FTS5</div>
+                    <div class="mf-node-tags">
+                      <span>facts</span><span>wikilinks</span><span>AES-256</span>
+                    </div>
+                    <span class="mf-good-pill" data-i18n="mock.goodPill">auto-synced!</span>
+                  </div>
+
+                  <div class="mf-node mf-mcp">
+                    <div class="mf-node-head">
+                      <span class="mf-icon blue"></span>
+                      <strong data-i18n="mock.n3t">Code Memory (MCP)</strong>
+                    </div>
+                    <div class="mf-node-sub" data-i18n="mock.n3d">Claude Code &amp; Antigravity slices</div>
+                  </div>
+
+                  <div class="mf-node mf-chat">
+                    <div class="mf-node-head">
+                      <span class="mf-icon green"></span>
+                      <strong data-i18n="mock.n4t">Private Chat &amp; PWA</strong>
+                    </div>
+                    <div class="mf-node-sub" data-i18n="mock.n4d">Own API Key · Phone backup</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Inspector Drawer inside App Window -->
+              <div class="mock-inspector">
+                <div class="mi-head">
+                  <span class="mf-icon orange"></span>
+                  <strong data-i18n="mock.insTitle">Local Vault</strong>
+                </div>
+                <div class="mi-field">
+                  <span data-i18n="mock.insPath">Vault Path</span>
+                  <code>~/OmniBase/vault</code>
+                </div>
+                <div class="mi-field">
+                  <span data-i18n="mock.insEnc">Encryption</span>
+                  <div class="mi-status-pill">AES-256-GCM · On</div>
+                </div>
+                <div class="mi-field">
+                  <span data-i18n="mock.insSync">Active Bridges</span>
+                  <div class="mi-check-row"><i class="m-dot green"></i><span>Browser Extension</span></div>
+                  <div class="mi-check-row"><i class="m-dot green"></i><span>MCP Code Server</span></div>
+                  <div class="mi-check-row"><i class="m-dot green"></i><span>Mobile Cloud PWA</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="hero-logo-item">
-        <img src="/logos/claude.svg" alt="Claude" width="20" height="20" />
-        <span>Claude</span>
+      <div class="hero-horizon-fade"></div>
+    </div>
+
+    <!-- Bottom Asymmetric Enterprise Logo Strip (Reference Layout) -->
+    <div class="hero-brand-bar" aria-label="Supported platforms" data-i18n-attr="aria-label:hero.logosAria">
+      <div class="hero-brand-label" data-i18n="hero.brandLabel">Unifying AI Memory<br />Across Every Workspace</div>
+      <div class="hero-logos-row">
+        <div class="hero-logo-item">
+          <img src="/logos/chatgpt.svg" alt="ChatGPT" width="19" height="19" />
+          <span>ChatGPT</span>
+        </div>
+        <div class="hero-logo-item">
+          <img src="/logos/claude.svg" alt="Claude" width="19" height="19" />
+          <span>Claude</span>
+        </div>
+        <div class="hero-logo-item">
+          <img src="/logos/gemini.svg" alt="Gemini" width="19" height="19" />
+          <span>Gemini</span>
+        </div>
+        <div class="hero-logo-item">
+          <img src="/logos/claudecode.svg" alt="Claude Code" width="19" height="19" />
+          <span>Claude Code</span>
+        </div>
+        <div class="hero-logo-item">
+          <img src="/logos/antigravity.svg" alt="Antigravity" width="19" height="19" />
+          <span>Antigravity</span>
+        </div>
+        <div class="hero-logo-item">
+          <img src="/logos/obsidian.svg" alt="Obsidian" width="19" height="19" />
+          <span>Obsidian</span>
+        </div>
       </div>
-      <div class="hero-logo-item">
-        <img src="/logos/gemini.svg" alt="Gemini" width="20" height="20" />
-        <span>Gemini</span>
+    </div>
+  </section>
+
+  <!-- Section 2: Editorial Split Showcase ("Why OmniBase") -->
+  <section id="neden" class="section-why">
+    <div class="container">
+      <div class="why-header">
+        <div class="why-pill">
+          <svg class="why-pill-mark" width="14" height="14" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="32" cy="18" r="6"/><circle cx="17" cy="44" r="6"/><circle cx="47" cy="44" r="6"/>
+            <path d="M29 23.5 20 38.5M35 23.5 44 38.5M23 44h18"/>
+          </svg>
+          <span data-i18n="why.pill">Why OmniBase</span>
+        </div>
+        <h2 class="serif-title why-title" data-i18n="why.title">As AI Usage Grows,<br />Context Becomes<br />Hard to Keep</h2>
       </div>
-      <div class="hero-logo-item">
-        <img src="/logos/claudecode.svg" alt="Claude Code" width="20" height="20" />
-        <span>Claude Code</span>
-      </div>
-      <div class="hero-logo-item">
-        <img src="/logos/antigravity.svg" alt="Antigravity" width="20" height="20" />
-        <span>Antigravity</span>
-      </div>
-      <div class="hero-logo-item">
-        <img src="/logos/obsidian.svg" alt="Obsidian" width="20" height="20" />
-        <span>Obsidian</span>
+
+      <div class="why-split-card">
+        <!-- Subtle Giant Geometric Watermark -->
+        <svg class="why-watermark" viewBox="0 0 240 240" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="120" cy="54" r="22"/><circle cx="56" cy="166" r="22"/><circle cx="184" cy="166" r="22"/>
+          <path d="M108 74 68 146M132 74 172 146M78 166h84"/>
+        </svg>
+
+        <!-- Left: Rising Editorial Paper Memory Flow Card -->
+        <div class="why-visual-col" aria-hidden="true">
+          <div class="why-paper-card">
+            <div class="why-paper-head">
+              <strong data-i18n="why.cardTitle">Shared Memory Flow</strong>
+              <div class="why-paper-avatars">
+                <span><img src="/logos/chatgpt.svg" alt="" width="14" height="14" /></span>
+                <span><img src="/logos/claude.svg" alt="" width="14" height="14" /></span>
+                <span><img src="/logos/gemini.svg" alt="" width="14" height="14" /></span>
+              </div>
+            </div>
+
+            <div class="why-flow-stage">
+              <svg class="why-flow-svg" viewBox="0 0 360 220" preserveAspectRatio="none">
+                <path d="M150 42 C168 42, 168 72, 186 72" fill="none" stroke="#d5d4ce" stroke-width="1.6" />
+                <path d="M150 110 C168 110, 168 72, 186 72" fill="none" stroke="#d5d4ce" stroke-width="1.6" />
+                <path d="M150 110 C168 110, 168 148, 186 148" fill="none" stroke="#d5d4ce" stroke-width="1.6" />
+                <path d="M150 178 C168 178, 168 148, 186 148" fill="none" stroke="#d5d4ce" stroke-width="1.6" />
+                <circle cx="186" cy="72" r="2.8" fill="#19191b" />
+                <circle cx="186" cy="148" r="2.8" fill="#2ea45c" />
+              </svg>
+
+              <div class="wf-col-left">
+                <div class="wf-box">
+                  <span class="wf-dot purple"></span>
+                  <div class="wf-lines"><i></i><i class="short"></i></div>
+                  <span class="wf-badge"><img src="/logos/claude.svg" alt="" width="12" height="12" /></span>
+                </div>
+                <div class="wf-box">
+                  <span class="wf-dot amber"></span>
+                  <div class="wf-lines"><i></i><i class="short"></i></div>
+                  <span class="wf-badge"><img src="/logos/chatgpt.svg" alt="" width="12" height="12" /></span>
+                </div>
+                <div class="wf-box">
+                  <span class="wf-dot blue"></span>
+                  <div class="wf-lines"><i></i><i class="short"></i></div>
+                  <span class="wf-badge"><img src="/logos/gemini.svg" alt="" width="12" height="12" /></span>
+                </div>
+              </div>
+
+              <div class="wf-col-right">
+                <div class="wf-box wide">
+                  <span class="wf-dot dark"></span>
+                  <div class="wf-lines"><i></i><i class="mid"></i></div>
+                  <div class="wf-callout">
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="#121316" class="wf-cursor" aria-hidden="true"><path d="M2 1l12 6-5.2 1.6L7 14 2 1z"/></svg>
+                    <span data-i18n="why.callout">context synced!</span>
+                  </div>
+                </div>
+                <div class="wf-box wide">
+                  <span class="wf-dot green"></span>
+                  <div class="wf-lines"><i></i><i class="mid"></i></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Editorial Copy & Pill CTA -->
+        <div class="why-copy-col">
+          <div class="why-icon-sq" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 64 64" fill="none" stroke="#0b0b0d" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="32" cy="18" r="5.5"/><circle cx="17" cy="44" r="5.5"/><circle cx="47" cy="44" r="5.5"/>
+              <path d="M29.2 22.8 19.8 39.2M34.8 22.8 44.2 39.2M22.5 44h19"/>
+            </svg>
+          </div>
+          <h3 class="why-copy-title" data-i18n="why.cardHeading">Why Choose OmniBase</h3>
+          <p class="why-copy-desc" data-i18n="why.cardDesc">As your work spans more AI models, valuable knowledge gets lost across chats and editors. <strong>OmniBase</strong> is built for people who want more than bookmarks — one private, local-first vault built around how you actually work.</p>
+          <a href="/guide" class="cta-pill-white why-cta" data-i18n="why.cta">Explore Interactive Guide</a>
+        </div>
       </div>
     </div>
   </section>

@@ -32,16 +32,53 @@
     'meta.title': 'OmniBase — Tüm Yapay Zekaların İçin Tek Kalıcı Beyin',
     'meta.desc': 'ChatGPT, Gemini, Claude, Claude Code ve Antigravity için yerel öncelikli, Obsidian uyumlu ve bulut senkronlu kişisel hafıza sistemi.',
     'nav.aria': 'Ana Menü',
+    'nav.why': 'Neden OmniBase',
     'nav.features': 'Özellikler',
     'nav.guide': 'Rehber',
-    'nav.download': 'Masaüstü İndir',
+    'nav.download': 'İndir',
     'nav.security': 'Güvenlik',
     'nav.about': 'Hakkımızda',
-    'hero.pill': 'OmniBase 2.2 · Özel AI Sohbet, Web Clipper &amp; Ortak Hafıza &rarr;',
+    'nav.login': 'Giriş Yap',
+    'hero.pill': 'Yapay zekalar için yerel &amp; bulut ortak hafıza',
     'hero.title': 'Tüm Yapay Zekaların İçin<br />Tek Bir Kalıcı Beyin',
-    'hero.sub': 'ChatGPT, Gemini, Claude ve kod editörlerinin öğrendiği her şeyi kendi bilgisayarında sakla; şifreli bulut yedeğinle telefondan her yerden eriş.',
-    'hero.trust': 'Yerel öncelikli · Obsidian uyumlu · Google ile tek tıkla giriş',
+    'hero.sub': 'ChatGPT, Gemini, Claude ve kod editörlerinin öğrendiği her şeyi kendi bilgisayarında birleştir — şifreli yedeğinle telefonundan her yerden eriş.',
+    'hero.badgeTitle': 'Yerel Öncelikli',
+    'hero.badgeSub': 'Obsidian .md · AES-256',
+    'hero.brandLabel': 'Her Çalışma Alanında<br />Ortak Yapay Zeka Hafızası',
     'hero.logosAria': 'Desteklenen Platformlar',
+    'mock.search': 'Ara...',
+    'mock.overview': 'ÇALIŞMA ALANI',
+    'mock.chat': 'Özel Sohbet',
+    'mock.flow': 'Hafıza Akışı',
+    'mock.notes': 'Notlar (.md)',
+    'mock.code': 'Kod Projeleri',
+    'mock.data': 'Veri Merkezi',
+    'mock.projects': 'PROJELER',
+    'mock.crumb': 'Ortak Hafıza Akışı',
+    'mock.synced': 'Az önce eşitlendi',
+    'mock.vault': 'Kasa',
+    'mock.syncBtn': 'Eşitle',
+    'mock.canvasTitle': 'Çapraz AI Hafıza Hattı',
+    'mock.n1t': 'AI Yakalama',
+    'mock.n1d': 'ChatGPT · Claude · Gemini',
+    'mock.n2t': 'Yerel Kasa &amp; İndeks',
+    'mock.n2d': 'Obsidian .md · SQLite FTS5',
+    'mock.goodPill': 'otomatik eşitlendi!',
+    'mock.n3t': 'Kod Belleği (MCP)',
+    'mock.n3d': 'Claude Code &amp; Antigravity dilimleri',
+    'mock.n4t': 'Özel Sohbet &amp; PWA',
+    'mock.n4d': 'Kendi API Anahtarın · Mobil yedek',
+    'mock.insTitle': 'Yerel Kasa',
+    'mock.insPath': 'Kasa Konumu',
+    'mock.insEnc': 'Şifreleme',
+    'mock.insSync': 'Aktif Köprüler',
+    'why.pill': 'Neden OmniBase',
+    'why.title': 'Yapay Zeka Kullanımın Büyüdükçe,<br />Hafızayı Bir Arada Tutmak<br />Zorlaşır',
+    'why.cardTitle': 'Ortak Hafıza Akışı',
+    'why.callout': 'hafıza eşitlendi!',
+    'why.cardHeading': 'Neden OmniBase?',
+    'why.cardDesc': 'Farklı yapay zeka modelleri arasında geçtikçe değerli bilgiler sekmelerde dağılır. <strong>OmniBase</strong>, basit yer imlerinden fazlasını isteyenler için tüm araçlarını ortak ve yerel öncelikli tek bir kasada birleştirir.',
+    'why.cta': 'İnteraktif Rehberi Keşfet',
     'feat.title': 'Hız ve Gizlilik İçin<br />Tasarlanan Zeka.',
     'feat.sub': 'Otomasyonun ötesine geçen çapraz AI hafızası, token dostu kod belleği ve her cihazdan anında erişim — tek bir sade kasada.',
     'kpi.notes': 'Kayıtlı Not',
@@ -264,6 +301,10 @@
   function renderAuthButtons() {
     el('btn-nav-auth').textContent = isAuthenticated ? t('navVault') : t('navStart');
     el('btn-hero-start').textContent = isAuthenticated ? t('heroOpenVault') : t('heroStart');
+    const loginBtn = el('btn-nav-login');
+    if (loginBtn) {
+      loginBtn.classList.toggle('hidden', isAuthenticated);
+    }
   }
 
   function renderSubmitLabel() {
@@ -507,7 +548,8 @@
   }
 
   el('btn-lang').onclick = () => setLanguage(lang === 'en' ? 'tr' : 'en');
-  el('btn-nav-auth').onclick = () => handlePrimaryAction('login');
+  if (el('btn-nav-login')) el('btn-nav-login').onclick = () => handlePrimaryAction('login');
+  el('btn-nav-auth').onclick = () => handlePrimaryAction('register');
   el('btn-hero-start').onclick = () => handlePrimaryAction('register');
   el('btn-download-start').onclick = () => handlePrimaryAction('register');
   el('btn-modal-close').onclick = closeModal;
