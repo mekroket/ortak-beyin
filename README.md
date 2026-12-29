@@ -7,6 +7,12 @@ ChatGPT (Free), Gemini (Pro), Claude (Pro), **Claude Code**, **Antigravity** ve 
 - **Bilgi Grafiği (Knowledge Graph):** Çakışmasız dünya-uzayı fizik yerleşimi, nokta ızgarası, yönlü bağlantılar, filtreler ve komşu düğüm gezintisi.
 - **Kod Projeleri (Claude Code, Antigravity & Codex):** 3 katmanlı token-tasarruflu kod hafızası (`~400–700 token` proje kapsülü, yerel FTS5 sembol haritası, en fazla 120 satırlık hedef dilim okuma, mimari kararlar, `PreCompact` checkpoint kayıtları ve Soru & Bağlam Köprüsü).
 - **Tarayıcı Eklentisi (MV3):** `chatgpt.com`, `gemini.google.com` ve `claude.ai` sohbetlerini tek tıkla OmniBase'e kaydeder ve bağlam paketini enjekte eder.
+- **AI Asistan (iş yapan sohbet):** Yazılan işi araçlarla baştan sona yapar: not, bilgi, hatırlatıcı, proje ve veri setleri; web araması ve gizli tarayıcıyla sayfa okuma; GitHub, Kaggle, Hugging Face, npm, PyPI, Stack Overflow ve Zenodo; SPSS düzeyinde istatistik (t-testi, ANOVA, regresyon, güvenirlik, faktör analizi; APA cümlesi ve SPSS sözdizimiyle), grafik, Word/Excel/PDF üretimi ve ücretsiz görsel üretimi.
+  - 15 hazır AI servisi (OpenAI, Gemini, Claude, Groq, Mistral, yerel Ollama ve diğerleri) ve istenen sayıda OpenAI uyumlu servis; her servisin istenen modeli seçilir.
+  - Her yanıtın altında adımlar, süre, giriş/çıkış tokenı ve model yazar. Günlük istek ve token sınırı vardır.
+  - Excel, Word, PDF, SPSS (`.sav`), CSV ve resim eklenir; seçilen klasörün içinde çalışır. Klasör kod hafızasına alınır, böylece asistan dosyaların tamamı yerine gereken satırları okur.
+  - Komut, silme ve yayınlama her zaman onay ister; dosya ve not değişiklikleri "Önce sor" modunda onay ister. Araçlar yalnızca uygulamanın çalıştığı bilgisayardan kullanılabilir. Dış erişimi olmayan "Yalnızca sohbet" modu da vardır.
+- **Hugging Face:** Veri setleri ve Safetensors tensörleri Hub'dan alınır ve Hub'a gönderilir.
 - **MCP Sunucusu (Stdio & HTTP):** 13 araç (`brain_*` ve `code_*`) ile Claude Code, Claude Desktop, Antigravity ve Codex doğrudan OmniBase'e bağlanır.
 
 ## Hızlı Başlangıç (Windows & macOS)

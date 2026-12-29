@@ -1,82 +1,28 @@
 'use strict';
 
 /**
- * OmniBase Isolated Local Assistant Chat Service
+ * AI services of the assistant (keys, models, daily limits) and its private "chat only" mode.
+ *
+ * Chat only mode, sendMessage():
  * - Strictly scoped to the user's own conversation history (conversations + local chat sessions).
  * - Zero external tools, zero web search, zero filesystem/notes/code access.
  * - White-label identity: never exposes upstream provider names, URLs, or credentials.
- * - Enforces daily request/token quotas and records local usage/cost logs in SQLite.
+ *
+ * The mode that uses tools is in assistant-agent.js and shares the settings and limits kept here.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { toTurkishLower } = require('./intelligence');
 const { isReminderRequest } = require('./reminders');
+const { PROVIDER_PRESETS, presetFor, callModel, listModels } = require('./ai-providers');
 
 const DEFAULT_DAILY_REQUEST_LIMIT = 100;
-const DEFAULT_DAILY_TOKEN_LIMIT = 200000;
+const DEFAULT_DAILY_TOKEN_LIMIT = 1000000;
+const EFFORTS = ['low', 'medium', 'high'];
 const MAX_HISTORY_TURNS = 12;
 const MAX_USER_MESSAGE_CHARS = 8000;
-const REQUEST_TIMEOUT_MS = 45000;
-
-const PROVIDER_PRESETS = {
-  openai: {
-    id: 'openai',
-    label: 'OpenAI (ChatGPT)',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    protocol: 'openai',
-    requiresKey: true,
-  },
-  gemini: {
-    id: 'gemini',
-    label: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash',
-    protocol: 'openai',
-    requiresKey: true,
-  },
-  anthropic: {
-    id: 'anthropic',
-    label: 'Anthropic Claude',
-    baseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-sonnet-4-5',
-    protocol: 'anthropic',
-    requiresKey: true,
-  },
-  deepseek: {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    protocol: 'openai',
-    requiresKey: true,
-  },
-  openrouter: {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'anthropic/claude-sonnet-4',
-    protocol: 'openai',
-    requiresKey: true,
-  },
-  ollama: {
-    id: 'ollama',
-    label: 'Ollama (Local / Free)',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'llama3.1',
-    protocol: 'openai',
-    requiresKey: false,
-  },
-  custom: {
-    id: 'custom',
-    label: 'Custom (OpenAI-Compatible)',
-    baseUrl: '',
-    defaultModel: '',
-    protocol: 'openai',
-    requiresKey: true,
-  },
-};
 
 function maskApiKey(key) {
   const clean = String(key || '').trim();
@@ -167,6 +113,14 @@ function isSameHost(urlA, urlB) {
   }
 }
 
+function isLocalAddress(url) {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 class AssistantChatService {
   /**
    * @param {import('./brain').BrainEngine} brain
@@ -181,267 +135,230 @@ class AssistantChatService {
       : null;
   }
 
+  /** Settings on disk; the older one-service format is read as version 2 */
   _readLocalConfig() {
     if (!this.configFile) return null;
+    let raw;
     try {
-      if (!fs.existsSync(this.configFile)) return null;
-      const raw = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
-      if (!raw || typeof raw !== 'object') return null;
-      return raw;
+      raw = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
     } catch {
       return null;
     }
+    if (!raw || typeof raw !== 'object') return null;
+    if (!raw.providers && raw.provider) {
+      raw = {
+        active: raw.provider,
+        providers: { [raw.provider]: { baseUrl: raw.baseUrl, model: raw.model, apiKey: raw.apiKey } },
+        dailyRequestLimit: raw.dailyRequestLimit,
+      };
+    }
+    const providers = {};
+    for (const [id, entry] of Object.entries(raw.providers || {})) {
+      const preset = presetFor(id);
+      if (!preset || !entry || typeof entry !== 'object') continue;
+      providers[id] = {
+        label: String(entry.label || preset.label),
+        baseUrl: String(entry.baseUrl || preset.baseUrl || '').trim().replace(/\/+$/, ''),
+        model: String(entry.model || preset.defaultModel || '').trim(),
+        apiKey: String(entry.apiKey || '').trim(),
+      };
+    }
+    const ids = Object.keys(providers);
+    if (!ids.length) return null;
+    return {
+      active: providers[raw.active] ? raw.active : ids[0],
+      providers,
+      effort: EFFORTS.includes(raw.effort) ? raw.effort : 'medium',
+      dailyRequestLimit: Number(raw.dailyRequestLimit) || 0,
+      dailyTokenLimit: Number(raw.dailyTokenLimit) || 0,
+    };
   }
 
+  _writeLocalConfig(config) {
+    fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
+    const tmp = `${this.configFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 2, ...config, updatedAt: new Date().toISOString() }, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, this.configFile);
+  }
+
+  /** Adds or changes one service. Its key stays when no new one is typed, unless the address moved to another host. */
   saveLocalConfig(input = {}) {
     if (!this.configFile) throw new Error('Yapılandırma dizini bulunamadı.');
-    const existing = this._readLocalConfig() || {};
-    const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, input.provider)
-      ? input.provider
-      : (existing.provider && Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, existing.provider) ? existing.provider : 'openai');
-    const preset = PROVIDER_PRESETS[providerId];
+    const config = this._readLocalConfig() || { active: '', providers: {}, effort: 'medium', dailyRequestLimit: 0, dailyTokenLimit: 0 };
+    let id = String(input.provider || config.active || 'openai');
+    if (id === 'custom-new') id = config.providers.custom ? `custom-${crypto.randomBytes(3).toString('hex')}` : 'custom';
+    const preset = presetFor(id);
+    if (!preset) throw new Error('Bilinmeyen AI sağlayıcısı.');
+    const existing = config.providers[id] || {};
 
-    const keptBaseUrl = providerId === existing.provider ? existing.baseUrl : '';
-    const rawBaseUrl = input.baseUrl !== undefined ? String(input.baseUrl).trim() : (keptBaseUrl || preset.baseUrl);
-    const baseUrl = normalizeBaseUrl(rawBaseUrl || preset.baseUrl);
-    if (!baseUrl) {
-      throw new Error('API Base URL boş bırakılamaz.');
-    }
+    const typedUrl = input.baseUrl !== undefined ? String(input.baseUrl).trim() : (existing.baseUrl || '');
+    const baseUrl = normalizeBaseUrl(typedUrl || preset.baseUrl);
+    if (!baseUrl) throw new Error('API Base URL boş bırakılamaz.');
 
-    const model = String(input.model !== undefined ? input.model : (existing.model || preset.defaultModel)).trim();
-    if (!model) {
-      throw new Error('Model adı boş bırakılamaz.');
-    }
+    let apiKey = isSameHost(existing.baseUrl, baseUrl) ? (existing.apiKey || '') : '';
+    if (input.clearApiKey === true) apiKey = '';
+    else if (typeof input.apiKey === 'string' && input.apiKey.trim()) apiKey = input.apiKey.trim();
+    if (/[^\x21-\x7e]/.test(apiKey)) throw new Error('API anahtarında geçersiz karakter var. Anahtarı yeniden kopyala.');
+    if (preset.requiresKey && !apiKey && !isLocalAddress(baseUrl)) throw new Error('Bu sağlayıcı için API anahtarı gereklidir.');
 
-    let apiKey = isSameHost(existing.baseUrl, baseUrl) ? String(existing.apiKey || '').trim() : '';
-    if (input.clearApiKey === true) {
-      apiKey = '';
-    } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      apiKey = input.apiKey.trim();
-    }
-
-    if (preset.requiresKey && !apiKey) {
-      throw new Error('Bu sağlayıcı için API anahtarı gereklidir.');
-    }
-
-    const dailyRequestLimit = Math.max(
-      1,
-      Math.min(5000, Number(input.dailyRequestLimit || existing.dailyRequestLimit || DEFAULT_DAILY_REQUEST_LIMIT))
-    );
-
-    const payload = {
-      provider: providerId,
-      protocol: preset.protocol,
+    config.providers[id] = {
+      label: String(input.label || existing.label || preset.label).trim().slice(0, 60),
       baseUrl,
-      model,
+      model: String(input.model !== undefined ? input.model : (existing.model || preset.defaultModel)).trim().slice(0, 200),
       apiKey,
-      dailyRequestLimit,
-      updatedAt: new Date().toISOString(),
     };
-
-    fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
-    fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    config.active = id;
+    this._applyLimits(config, input);
+    this._writeLocalConfig(config);
     return this.getPublicConfig();
   }
 
-  clearLocalConfig() {
-    if (this.configFile && fs.existsSync(this.configFile)) {
+  _applyLimits(config, input) {
+    if (Number(input.dailyRequestLimit) > 0) config.dailyRequestLimit = Math.max(1, Math.min(5000, Math.round(Number(input.dailyRequestLimit))));
+    if (Number(input.dailyTokenLimit) > 0) config.dailyTokenLimit = Math.max(1000, Math.min(1_000_000_000, Math.round(Number(input.dailyTokenLimit))));
+    if (EFFORTS.includes(input.effort)) config.effort = input.effort;
+  }
+
+  /** The model picker of the chat: another saved service, another model or another thinking level */
+  selectModel({ provider = '', model, effort } = {}) {
+    const config = this._readLocalConfig();
+    if (!config) throw new Error('Önce ayarlardan bir AI servisi ekle.');
+    const id = provider || config.active;
+    if (!config.providers[id]) throw new Error('Bu AI servisi kayıtlı değil.');
+    config.active = id;
+    if (typeof model === 'string' && model.trim()) config.providers[id].model = model.trim().slice(0, 200);
+    this._applyLimits(config, { effort });
+    this._writeLocalConfig(config);
+    return this.getPublicConfig();
+  }
+
+  /** Removes one service, or every setting when no name is given */
+  clearLocalConfig(provider = '') {
+    const config = this._readLocalConfig();
+    if (provider && config && config.providers[provider] && Object.keys(config.providers).length > 1) {
+      delete config.providers[provider];
+      if (config.active === provider) config.active = Object.keys(config.providers)[0];
+      this._writeLocalConfig(config);
+    } else if (this.configFile && (!provider || (config && config.providers[provider]))) {
       fs.rmSync(this.configFile, { force: true });
     }
     return this.getPublicConfig();
   }
 
+  _limits(config) {
+    return {
+      dailyRequestLimit: Math.max(1, (config && config.dailyRequestLimit) || Number(this.env.ASSISTANT_DAILY_REQUEST_LIMIT) || DEFAULT_DAILY_REQUEST_LIMIT),
+      dailyTokenLimit: Math.max(1000, (config && config.dailyTokenLimit) || Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT),
+    };
+  }
+
+  /** Everything the settings page shows; keys only as a short preview */
   getPublicConfig() {
     const local = this._readLocalConfig();
-    if (local && (local.apiKey || local.provider === 'ollama')) {
-      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, local.provider) ? local.provider : 'custom';
+    const limits = this._limits(local);
+    if (local) {
+      const active = local.providers[local.active];
       return {
-        configured: true,
+        configured: this._getConfig().configured,
         source: 'local',
-        provider: providerId,
-        baseUrl: String(local.baseUrl || PROVIDER_PRESETS[providerId].baseUrl || ''),
-        model: String(local.model || PROVIDER_PRESETS[providerId].defaultModel || ''),
-        hasApiKey: Boolean(local.apiKey),
-        apiKeyPreview: maskApiKey(local.apiKey),
-        dailyRequestLimit: Number(local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT,
+        provider: local.active,
+        label: active.label,
+        baseUrl: active.baseUrl,
+        model: active.model,
+        hasApiKey: Boolean(active.apiKey),
+        apiKeyPreview: maskApiKey(active.apiKey),
+        effort: local.effort,
+        ...limits,
+        providers: Object.entries(local.providers).map(([id, p]) => ({
+          id, label: p.label, baseUrl: p.baseUrl, model: p.model, hasApiKey: Boolean(p.apiKey), apiKeyPreview: maskApiKey(p.apiKey), active: id === local.active,
+        })),
         presets: PROVIDER_PRESETS,
       };
     }
-
     const envKey = String(this.env.ASSISTANT_API_KEY || '').trim();
     return {
       configured: Boolean(envKey),
       source: envKey ? 'env' : 'none',
       provider: 'openai',
+      label: '',
       baseUrl: PROVIDER_PRESETS.openai.baseUrl,
       model: PROVIDER_PRESETS.openai.defaultModel,
       hasApiKey: Boolean(envKey),
       apiKeyPreview: envKey ? 'env' : '',
-      dailyRequestLimit: Math.max(1, Number(this.env.ASSISTANT_DAILY_REQUEST_LIMIT) || DEFAULT_DAILY_REQUEST_LIMIT),
+      effort: 'medium',
+      ...limits,
+      providers: [],
       presets: PROVIDER_PRESETS,
     };
   }
 
-  _getConfig(overrideInput = null) {
+  /** The service to call. `override` holds unsaved values from the settings form or a choice for one run. */
+  _getConfig(override = null) {
     const local = this._readLocalConfig();
-    if (overrideInput && typeof overrideInput === 'object') {
-      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, overrideInput.provider)
-        ? overrideInput.provider
-        : ((local && local.provider) || 'openai');
-      const preset = PROVIDER_PRESETS[providerId];
-      const keptBaseUrl = local && local.provider === providerId ? local.baseUrl : '';
-      const baseUrl = normalizeBaseUrl(overrideInput.baseUrl || keptBaseUrl || preset.baseUrl);
-      const model = String(overrideInput.model || (local && local.model) || preset.defaultModel).trim();
-      const storedKey = local && isSameHost(local.baseUrl, baseUrl) ? local.apiKey : '';
-      const apiKey = String(overrideInput.apiKey || storedKey || '').trim();
-      const configured = Boolean(baseUrl && model && (apiKey || !preset.requiresKey));
+    const limits = this._limits(local);
+    if (local || override) {
+      const wanted = String((override && override.provider) || (local && local.active) || 'openai');
+      const id = wanted === 'custom-new' ? 'custom' : wanted;
+      const preset = presetFor(id) || PROVIDER_PRESETS.custom;
+      const saved = (wanted !== 'custom-new' && local && local.providers[id]) || {};
+      const baseUrl = normalizeBaseUrl((override && override.baseUrl) || saved.baseUrl || preset.baseUrl);
+      const model = String((override && override.model) || saved.model || preset.defaultModel || '').trim();
+      const typedKey = String((override && override.apiKey) || '').trim();
+      const apiKey = typedKey || (isSameHost(saved.baseUrl, baseUrl) ? saved.apiKey || '' : '');
+      const requiresKey = preset.requiresKey && !isLocalAddress(baseUrl);
       return {
-        configured,
-        provider: providerId,
+        configured: Boolean(baseUrl && model && (apiKey || !requiresKey)),
+        provider: id,
+        label: saved.label || preset.label,
         protocol: preset.protocol,
+        requiresKey,
         apiKey,
         baseUrl,
         model,
-        dailyRequestLimit: Math.max(1, Number(overrideInput.dailyRequestLimit || (local && local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT)),
-        dailyTokenLimit: Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT),
-      };
-    }
-
-    if (local && (local.apiKey || local.provider === 'ollama')) {
-      const providerId = Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, local.provider) ? local.provider : 'custom';
-      const preset = PROVIDER_PRESETS[providerId];
-      const baseUrl = String(local.baseUrl || preset.baseUrl || '').trim().replace(/\/+$/, '');
-      const model = String(local.model || preset.defaultModel || '').trim();
-      const apiKey = String(local.apiKey || '').trim();
-      return {
-        configured: Boolean(baseUrl && model && (apiKey || !preset.requiresKey)),
-        provider: providerId,
-        protocol: local.protocol || preset.protocol || 'openai',
-        apiKey,
-        baseUrl,
-        model,
-        dailyRequestLimit: Math.max(1, Number(local.dailyRequestLimit) || DEFAULT_DAILY_REQUEST_LIMIT),
-        dailyTokenLimit: Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT),
+        effort: EFFORTS.includes(override && override.effort) ? override.effort : ((local && local.effort) || 'medium'),
+        ...limits,
       };
     }
 
     const apiKey = String(this.env.ASSISTANT_API_KEY || '').trim();
-    const baseUrl = String(this.env.ASSISTANT_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
-    const model = String(this.env.ASSISTANT_MODEL || 'deepseek-chat').trim();
-    const dailyRequestLimit = Math.max(1, Number(this.env.ASSISTANT_DAILY_REQUEST_LIMIT) || DEFAULT_DAILY_REQUEST_LIMIT);
-    const dailyTokenLimit = Math.max(1000, Number(this.env.ASSISTANT_DAILY_TOKEN_LIMIT) || DEFAULT_DAILY_TOKEN_LIMIT);
     return {
       configured: Boolean(apiKey),
       provider: 'env',
+      label: 'env',
       protocol: 'openai',
+      requiresKey: true,
       apiKey,
-      baseUrl,
-      model,
-      dailyRequestLimit,
-      dailyTokenLimit,
+      baseUrl: String(this.env.ASSISTANT_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, ''),
+      model: String(this.env.ASSISTANT_MODEL || 'deepseek-chat').trim(),
+      effort: 'medium',
+      ...limits,
     };
   }
 
-  async _invokeCompletion(cfg, { systemPrompt, historyMsgs = [], userMessage, maxTokens = 1600 }) {
-    if (cfg.protocol === 'anthropic') {
-      const endpoint = `${cfg.baseUrl}/messages`;
-      const response = await this.fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': cfg.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          max_tokens: maxTokens,
-          system: systemPrompt,
-          messages: [
-            ...historyMsgs,
-            { role: 'user', content: userMessage },
-          ],
-        }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
+  async _invokeCompletion(cfg, { systemPrompt, historyMsgs = [], userMessage, maxTokens }) {
+    const result = await callModel(cfg, {
+      system: systemPrompt,
+      messages: [...historyMsgs.map((m) => ({ role: m.role, text: m.content })), { role: 'user', text: userMessage }],
+      maxTokens,
+    }, { fetchImpl: this.fetchImpl });
+    return {
+      rawReply: result.text,
+      refused: result.refused,
+      promptTokens: result.usage.input,
+      completionTokens: result.usage.output,
+      totalTokens: result.usage.input + result.usage.output,
+    };
+  }
 
-      if (!response.ok) {
-        let userFriendly = `Sohbet servisi yanıt veremedi (HTTP ${response.status}).`;
-        if (response.status === 401 || response.status === 403) {
-          userFriendly = 'API anahtarı geçersiz veya yetkisiz (401/403).';
-        } else if (response.status === 402) {
-          userFriendly = 'API hesabı kullanım bakiyesi yetersiz (402).';
-        } else if (response.status === 404) {
-          userFriendly = `Model bulunamadı: ${cfg.model} (404).`;
-        } else if (response.status === 429) {
-          userFriendly = 'API hız sınırına ulaşıldı, lütfen kısa süre sonra tekrar deneyin (429).';
-        }
-        const err = new Error(userFriendly);
-        err.statusCode = response.status === 429 ? 429 : 502;
-        throw err;
-      }
-
-      const data = await response.json();
-      const blocks = Array.isArray(data?.content) ? data.content : [];
-      const rawReply = blocks
-        .filter((b) => b && b.type === 'text' && b.text)
-        .map((b) => b.text)
-        .join('\n')
-        .trim();
-      const promptTokens = Number(data?.usage?.input_tokens || 0);
-      const completionTokens = Number(data?.usage?.output_tokens || 0);
-      return {
-        rawReply,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-      };
-    }
-
-    const apiMessages = [
-      { role: 'system', content: systemPrompt },
-      ...historyMsgs,
-      { role: 'user', content: userMessage },
-    ];
-    const endpoint = `${cfg.baseUrl}/chat/completions`;
-    const headers = { 'Content-Type': 'application/json' };
-    const authToken = cfg.apiKey || (cfg.provider === 'ollama' ? 'ollama' : '');
-    if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
-    const response = await this.fetchImpl(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: cfg.model,
-        messages: apiMessages,
-        temperature: 0.4,
-        max_tokens: maxTokens,
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      let userFriendly = `Sohbet servisi şu an yanıt veremedi (HTTP ${response.status}).`;
-      if (response.status === 401 || response.status === 403) {
-        userFriendly = 'Sohbet servisi kimlik doğrulaması başarısız oldu (API anahtarını kontrol et).';
-      } else if (response.status === 402) {
-        userFriendly = 'Sohbet servisi kullanım bakiyesi yetersiz.';
-      } else if (response.status === 404) {
-        userFriendly = `Model veya uç nokta bulunamadı: ${cfg.model} (404).`;
-      } else if (response.status === 429) {
-        userFriendly = 'Sohbet servisi şu an yoğun, lütfen kısa süre sonra tekrar deneyin.';
-      }
-      const err = new Error(userFriendly);
-      err.statusCode = response.status === 429 ? 429 : 502;
+  /** Models the given key can use; works before the settings are saved */
+  async listModels(override = null) {
+    const cfg = this._getConfig(override);
+    if (cfg.requiresKey && !cfg.apiKey) {
+      const err = new Error('Model listesi için önce API anahtarını gir.');
+      err.statusCode = 400;
       throw err;
     }
-
-    const data = await response.json();
-    const rawReply = String(data?.choices?.[0]?.message?.content || '').trim();
-    const promptTokens = Number(data?.usage?.prompt_tokens || 0);
-    const completionTokens = Number(data?.usage?.completion_tokens || 0);
-    const totalTokens = Number(data?.usage?.total_tokens || (promptTokens + completionTokens));
-    return { rawReply, promptTokens, completionTokens, totalTokens };
+    return listModels(cfg, { fetchImpl: this.fetchImpl });
   }
 
   async testConnection(overrideInput = null) {
@@ -457,9 +374,9 @@ class AssistantChatService {
         systemPrompt: 'Respond concisely.',
         historyMsgs: [],
         userMessage: 'Reply with OK.',
-        maxTokens: 16,
+        maxTokens: 2000, // thinking models need room before the first word
       });
-      if (!result.rawReply) {
+      if (!result.rawReply && !result.completionTokens) {
         throw new Error('Model boş yanıt döndürdü.');
       }
       return {
@@ -491,8 +408,10 @@ class AssistantChatService {
     return {
       configured: cfg.configured,
       assistantName: 'OmniBase Asistan',
-      scope: 'own-conversations-only',
-      externalAccess: false,
+      modes: {
+        agent: { externalAccess: true },
+        private: { scope: 'own-conversations-only', externalAccess: false },
+      },
       totalOwnConversations: convCount,
       usage,
       limits: {
@@ -604,7 +523,7 @@ class AssistantChatService {
         systemPrompt,
         historyMsgs,
         userMessage: cleanMessage,
-        maxTokens: 1600,
+        maxTokens: 8000,
       });
       rawReply = result.rawReply;
       if (!rawReply) {
@@ -679,8 +598,9 @@ class AssistantChatService {
 
 module.exports = {
   AssistantChatService,
+  computeEstimatedCostUsd,
+  estimateTokensApprox,
   sanitizeBrandText,
   buildSystemPrompt,
   isSmallTalk,
-  computeEstimatedCostUsd,
 };

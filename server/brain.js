@@ -549,6 +549,16 @@ class BrainEngine {
       // Notes of documents the user attached in the chat (paths into the vault)
       this.db.exec("ALTER TABLE conversations ADD COLUMN attachments_json TEXT DEFAULT '[]'");
     }
+    const addColumn = (table, column, type) => {
+      if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }
+    };
+    addColumn('assistant_sessions', 'workspace_path', "TEXT DEFAULT ''");
+    addColumn('assistant_messages', 'meta_json', "TEXT DEFAULT '{}'"); // steps, tokens, duration, files
+    addColumn('assistant_usage_logs', 'provider', "TEXT DEFAULT ''");
+    addColumn('assistant_usage_logs', 'model', "TEXT DEFAULT ''");
+    addColumn('assistant_usage_logs', 'duration_ms', 'INTEGER DEFAULT 0');
   }
 
   /**
@@ -4410,7 +4420,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   listAssistantSessions(limit = 50) {
     const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
     return this.db.prepare(`
-      SELECT id, title, message_count, created_at, updated_at
+      SELECT id, title, message_count, workspace_path, created_at, updated_at
       FROM assistant_sessions
       ORDER BY updated_at DESC
       LIMIT ?
@@ -4437,13 +4447,13 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
 
   getAssistantSession(sessionId) {
     const row = this.db.prepare(`
-      SELECT id, title, message_count, created_at, updated_at
+      SELECT id, title, message_count, workspace_path, created_at, updated_at
       FROM assistant_sessions
       WHERE id = ?
     `).get(toSqlVal(sessionId));
     if (!row) return null;
     const messages = this.db.prepare(`
-      SELECT id, session_id, seq, role, content, sources_json, created_at
+      SELECT id, session_id, seq, role, content, sources_json, meta_json, created_at
       FROM assistant_messages
       WHERE session_id = ?
       ORDER BY seq ASC
@@ -4456,12 +4466,20 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       sources: (() => {
         try { return JSON.parse(m.sources_json || '[]'); } catch { return []; }
       })(),
+      meta: (() => {
+        try { return JSON.parse(m.meta_json || '{}') || {}; } catch { return {}; }
+      })(),
       created_at: m.created_at,
     }));
     return { ...row, messages };
   }
 
-  appendAssistantMessage(sessionId, { role, content, sources = [] } = {}) {
+  setAssistantWorkspace(sessionId, workspacePath = '') {
+    this.db.prepare('UPDATE assistant_sessions SET workspace_path = ? WHERE id = ?').run(String(workspacePath || ''), toSqlVal(sessionId));
+    return this.getAssistantSession(sessionId);
+  }
+
+  appendAssistantMessage(sessionId, { role, content, sources = [], meta = {} } = {}) {
     const session = this.db.prepare('SELECT * FROM assistant_sessions WHERE id = ?').get(toSqlVal(sessionId));
     if (!session) throw new Error('Sohbet oturumu bulunamadı');
     const safeRole = role === 'assistant' ? 'assistant' : 'user';
@@ -4475,9 +4493,9 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const safeSources = Array.isArray(sources) ? sources.slice(0, 8) : [];
 
     this.db.prepare(`
-      INSERT INTO assistant_messages (id, session_id, seq, role, content, sources_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(msgId, session.id, seq, safeRole, cleanContent, JSON.stringify(safeSources), now);
+      INSERT INTO assistant_messages (id, session_id, seq, role, content, sources_json, meta_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(msgId, session.id, seq, safeRole, cleanContent, JSON.stringify(safeSources), JSON.stringify(meta || {}), now);
 
     this.db.prepare(`
       INSERT INTO assistant_messages_fts (session_id, role, content)
@@ -4504,6 +4522,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       role: safeRole,
       content: cleanContent,
       sources: safeSources,
+      meta: meta || {},
       created_at: now,
       sessionTitle: nextTitle,
     };
@@ -4539,7 +4558,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     };
   }
 
-  recordAssistantUsage({ sessionId = '', promptTokens = 0, completionTokens = 0, totalTokens = 0, estimatedCostUsd = 0 } = {}) {
+  recordAssistantUsage({ sessionId = '', promptTokens = 0, completionTokens = 0, totalTokens = 0, estimatedCostUsd = 0, provider = '', model = '', durationMs = 0 } = {}) {
     const now = new Date();
     const id = `ausg_${crypto.randomBytes(8).toString('hex')}`;
     const pTok = Math.max(0, Math.round(Number(promptTokens) || 0));
@@ -4549,9 +4568,9 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     const usageDate = formatLocalDate(now);
     this.db.prepare(`
       INSERT INTO assistant_usage_logs (
-        id, usage_date, session_id, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, usageDate, String(sessionId || ''), pTok, cTok, tTok, cost, now.toISOString());
+        id, usage_date, session_id, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, created_at, provider, model, duration_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, usageDate, String(sessionId || ''), pTok, cTok, tTok, cost, now.toISOString(), String(provider || ''), String(model || ''), Math.max(0, Math.round(Number(durationMs) || 0)));
     return this.getAssistantDailyUsage(usageDate);
   }
 

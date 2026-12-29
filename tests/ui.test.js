@@ -22,6 +22,13 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'server', 'cloud-sync.js'),
     path.join(ROOT, 'server', 'updater.js'),
     path.join(ROOT, 'server', 'assistant-chat.js'),
+    path.join(ROOT, 'server', 'assistant-agent.js'),
+    path.join(ROOT, 'server', 'assistant-tools.js'),
+    path.join(ROOT, 'server', 'assistant-web.js'),
+    path.join(ROOT, 'server', 'assistant-formats.js'),
+    path.join(ROOT, 'server', 'assistant-charts.js'),
+    path.join(ROOT, 'server', 'ai-providers.js'),
+    path.join(ROOT, 'server', 'statistics.js'),
     path.join(ROOT, 'server', 'datasets.js'),
     path.join(ROOT, 'server', 'huggingface.js'),
     path.join(ROOT, 'hosting-php', 'app.js'),
@@ -460,8 +467,8 @@ test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label h
     assert.equal(statusText.includes('example.invalid'), false);
     assert.equal(/deep\s*seek/i.test(statusText), false);
     const statusJson = JSON.parse(statusText);
-    assert.equal(statusJson.scope, 'own-conversations-only');
-    assert.equal(statusJson.externalAccess, false);
+    assert.equal(statusJson.modes.private.scope, 'own-conversations-only');
+    assert.equal(statusJson.modes.private.externalAccess, false);
 
     // External web origin (e.g. chatgpt.com) must be rejected on /api/assistant/*
     const crossRes = await fetch(`${base}/api/assistant/status`, {

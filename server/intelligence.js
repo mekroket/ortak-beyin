@@ -404,6 +404,8 @@ function classifyProject({ title = '', text = '', explicitProject = '', projects
  * @param {Buffer} buf
  * @returns {Array<{ filename: string, data: Buffer }>}
  */
+const MAX_ZIP_ENTRY_BYTES = 1024 * 1024 * 1024; // a tiny archive must not be able to fill the memory
+
 function extractZipEntries(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 22) {
     throw new Error('Geçersiz ZIP arşivi');
@@ -452,7 +454,7 @@ function extractZipEntries(buf) {
     if (compressionMethod === 0) {
       data = compressedSlice;
     } else if (compressionMethod === 8) {
-      data = zlib.inflateRawSync(compressedSlice);
+      data = zlib.inflateRawSync(compressedSlice, { maxOutputLength: MAX_ZIP_ENTRY_BYTES });
     } else {
       continue;
     }

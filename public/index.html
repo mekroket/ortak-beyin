@@ -166,7 +166,7 @@
       </header>
 
       <main id="workspace">
-        <!-- View 0: Isolated Personal Chat (Claude-Style Centered Welcome Home) -->
+        <!-- View 0: Assistant (Claude-Style Centered Welcome Home) -->
         <section id="view-assistant" class="view active">
           <div class="assistant-layout">
             <div id="assistant-main-col" class="assistant-main-col is-welcome">
@@ -199,7 +199,7 @@
                 <div id="assistant-quota-box" class="assistant-quota-box">
                   <div class="assistant-isolation-badge">
                     <span data-icon="shield" data-size="12"></span>
-                    <span data-i18n>Own chats only · No external access</span>
+                    <span data-i18n>Chats and keys are stored on this computer</span>
                   </div>
                 </div>
               </div>
@@ -208,11 +208,48 @@
 
               <form id="assistant-form" class="assistant-composer">
                 <div class="assistant-input-wrap">
-                  <textarea id="assistant-input" rows="2" placeholder="Ask about your own chats..." data-i18n-attr="placeholder"></textarea>
-                  <button class="assistant-send-btn" id="btn-assistant-send" type="submit" title="Send" aria-label="Send" data-icon="arrow-up" data-size="17" data-i18n-attr="title,aria-label"></button>
+                  <div id="assistant-attachments" class="assistant-attachments hidden"></div>
+                  <textarea id="assistant-input" rows="2" placeholder="Write what you want done..." data-i18n-attr="placeholder" aria-label="Message"></textarea>
+                  <div class="assistant-bar">
+                    <div id="assistant-tools-row" class="assistant-tools-row">
+                      <button type="button" class="ghost-btn" id="btn-assistant-attach" title="Add Excel, Word, PDF, SPSS, image or other files" data-i18n-attr="title">
+                        <span data-icon="upload" data-size="14"></span>
+                        <span data-i18n>File</span>
+                      </button>
+                      <input id="assistant-file-input" type="file" multiple class="hidden" />
+                      <span id="assistant-folder" class="assistant-folder">
+                        <button type="button" class="ghost-btn" id="btn-assistant-folder">
+                          <span data-icon="folder" data-size="14"></span>
+                          <span id="assistant-folder-name" data-i18n>Choose folder</span>
+                        </button>
+                        <button type="button" class="icon-btn-xs hidden" id="btn-assistant-folder-clear" title="Leave the folder" aria-label="Leave the folder" data-icon="close" data-size="11" data-i18n-attr="title,aria-label"></button>
+                      </span>
+                      <select id="assistant-mode" class="assistant-select" aria-label="Permission" title="Permission" data-i18n-attr="aria-label,title">
+                        <option value="ask" data-i18n>Ask first</option>
+                        <option value="auto" data-i18n>Automatic</option>
+                        <option value="private" data-i18n>Chat only</option>
+                      </select>
+                      <select id="assistant-effort" class="assistant-select" aria-label="Thinking depth" title="Thinking depth" data-i18n-attr="aria-label,title">
+                        <option value="low" data-i18n>Fast</option>
+                        <option value="medium" data-i18n>Balanced</option>
+                        <option value="high" data-i18n>Deep</option>
+                      </select>
+                      <button type="button" class="ghost-btn" id="btn-assistant-model" title="Choose the AI model" data-i18n-attr="title">
+                        <span id="assistant-model-name" class="assistant-model-name"></span>
+                        <span data-icon="chevron-down" data-size="12"></span>
+                      </button>
+                    </div>
+                    <button class="assistant-send-btn" id="btn-assistant-send" type="submit" title="Send" aria-label="Send" data-icon="arrow-up" data-size="17" data-i18n-attr="title,aria-label"></button>
+                  </div>
+                  <div id="assistant-model-popover" class="assistant-model-popover hidden" role="dialog" aria-label="Choose the AI model" data-i18n-attr="aria-label">
+                    <select id="assistant-model-provider" class="styled-select" aria-label="Service" data-i18n-attr="aria-label"></select>
+                    <input id="assistant-model-filter" type="text" autocomplete="off" placeholder="Search or type a model name" aria-label="Search or type a model name" data-i18n-attr="placeholder,aria-label" />
+                    <div id="assistant-model-list" class="assistant-model-list"></div>
+                    <button type="button" class="ghost-btn" id="btn-assistant-model-settings"><span data-icon="plus" data-size="13"></span><span data-i18n>Add another AI service</span></button>
+                  </div>
                 </div>
                 <div id="assistant-welcome-starters" class="assistant-starters"></div>
-                <div id="assistant-status-hint" class="assistant-status-hint muted-xs" data-i18n>This assistant only reads your own conversation history and has no external connections.</div>
+                <div id="assistant-status-hint" class="assistant-status-hint muted-xs"></div>
               </form>
             </div>
           </div>
@@ -1098,10 +1135,11 @@
                   <div class="section-head-row">
                     <div>
                       <h2 data-i18n>Assistant Chat Model &amp; API Key</h2>
-                      <p class="muted" data-i18n>Connect your own OpenAI, Google Gemini, Anthropic Claude, DeepSeek, OpenRouter, local Ollama, or any OpenAI-compatible endpoint to power the Chat screen. Your key is stored only on this computer and is never synced to the cloud.</p>
+                      <p class="muted" data-i18n>Add as many AI services as you like and choose any of their models in the chat. Keys are stored only on this computer and are never synced to the cloud.</p>
                     </div>
                     <span id="ai-cfg-badge" class="muted-xs" data-i18n>Not set up</span>
                   </div>
+                  <div id="ai-cfg-saved" class="ai-cfg-saved hidden"></div>
                   <div class="ai-cfg-grid">
                     <label class="ai-cfg-field">
                       <span class="muted-xs" data-i18n>Provider</span>
@@ -1115,13 +1153,18 @@
                         <option value="custom" data-i18n>Custom (OpenAI-Compatible)</option>
                       </select>
                     </label>
+                    <label class="ai-cfg-field hidden">
+                      <span class="muted-xs" data-i18n>Name of the service</span>
+                      <input id="ai-cfg-label" type="text" maxlength="60" />
+                    </label>
                     <label class="ai-cfg-field">
                       <span class="muted-xs" data-i18n>Model</span>
-                      <input id="ai-cfg-model" type="text" placeholder="gpt-4o-mini" />
+                      <input id="ai-cfg-model" type="text" list="ai-cfg-models" autocomplete="off" />
+                      <datalist id="ai-cfg-models"></datalist>
                     </label>
                     <label class="ai-cfg-field">
                       <span class="muted-xs" data-i18n>API Key</span>
-                      <input id="ai-cfg-key" type="password" autocomplete="new-password" placeholder="Paste your API key (leave blank to keep saved)" data-i18n-attr="placeholder" />
+                      <input id="ai-cfg-key" type="password" autocomplete="new-password" />
                     </label>
                     <label class="ai-cfg-field">
                       <span class="muted-xs" data-i18n>API Base URL</span>
@@ -1133,11 +1176,37 @@
                       <span class="muted-xs" data-i18n>Daily request limit</span>
                       <input id="ai-cfg-limit" type="number" min="1" max="5000" value="100" class="ai-cfg-limit-input" />
                     </label>
-                    <button class="btn btn-primary btn-sm" id="btn-ai-cfg-save" type="button" data-i18n>Save</button>
-                    <button class="btn btn-sm" id="btn-ai-cfg-test" type="button" data-i18n>Test Connection</button>
-                    <button class="btn btn-sm danger-btn hidden" id="btn-ai-cfg-clear" type="button" data-i18n>Clear Key</button>
+                    <label class="inline-check">
+                      <span class="muted-xs" data-i18n>Daily token limit</span>
+                      <input id="ai-cfg-token-limit" type="number" min="1000" step="1000" value="1000000" class="ai-cfg-limit-input" />
+                    </label>
                   </div>
-                  <div id="ai-cfg-status" class="status-text"></div>
+                  <div class="inline-row">
+                    <button class="btn btn-primary btn-sm" id="btn-ai-cfg-save" type="button" data-i18n>Save and use</button>
+                    <button class="btn btn-sm" id="btn-ai-cfg-test" type="button" data-i18n>Test Connection</button>
+                    <button class="btn btn-sm" id="btn-ai-cfg-models" type="button" data-i18n>List models</button>
+                    <a id="ai-cfg-key-link" class="hint-link-btn hidden" target="_blank" rel="noopener noreferrer" data-i18n>Get an API key</a>
+                  </div>
+                  <div id="ai-cfg-status" class="status-text" role="status"></div>
+                </div>
+
+                <div class="settings-section" id="ai-conn-section">
+                  <div>
+                    <h2 data-i18n>Assistant Connections</h2>
+                    <p class="muted" data-i18n>All optional. Public GitHub projects, open Kaggle datasets and web search work without them; a key opens private projects and higher limits. Hugging Face uses the token on the Datasets screen.</p>
+                  </div>
+                  <div class="ai-cfg-grid">
+                    <label class="ai-cfg-field"><span class="muted-xs" data-i18n>GitHub token</span><input id="ai-conn-github" type="password" autocomplete="new-password" /></label>
+                    <label class="ai-cfg-field"><span class="muted-xs" data-i18n>Kaggle username</span><input id="ai-conn-kaggle-user" type="text" autocomplete="off" /></label>
+                    <label class="ai-cfg-field"><span class="muted-xs" data-i18n>Kaggle key</span><input id="ai-conn-kaggle-key" type="password" autocomplete="new-password" /></label>
+                    <label class="ai-cfg-field"><span class="muted-xs" data-i18n>Tavily search key</span><input id="ai-conn-tavily" type="password" autocomplete="new-password" /></label>
+                    <label class="ai-cfg-field"><span class="muted-xs" data-i18n>Brave search key</span><input id="ai-conn-brave" type="password" autocomplete="new-password" /></label>
+                  </div>
+                  <div class="inline-row">
+                    <button class="btn btn-primary btn-sm" id="btn-ai-conn-save" type="button" data-i18n>Save connections</button>
+                    <button class="btn btn-sm danger-btn hidden" id="btn-ai-conn-clear" type="button" data-i18n>Remove connections</button>
+                  </div>
+                  <div id="ai-conn-status" class="status-text" role="status"></div>
                 </div>
 
                 <div class="settings-section">
@@ -1397,7 +1466,7 @@
                   <button type="button" class="flow-node" id="flow-node-assistant" data-flow-node="assistant">
                     <div class="flow-node-head">
                       <span class="flow-node-icon icon-asst" data-icon="sparkles" data-size="14"></span>
-                      <span class="flow-node-title" data-i18n>Private AI Chat</span>
+                      <span class="flow-node-title" data-i18n>AI Assistant</span>
                       <span class="flow-node-status-dot" id="flow-dot-assistant"></span>
                     </div>
                     <div class="flow-node-val" id="flow-val-assistant" data-i18n>Not set up</div>

@@ -25,6 +25,7 @@ const {
 const { MySqlSyncStore } = require('./mysql-store');
 const { CloudSyncClient } = require('./cloud-sync');
 const { AssistantChatService } = require('./assistant-chat');
+const { AssistantAgent } = require('./assistant-agent');
 const { AppUpdater } = require('./updater');
 const { ReminderService, parseReminder, notifyDesktop } = require('./reminders');
 const { getWeeklySummary } = require('./weekly');
@@ -194,6 +195,12 @@ async function readJsonBody(req) {
 function isLocalhostRequest(req) {
   const ip = String((req && req.socket && req.socket.remoteAddress) || '');
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+/** Someone sitting at this computer: a visitor coming through a local reverse proxy also connects from 127.0.0.1 */
+function isThisComputer(req) {
+  return isLocalhostRequest(req) && !req.headers['x-forwarded-for'] && !req.headers.forwarded
+    && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || ''));
 }
 
 /** The address failed sign-ins are counted against; behind a local reverse proxy, the one the proxy saw. */
@@ -439,6 +446,77 @@ function openPwaInstallBrowser(installUrl) {
   }
 }
 
+/** Runs, files, connections and model choice of the assistant; the caller has checked who is asking */
+async function handleAgentRequest(req, res, { url, pathname, agent, chat, origin, reqHost }) {
+  const reply = (status, body) => sendJson(res, status, body, origin, null, reqHost);
+  const [, , , area, id = '', action = ''] = pathname.split('/');
+  try {
+    if (area === 'runs') {
+      if (req.method === 'POST' && !id) {
+        const run = agent.start(await readJsonBody(req));
+        return reply(202, { runId: run.id, sessionId: run.sessionId });
+      }
+      if (req.method === 'GET' && !id) {
+        const run = agent.activeRun(url.searchParams.get('sessionId') || '');
+        return reply(200, { runId: run ? run.id : '' });
+      }
+      if (req.method === 'POST' && action === 'approve') {
+        const body = await readJsonBody(req);
+        return agent.decide(id, String(body.approvalId || ''), body.decision) ? reply(200, { ok: true }) : reply(404, { error: 'Bu onay artık beklemiyor' });
+      }
+      if (req.method === 'POST' && action === 'cancel') return reply(200, { ok: agent.cancel(id) });
+      if (req.method === 'GET' && action === 'stream') {
+        if (!agent.runs.has(id)) return reply(404, { error: 'İş bulunamadı' });
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        const beat = setInterval(() => res.write('\n'), 15000); // keeps the connection open during long steps
+        let stop = null;
+        const close = () => { clearInterval(beat); if (stop) stop(); };
+        res.on('close', close);
+        stop = agent.follow(id, Number(url.searchParams.get('after')) || 0, (event) => {
+          res.write(`${JSON.stringify(event)}\n`);
+          if (event.type === 'done') { close(); res.end(); }
+        });
+        return undefined;
+      }
+    }
+    if (area === 'files') {
+      if (req.method === 'POST' && !id) {
+        const body = await readJsonBody(req);
+        const buffer = Buffer.from(String(body.base64 || ''), 'base64');
+        if (!buffer.length) return reply(400, { error: 'Dosya boş' });
+        return reply(201, { file: agent.files.save(body.name, buffer) });
+      }
+      const file = agent.files.get(id);
+      if (!file) return reply(404, { error: 'Dosya bulunamadı' });
+      if (req.method === 'DELETE') { agent.files.remove(id); return reply(200, { deleted: true }); }
+      if (req.method === 'GET') {
+        const inline = /^image\//.test(file.mime) && !url.searchParams.has('download');
+        res.writeHead(200, {
+          'Content-Type': file.mime,
+          'Content-Length': file.size,
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, max-age=3600',
+        });
+        fs.createReadStream(file.path).on('error', () => res.destroy()).pipe(res);
+        return undefined;
+      }
+    }
+    if (area === 'connections') {
+      if (req.method === 'GET') return reply(200, { connections: agent.connections.status() });
+      if (req.method === 'POST') return reply(200, { connections: agent.connections.save(await readJsonBody(req)) });
+    }
+    if (req.method === 'POST' && area === 'models') return reply(200, { models: await chat.listModels(await readJsonBody(req)) });
+    if (req.method === 'POST' && area === 'select') return reply(200, { config: chat.selectModel(await readJsonBody(req)) });
+    if (req.method === 'POST' && area === 'folder') return reply(200, agent.checkFolder((await readJsonBody(req)).path));
+    return reply(404, { error: 'Bulunamadı' });
+  } catch (err) {
+    if (res.headersSent) { res.destroy(); return undefined; }
+    return reply(Number(err && err.statusCode) || 400, { error: (err && err.message) || 'İşlem başarısız' });
+  }
+}
+
 /**
  * Creates the HTTP server bound to a BrainEngine instance.
  * @param {BrainEngine} brain
@@ -454,6 +532,7 @@ function createBrainServer(brain, options = {}) {
   const huggingFace = options.huggingFace || new HuggingFaceService(brain, { env: process.env, fetchImpl: options.hfFetchImpl });
   const reminders = options.reminders || new ReminderService(brain);
   assistantChat.reminders = reminders;
+  const assistantAgent = options.assistantAgent || new AssistantAgent(brain, { chat: assistantChat, huggingFace, cloudSync, reminders, ...options.agentOptions });
   const updater = options.updater || new AppUpdater({ rootDir: brain.rootDir });
   const authThrottle = createAuthThrottle();
   let pendingPair = null; // { nonce, cloudOrigin, expiresAt }
@@ -1988,7 +2067,7 @@ function createBrainServer(brain, options = {}) {
       }
 
       // -----------------------------------------------------------------------
-      // Isolated Local Assistant Chat (Strictly Own Conversations Only)
+      // Assistant: runs with tools (this computer only) and the private chat-only mode
       // -----------------------------------------------------------------------
       if (pathname.startsWith('/api/assistant/')) {
         // Extra isolation: never allow external AI web origins to invoke local assistant chat
@@ -2007,7 +2086,16 @@ function createBrainServer(brain, options = {}) {
         }
 
         if (req.method === 'GET' && pathname === '/api/assistant/status') {
-          return sendJson(res, 200, assistantChat.getStatus(), origin, null, reqHost);
+          return sendJson(res, 200, { ...assistantChat.getStatus(), agentAvailable: isThisComputer(req) }, origin, null, reqHost);
+        }
+
+        if (/^\/api\/assistant\/(runs|files|connections|models|select|folder)(\/|$)/.test(pathname)) {
+          // These can run commands and read files: only the app's own window on this computer, not another local page
+          const ownPage = !origin || (() => { try { return new URL(origin).host.toLowerCase() === String(reqHost || '').toLowerCase(); } catch { return false; } })();
+          if (!isThisComputer(req) || !ownPage) {
+            return sendJson(res, 403, { error: 'Asistanın araçları yalnızca bu bilgisayardaki OmniBase penceresinden kullanılabilir' }, origin, null, reqHost);
+          }
+          return await handleAgentRequest(req, res, { url, pathname, agent: assistantAgent, chat: assistantChat, origin, reqHost });
         }
 
         if (req.method === 'GET' && pathname === '/api/assistant/config') {
@@ -2028,7 +2116,9 @@ function createBrainServer(brain, options = {}) {
               apiKey: body.apiKey,
               baseUrl: body.baseUrl,
               model: body.model,
+              label: body.label,
               dailyRequestLimit: body.dailyRequestLimit,
+              dailyTokenLimit: body.dailyTokenLimit,
               clearApiKey: Boolean(body.clearApiKey),
             });
             return sendJson(res, 200, { ok: true, config, status: assistantChat.getStatus() }, origin, null, reqHost);
@@ -2041,7 +2131,7 @@ function createBrainServer(brain, options = {}) {
           if (!isLocalhostRequest(req)) {
             return sendJson(res, 403, { error: 'AI sağlayıcı ayarları yalnızca yerel bilgisayardan sıfırlanabilir' }, origin, null, reqHost);
           }
-          const config = assistantChat.clearLocalConfig();
+          const config = assistantChat.clearLocalConfig(url.searchParams.get('provider') || '');
           return sendJson(res, 200, { ok: true, config, status: assistantChat.getStatus() }, origin, null, reqHost);
         }
 
@@ -2082,7 +2172,7 @@ function createBrainServer(brain, options = {}) {
             return sendJson(res, 200, { session }, origin, null, reqHost);
           }
           if (req.method === 'DELETE') {
-            const deleted = brain.deleteAssistantSession(sessId);
+            const deleted = assistantAgent.deleteSession(sessId);
             if (!deleted) return sendJson(res, 404, { error: 'Sohbet oturumu bulunamadı' }, origin, null, reqHost);
             return sendJson(res, 200, { deleted: true }, origin, null, reqHost);
           }
@@ -2179,6 +2269,7 @@ function createBrainServer(brain, options = {}) {
   }
 
   server.on('close', () => {
+    assistantAgent.stopAll();
     brain.events.removeListener('change', onBrainChange);
     brain.events.removeListener('reminder', onBrainChange);
     reminders.stop();

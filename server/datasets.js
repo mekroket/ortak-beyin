@@ -1582,9 +1582,12 @@ function deleteDatasetDownload(brain, downloadId) {
 module.exports = {
   BUILTIN_DATASETS,
   redactSecrets,
+  createZipBuffer,
   parseCsvText,
   parseImportedDataText,
   listAllDatasets,
+  loadDatasetBundle,
+  filterDatasetRows,
   queryDatasetRows,
   createCustomDataset,
   deleteCustomDataset,

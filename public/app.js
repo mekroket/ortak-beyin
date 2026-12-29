@@ -785,16 +785,48 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Isolated Personal Assistant Chat View (Default Home)
+  // Assistant Chat View (Default Home): jobs with tools, or a private chat only
   // ---------------------------------------------------------------------------
+  const stored = (key, allowed) => { const v = localStorage.getItem(key); return allowed.includes(v) ? v : allowed[0]; };
+  const agent = {
+    mode: stored('cv_assistant_mode', ['ask', 'auto', 'private']),
+    config: null,
+    folder: '',
+    attachments: [],
+    uploading: 0,
+    runs: new Map(), // sessionId -> the job as the window has seen it so far
+    timer: null,
+  };
+
+  const agentOn = () => agent.mode !== 'private' && Boolean(state.assistantStatus && state.assistantStatus.agentAvailable);
+  const currentRun = () => (state.assistantActiveSessionId ? agent.runs.get(state.assistantActiveSessionId) : null) || null;
+  const fileUrl = (f) => `/api/assistant/files/${encodeURIComponent(f.id)}`;
+  const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  const formatCount = (n) => Number(n || 0).toLocaleString(i18n.locale);
+
+  function formatDuration(ms) {
+    const total = Math.max(0, Math.round(ms / 1000));
+    if (total < 60) return T('{s} sec', { s: total });
+    if (total < 3600) return T('{m} min {s} sec', { m: Math.floor(total / 60), s: total % 60 });
+    return T('{h} h {m} min', { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60) });
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / 1024 / 1024).toLocaleString(i18n.locale, { maximumFractionDigits: 1 })} MB`;
+  }
+
   async function loadAssistantView() {
     try {
-      const [statusRes, sessRes] = await Promise.all([
+      const [statusRes, sessRes, cfgRes] = await Promise.all([
         api('/api/assistant/status'),
         api('/api/assistant/sessions'),
+        api('/api/assistant/config').catch(() => null),
       ]);
       state.assistantStatus = statusRes;
       state.assistantSessions = sessRes.sessions || [];
+      if (cfgRes && cfgRes.config) agent.config = cfgRes.config;
 
       const badge = document.getElementById('nav-badge-assistant');
       if (badge) badge.textContent = state.assistantSessions.length;
@@ -817,37 +849,194 @@
     }
   }
 
+  function openAiSettings() {
+    switchView('connect');
+    if (state.switchSettingsTab) state.switchSettingsTab('developer');
+  }
+
   function renderAssistantStatus() {
     const st = state.assistantStatus;
     const quotaEl = document.getElementById('assistant-quota-text');
     const pillEl = document.getElementById('assistant-scope-pill');
     const hintEl = document.getElementById('assistant-status-hint');
+    renderComposer();
     if (!st) return;
 
-    const used = st.usage ? st.usage.requests : 0;
-    const limit = st.limits ? st.limits.dailyRequests : 100;
-    if (quotaEl) {
-      quotaEl.textContent = T('Daily quota: {used}/{limit} requests', { used, limit });
-    }
-    if (pillEl) {
-      pillEl.textContent = st.totalOwnConversations > 0
-        ? T('{n} own chats indexed', { n: st.totalOwnConversations })
-        : T('Own chats only');
-    }
+    const usage = st.usage || {};
+    const limits = st.limits || {};
+    if (quotaEl) quotaEl.textContent = T('Today: {tokens} / {limit} tokens', { tokens: formatCount(usage.totalTokens), limit: formatCount(limits.dailyTokens) });
+    if (pillEl) pillEl.textContent = T('Today {tokens} tokens · {requests} jobs', { tokens: formatCount(usage.totalTokens), requests: formatCount(usage.requests) });
     if (hintEl) {
       if (!st.configured) {
         hintEl.innerHTML = `${escapeHtml(T('Assistant service is not configured yet.'))} <button type="button" class="hint-link-btn" data-open-ai-settings="1">${escapeHtml(T('Add API Key'))}</button>`;
-        const linkBtn = hintEl.querySelector('[data-open-ai-settings]');
-        if (linkBtn) {
-          linkBtn.onclick = () => {
-            switchView('connect');
-            if (state.switchSettingsTab) state.switchSettingsTab('developer');
-          };
-        }
+        hintEl.querySelector('[data-open-ai-settings]').onclick = openAiSettings;
+      } else if (!agentOn()) {
+        hintEl.textContent = T('Chat only: reads your own conversation history and uses no tools or websites.');
       } else {
-        hintEl.textContent = T('This assistant only reads your own conversation history and has no external connections.');
+        hintEl.textContent = agent.mode === 'auto'
+          ? T('Files and notes are changed without asking. Commands, deletions and publishing still ask.')
+          : T('Asks before it changes a file or note, runs a command, deletes or publishes.');
       }
     }
+  }
+
+  // --- Message box ------------------------------------------------------------
+  function renderComposer() {
+    const available = Boolean(state.assistantStatus && state.assistantStatus.agentAvailable);
+    const on = agentOn();
+    const run = currentRun();
+    const input = document.getElementById('assistant-input');
+    const cfg = agent.config;
+    document.getElementById('assistant-tools-row').classList.toggle('hidden', !available);
+    document.getElementById('btn-assistant-attach').classList.toggle('hidden', !on);
+    document.getElementById('assistant-folder').classList.toggle('hidden', !on);
+    document.getElementById('assistant-mode').value = agent.mode;
+    document.getElementById('assistant-effort').value = (cfg && cfg.effort) || 'medium';
+    document.getElementById('assistant-effort').disabled = !cfg || cfg.source !== 'local';
+    input.placeholder = on ? T('Write what you want done...') : T('Ask about your own chats...');
+
+    document.getElementById('assistant-folder-name').textContent = agent.folder ? baseName(agent.folder) : T('Choose folder');
+    document.getElementById('btn-assistant-folder').title = agent.folder || T('Work inside a folder on this computer');
+    document.getElementById('assistant-folder').classList.toggle('is-set', Boolean(agent.folder));
+    document.getElementById('btn-assistant-folder-clear').classList.toggle('hidden', !agent.folder);
+    document.getElementById('assistant-model-name').textContent = cfg && cfg.configured ? cfg.model || cfg.label : T('Choose model');
+
+    const list = document.getElementById('assistant-attachments');
+    list.classList.toggle('hidden', !on || (!agent.attachments.length && !agent.uploading));
+    list.innerHTML = agent.attachments.map((f, i) => `
+      <span class="assistant-attachment">
+        ${f.mime.startsWith('image/') ? `<img src="${fileUrl(f)}" alt="" />` : icon('file-text', 14)}
+        <span class="assistant-attachment-name">${escapeHtml(f.name)}</span>
+        <button type="button" class="icon-btn-xs" data-remove="${i}" title="${escapeHtml(T('Remove file'))}" aria-label="${escapeHtml(T('Remove file'))}">${icon('close', 11)}</button>
+      </span>`).join('') + (agent.uploading ? `<span class="muted-xs">${escapeHtml(T('Uploading...'))}</span>` : '');
+    list.querySelectorAll('[data-remove]').forEach((btn) => {
+      btn.onclick = () => {
+        const [removed] = agent.attachments.splice(Number(btn.dataset.remove), 1);
+        api(fileUrl(removed), { method: 'DELETE' }).catch(() => {});
+        renderComposer();
+      };
+    });
+
+    const send = document.getElementById('btn-assistant-send');
+    const label = run ? T('Stop') : T('Send');
+    send.classList.toggle('is-stop', Boolean(run));
+    send.innerHTML = run ? '<span class="assistant-stop-mark"></span>' : icon('arrow-up', 17);
+    send.title = label;
+    send.setAttribute('aria-label', label);
+    send.disabled = run ? false : Boolean(state.assistantSending || agent.uploading || (!input.value.trim() && !(on && agent.attachments.length)));
+  }
+
+  async function addAssistantFiles(files) {
+    if (!agentOn()) return;
+    const room = 10 - agent.attachments.length - agent.uploading;
+    const list = [...files];
+    if (list.length > room) showToast(T('Up to 10 files can be added to one message'), 'oops');
+    const chosen = list.slice(0, Math.max(0, room));
+    agent.uploading += chosen.length;
+    renderComposer();
+    for (const file of chosen) {
+      try {
+        if (file.size > 45 * 1024 * 1024) throw new Error(T('{name} is larger than 45 MB', { name: file.name }));
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const res = await api('/api/assistant/files', { method: 'POST', body: { name: file.name, base64 } });
+        agent.attachments.push(res.file);
+      } catch (err) {
+        showToast(T('Error: {error}', { error: err.message }), 'oops');
+      }
+      agent.uploading -= 1;
+      renderComposer();
+    }
+  }
+
+  async function pickAssistantFolder() {
+    const btn = document.getElementById('btn-assistant-folder');
+    btn.disabled = true;
+    try {
+      const picked = await api('/api/system/pick-folder', { method: 'POST' });
+      if (picked && !picked.cancelled && picked.path) {
+        agent.folder = (await api('/api/assistant/folder', { method: 'POST', body: { path: picked.path } })).path;
+      }
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+    } finally {
+      btn.disabled = false;
+      renderComposer();
+    }
+  }
+
+  async function selectAssistantModel(choice) {
+    try {
+      const res = await api('/api/assistant/select', { method: 'POST', body: choice });
+      agent.config = { ...agent.config, ...res.config };
+      if (state.assistantStatus) state.assistantStatus.configured = res.config.configured;
+      renderAssistantStatus();
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+      renderComposer();
+    }
+  }
+
+  /** The services saved in the settings, and every model the chosen one offers */
+  async function openModelPicker() {
+    const pop = document.getElementById('assistant-model-popover');
+    const providerEl = document.getElementById('assistant-model-provider');
+    const filterEl = document.getElementById('assistant-model-filter');
+    const listEl = document.getElementById('assistant-model-list');
+    const cfg = agent.config;
+    if (!cfg || !cfg.providers || !cfg.providers.length) { openAiSettings(); return; }
+    let models = [];
+    let note = '';
+    const provider = () => cfg.providers.find((p) => p.id === providerEl.value) || cfg.providers[0];
+    const render = () => {
+      const typed = filterEl.value.trim();
+      const current = provider();
+      const all = [...new Set([current.model, ...models].filter(Boolean))];
+      const shown = all.filter((m) => m.toLowerCase().includes(typed.toLowerCase())).slice(0, 200);
+      const extra = typed && !all.includes(typed) ? [typed] : [];
+      listEl.innerHTML = [...shown, ...extra].map((m) => `
+        <button type="button" class="assistant-model-item" data-model="${escapeHtml(m)}">
+          <span>${escapeHtml(extra.includes(m) ? T('Use "{model}"', { model: m }) : m)}</span>
+          ${current.active && m === current.model ? icon('check', 13) : ''}
+        </button>`).join('') + (note ? `<p class="muted-xs">${escapeHtml(note)}</p>` : '');
+      listEl.querySelectorAll('[data-model]').forEach((btn) => {
+        btn.onclick = () => { pop.classList.add('hidden'); selectAssistantModel({ provider: current.id, model: btn.dataset.model }); };
+      });
+    };
+    const load = async () => {
+      const id = providerEl.value;
+      models = [];
+      note = T('Loading models...');
+      render();
+      try {
+        const res = await api('/api/assistant/models', { method: 'POST', body: { provider: id } });
+        if (id !== providerEl.value) return;
+        models = res.models || [];
+        note = models.length ? '' : T('This service gave no model list. Type the model name above.');
+      } catch (err) {
+        if (id !== providerEl.value) return;
+        note = `${err.message} ${T('You can also type the model name above.')}`;
+      }
+      render();
+    };
+    providerEl.innerHTML = cfg.providers.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`).join('');
+    providerEl.value = cfg.provider;
+    providerEl.onchange = load;
+    filterEl.value = '';
+    filterEl.oninput = render;
+    filterEl.onkeydown = (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const first = listEl.querySelector('[data-model]');
+      if (first) first.click();
+    };
+    pop.classList.remove('hidden');
+    filterEl.focus();
+    await load();
   }
 
   function renderAssistantSessions() {
@@ -888,10 +1077,13 @@
       const res = await api(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`);
       state.assistantActiveSessionId = res.session.id;
       state.assistantActiveSession = res.session;
+      agent.folder = res.session.workspace_path || '';
       const pop = document.getElementById('assistant-history-popover');
       if (pop) pop.classList.add('hidden');
       renderAssistantSessions();
+      renderAssistantStatus();
       renderAssistantMessages();
+      await reattachRun(res.session.id);
     } catch (err) {
       showToast(T('Error: {error}', { error: err.message }), 'oops');
     }
@@ -903,6 +1095,7 @@
     const pop = document.getElementById('assistant-history-popover');
     if (pop) pop.classList.add('hidden');
     renderAssistantSessions();
+    renderAssistantStatus();
     renderAssistantMessages();
     const input = document.getElementById('assistant-input');
     if (input) input.focus();
@@ -956,7 +1149,93 @@
     hero.querySelector('.ob-welcome-greeting').textContent = getTimeGreeting();
     hero.querySelector('.ob-welcome-sub').textContent = document.body.classList.contains('is-offline')
       ? T('OmniBase is not running. Open the app again; this page reconnects by itself.')
-      : T('Ask anything about your saved conversations. Only your own chats are used — external access is off.');
+      : agentOn()
+        ? T('Write the job and I do it: your notes, files, data analysis, the web, GitHub, Kaggle and more.')
+        : T('Ask anything about your saved conversations. Only your own chats are used — external access is off.');
+  }
+
+  // --- Messages -----------------------------------------------------------------
+  function assistantFilesHtml(files) {
+    if (!files || !files.length) return '';
+    return `<div class="assistant-files">${files.map((f) => (String(f.mime).startsWith('image/')
+      ? `<a class="assistant-image" href="${fileUrl(f)}?download=1" download="${escapeHtml(f.name)}" title="${escapeHtml(T('Download {name}', { name: f.name }))}"><img src="${fileUrl(f)}" alt="${escapeHtml(f.name)}" loading="lazy" /></a>`
+      : `<a class="assistant-file" href="${fileUrl(f)}?download=1" download="${escapeHtml(f.name)}">${icon('download', 14)}<span>${escapeHtml(f.name)}</span><span class="muted-xs">${escapeHtml(formatBytes(f.size))}</span></a>`)).join('')}</div>`;
+  }
+
+  function stepHtml(step) {
+    const mark = step.ok === undefined ? '<span class="assistant-step-dot"></span>' : icon(step.ok ? 'check' : 'alert-triangle', 13);
+    return `
+      <li class="assistant-step ${step.ok === undefined ? 'is-running' : step.ok ? '' : 'is-failed'}">
+        <span class="assistant-step-mark">${mark}</span>
+        <span class="assistant-step-text">${escapeHtml(step.label)}${step.error ? `<span class="assistant-step-error">${escapeHtml(step.error)}</span>` : ''}</span>
+        ${step.ms >= 1000 ? `<span class="muted-xs">${escapeHtml(formatDuration(step.ms))}</span>` : ''}
+      </li>`;
+  }
+
+  function usageText(usage) {
+    if (!usage || !(usage.input + usage.output)) return '';
+    return T('{total} tokens ({input} in, {output} out)', { total: formatCount(usage.input + usage.output), input: formatCount(usage.input), output: formatCount(usage.output) });
+  }
+
+  /** What an answer cost: steps, time, tokens, model */
+  function assistantMetaHtml(meta) {
+    if (!meta || !meta.usage) return '';
+    const steps = meta.steps || [];
+    const line = [steps.length ? T('{n} steps', { n: steps.length }) : '', formatDuration(meta.durationMs), usageText(meta.usage), meta.model]
+      .filter(Boolean).map(escapeHtml).join(' · ');
+    const cached = meta.usage.cached ? `<p class="muted-xs">${escapeHtml(T('{n} of the input tokens came from the cache and cost less.', { n: formatCount(meta.usage.cached) }))}</p>` : '';
+    if (!steps.length && !cached) return `<span class="assistant-meta">${line}</span>`;
+    return `<details class="assistant-sources assistant-meta"><summary>${line}${icon('chevron-down', 12)}</summary><ol class="assistant-steps">${steps.map(stepHtml).join('')}</ol>${cached}</details>`;
+  }
+
+  function runElapsed(run) {
+    return (run.pausedAt || Date.now()) - run.startedAt - run.waited;
+  }
+
+  function runHtml(run) {
+    const parts = run.items.map((item) => {
+      if (item.kind === 'text') return `<div class="markdown-body">${renderMarkdown(item.text, { readOnlyTasks: true })}</div>`;
+      if (item.kind === 'file') return assistantFilesHtml([item.file]);
+      if (item.kind === 'step') return `<ol class="assistant-steps">${stepHtml(item)}</ol>`;
+      return `
+        <div class="assistant-approval" role="group" aria-label="${escapeHtml(item.title)}">
+          <div class="assistant-approval-title">${icon('shield', 15)}<strong>${escapeHtml(item.title)}</strong></div>
+          ${item.detail ? `<pre>${escapeHtml(item.detail)}</pre>` : ''}
+          <div class="inline-row">
+            <button type="button" class="btn btn-primary btn-sm" data-decision="allow" data-approval="${escapeHtml(item.id)}">${escapeHtml(T('Approve'))}</button>
+            ${item.canAllowAll ? `<button type="button" class="btn btn-sm" data-decision="allow_all" data-approval="${escapeHtml(item.id)}">${escapeHtml(T('Always for this job'))}</button>` : ''}
+            <button type="button" class="btn btn-sm" data-decision="deny" data-approval="${escapeHtml(item.id)}">${escapeHtml(T('Deny'))}</button>
+          </div>
+        </div>`;
+    });
+    const status = run.pausedAt ? T('Waiting for your approval') : run.stopping ? T('Stopping...') : T('Working...');
+    return `${parts.join('')}
+      <div class="assistant-run-status assistant-thinking">${window.nodi('think', 2)}<span class="muted"><span>${escapeHtml(status)}</span> · <span data-run-time>${escapeHtml(formatDuration(runElapsed(run)))}</span>${usageText(run.usage) ? ` · ${escapeHtml(usageText(run.usage))}` : ''}${run.model ? ` · ${escapeHtml(run.model)}` : ''}</span></div>`;
+  }
+
+  /** Redraws only the job at the end of the chat, and follows it down unless the reader scrolled up */
+  function renderRun(run) {
+    if (run !== currentRun()) return;
+    const box = document.getElementById('assistant-live-run');
+    if (!box) { renderAssistantMessages(); return; }
+    const feed = document.getElementById('assistant-messages');
+    const follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
+    box.innerHTML = runHtml(run);
+    box.querySelectorAll('[data-decision]').forEach((btn) => {
+      btn.onclick = async () => {
+        box.querySelectorAll('[data-decision]').forEach((b) => { b.disabled = true; });
+        try {
+          await api(`/api/assistant/runs/${run.id}/approve`, { method: 'POST', body: { approvalId: btn.dataset.approval, decision: btn.dataset.decision } });
+        } catch (err) {
+          showToast(T('Error: {error}', { error: err.message }), 'oops');
+          renderRun(run);
+        }
+      };
+    });
+    if (!follow) return;
+    const toEnd = () => { feed.scrollTop = feed.scrollHeight; };
+    box.querySelectorAll('img').forEach((img) => { if (!img.complete) img.addEventListener('load', toEnd, { once: true }); });
+    toEnd();
   }
 
   function renderAssistantMessages(pendingUserText = '') {
@@ -968,18 +1247,26 @@
     if (!feed) return;
 
     const sess = state.assistantActiveSession;
+    const run = currentRun();
     const msgs = sess && Array.isArray(sess.messages) ? sess.messages.slice() : [];
-    const isWelcome = msgs.length === 0 && !pendingUserText;
+    const isWelcome = msgs.length === 0 && !pendingUserText && !run;
     if (mainCol) mainCol.classList.toggle('is-welcome', isWelcome);
     if (titleEl) titleEl.textContent = sess ? sess.title : T('New Chat');
     if (delBtn) delBtn.classList.toggle('hidden', !sess);
 
     if (isWelcome) {
-      const starters = [
-        T('Summarize my recent conversations'),
-        T('What topics have I discussed so far?'),
-        T('Find key points from my previous chats'),
-      ];
+      const starters = agentOn()
+        ? [
+          T('Summarize my week and list my open tasks'),
+          T('Find a small open dataset on Kaggle, download it and chart it'),
+          T('Analyse the file I attach like an SPSS expert and write a Word report'),
+          T('Search GitHub for the most used projects on a topic and compare them'),
+        ]
+        : [
+          T('Summarize my recent conversations'),
+          T('What topics have I discussed so far?'),
+          T('Find key points from my previous chats'),
+        ];
       // Runs again while the app loads its data; only the texts change then, so Nodi does not start over
       if (!feed.querySelector('.ob-welcome-hero')) {
         feed.innerHTML = `
@@ -999,10 +1286,11 @@
         startersWrap.querySelectorAll('.assistant-starter-btn').forEach((btn) => {
           btn.onclick = () => {
             const inp = document.getElementById('assistant-input');
-            if (inp) {
-              inp.value = btn.dataset.starter || '';
-              sendAssistantMessage();
-            }
+            inp.value = btn.dataset.starter || '';
+            inp.dispatchEvent(new Event('input'));
+            // A job may need a file or a topic first, so it waits in the box; a question is sent at once
+            if (agentOn()) inp.focus();
+            else sendAssistantMessage();
           };
         });
       }
@@ -1011,15 +1299,17 @@
 
     if (startersWrap) startersWrap.innerHTML = '';
 
-    const userHtml = (text) => `
+    const userHtml = (text, files) => `
       <div class="assistant-msg user">
         <span class="sr-only">${escapeHtml(T('You'))}</span>
         <div class="assistant-bubble">${escapeHtml(text)}</div>
+        ${assistantFilesHtml(files)}
       </div>
     `;
 
     const parts = msgs.map((m, i) => {
-      if (m.role === 'user') return userHtml(m.content);
+      const meta = m.meta || {};
+      if (m.role === 'user') return userHtml(m.content, meta.files);
       const sources = Array.isArray(m.sources) ? m.sources : [];
       const sourcesHtml = sources.length > 0
         ? `
@@ -1041,8 +1331,10 @@
         <div class="assistant-msg assistant">
           <span class="sr-only">${escapeHtml(T('Assistant'))}</span>
           <div class="markdown-body">${renderMarkdown(m.content, { readOnlyTasks: true })}</div>
+          ${assistantFilesHtml(meta.files)}
           <div class="assistant-msg-foot">
             <button type="button" class="icon-btn assistant-copy" data-msg="${i}" title="${escapeHtml(T('Copy'))}" aria-label="${escapeHtml(T('Copy'))}">${icon('copy', 14)}</button>
+            ${assistantMetaHtml(meta)}
             ${sourcesHtml}
           </div>
         </div>
@@ -1053,11 +1345,14 @@
       parts.push(userHtml(pendingUserText), `
         <div class="assistant-msg assistant assistant-thinking">${window.nodi('think', 2)}<span class="muted">${escapeHtml(T('Thinking...'))}</span></div>
       `);
+    } else if (run) {
+      parts.push('<div id="assistant-live-run" class="assistant-msg assistant assistant-run"></div>');
     } else {
       parts.push(`<section class="assistant-rest">${nodiSpot('idle', 2)}</section>`);
     }
 
     feed.innerHTML = parts.join('');
+    if (run && !pendingUserText) renderRun(run);
     feed.querySelectorAll('.assistant-copy').forEach((btn) => {
       btn.onclick = async () => {
         await navigator.clipboard.writeText(msgs[Number(btn.dataset.msg)].content);
@@ -1077,57 +1372,183 @@
         }
       };
     });
-    feed.scrollTop = feed.scrollHeight;
+    const toEnd = () => { feed.scrollTop = feed.scrollHeight; };
+    feed.querySelectorAll('.assistant-image img').forEach((img) => img.addEventListener('load', toEnd, { once: true }));
+    toEnd();
+  }
+
+  // --- Jobs -----------------------------------------------------------------------
+  async function refreshAssistantSessionList() {
+    const sessRes = await api('/api/assistant/sessions');
+    state.assistantSessions = sessRes.sessions || [];
+    const badge = document.getElementById('nav-badge-assistant');
+    if (badge) badge.textContent = state.assistantSessions.length;
+    renderAssistantSessions();
+  }
+
+  function applyRunEvent(run, event) {
+    run.seq = event.seq;
+    // Past events arrive together after a reload, so the earliest estimate is the right one
+    run.startedAt = Math.min(run.startedAt, Date.now() - event.at);
+    const active = state.assistantActiveSession && state.assistantActiveSession.id === run.sessionId;
+    if (event.type === 'start') {
+      run.model = event.model;
+      if (active && event.userMessage && !state.assistantActiveSession.messages.some((m) => m.id === event.userMessage.id)) {
+        state.assistantActiveSession.messages.push(event.userMessage);
+        if (event.title) state.assistantActiveSession.title = event.title;
+        renderAssistantMessages();
+      }
+    } else if (event.type === 'text') run.items.push({ kind: 'text', text: event.text });
+    else if (event.type === 'usage') run.usage = event;
+    else if (event.type === 'file') run.items.push({ kind: 'file', file: event.file });
+    else if (event.type === 'tool_start') run.items.push({ kind: 'step', index: event.index, label: event.label });
+    else if (event.type === 'tool_end') {
+      const step = run.items.find((i) => i.kind === 'step' && i.index === event.index);
+      if (step) Object.assign(step, { ok: event.ok, ms: event.ms, error: event.error });
+    } else if (event.type === 'approval') {
+      run.items.push({ kind: 'approval', id: event.id, title: event.title, detail: event.detail, canAllowAll: event.canAllowAll });
+      run.approvalAt = event.at;
+      run.pausedAt = run.startedAt + event.at;
+      if (state.view !== 'assistant' || !active) showToast(T('The assistant is waiting for your approval'));
+    } else if (event.type === 'approval_end') {
+      run.items = run.items.filter((i) => i.id !== event.id);
+      run.waited += event.at - run.approvalAt;
+      run.pausedAt = 0;
+    } else if (event.type === 'ui') {
+      // Not again for past events after a reload
+      if (event.view && !run.reattached) switchView(event.view);
+      if (event.refresh === 'datasets' && state.view === 'datasets') loadDatasetsHub();
+    }
+    renderRun(run);
+  }
+
+  /** Follows a job until it ends; a dropped connection picks up at the last event */
+  async function followRun(run) {
+    if (!agent.timer) {
+      agent.timer = setInterval(() => {
+        const shown = currentRun();
+        const el = document.querySelector('[data-run-time]');
+        if (shown && el) el.textContent = formatDuration(runElapsed(shown));
+      }, 1000);
+    }
+    let done = null;
+    for (let failures = 0; !done && failures < 30;) {
+      try {
+        const res = await fetch(`/api/assistant/runs/${run.id}/stream?after=${run.seq}`);
+        if (res.status === 404) break;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          failures = 0;
+          buffer += chunk.value;
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const event = JSON.parse(line);
+            if (event.type === 'done') done = event;
+            else applyRunEvent(run, event);
+          }
+        }
+      } catch { /* tried again below */ }
+      if (!done) { failures += 1; await new Promise((resolve) => setTimeout(resolve, 1000)); }
+    }
+
+    agent.runs.delete(run.sessionId);
+    if (!agent.runs.size) { clearInterval(agent.timer); agent.timer = null; }
+    if (done && done.usage && state.assistantStatus) { state.assistantStatus.usage = done.usage; state.assistantStatus.limits = done.limits; }
+    const sess = state.assistantActiveSession;
+    if (sess && sess.id === run.sessionId) {
+      if (done && done.message) {
+        if (!sess.messages.some((m) => m.id === done.message.id)) sess.messages.push(done.message);
+        renderAssistantMessages();
+      } else await openAssistantSession(run.sessionId);
+    }
+    renderAssistantStatus();
+    if (!done) showToast(T('The connection to the job was lost. Open the chat again to see its result.'), 'oops');
+    else if (done.status === 'error') showToast((done.message && done.message.content) || done.error, 'oops');
+    else if (state.view !== 'assistant' && done.status === 'done') showToast(T('The assistant finished the job'), 'saved');
+    refreshAssistantSessionList().catch(() => {});
+  }
+
+  function trackRun(id, sessionId, reattached = false) {
+    const run = { id, sessionId, reattached, seq: 0, startedAt: Date.now(), waited: 0, pausedAt: 0, items: [], usage: null, model: '' };
+    agent.runs.set(sessionId, run);
+    followRun(run);
+    return run;
+  }
+
+  /** After a reload the job may still be running in the server */
+  async function reattachRun(sessionId) {
+    if (!state.assistantStatus || !state.assistantStatus.agentAvailable || agent.runs.has(sessionId)) return;
+    const res = await api(`/api/assistant/runs?sessionId=${encodeURIComponent(sessionId)}`).catch(() => null);
+    if (!res || !res.runId || agent.runs.has(sessionId)) return;
+    trackRun(res.runId, sessionId, true);
+    renderComposer();
+    renderAssistantMessages();
+  }
+
+  async function stopAssistantRun() {
+    const run = currentRun();
+    if (!run) return;
+    run.stopping = true;
+    renderRun(run);
+    await api(`/api/assistant/runs/${run.id}/cancel`, { method: 'POST' }).catch(() => {});
   }
 
   async function sendAssistantMessage() {
-    if (state.assistantSending) return;
+    if (state.assistantSending || agent.uploading || currentRun()) return;
     const input = document.getElementById('assistant-input');
-    const sendBtn = document.getElementById('btn-assistant-send');
     if (!input) return;
     const text = input.value.trim();
-    if (!text) return;
+    const useTools = agentOn();
+    const files = useTools ? agent.attachments : [];
+    if (!text && !files.length) return;
 
+    const sessionId = state.assistantActiveSessionId || '';
     state.assistantSending = true;
     input.value = '';
     input.style.height = 'auto';
-    if (sendBtn) {
-      sendBtn.disabled = true;
-    }
-    renderAssistantMessages(text);
+    if (useTools) agent.attachments = [];
+    renderComposer();
+    renderAssistantMessages(text || files.map((f) => f.name).join(', '));
 
     try {
-      const res = await api('/api/assistant/chat', {
-        method: 'POST',
-        body: {
-          sessionId: state.assistantActiveSessionId || '',
-          message: text,
-        },
-      });
-      state.assistantActiveSessionId = res.session.id;
-      state.assistantActiveSession = res.session;
-      if (state.assistantStatus) {
-        state.assistantStatus.usage = res.usage;
-        state.assistantStatus.limits = res.limits;
+      if (useTools) {
+        const res = await api('/api/assistant/runs', {
+          method: 'POST',
+          body: { sessionId, message: text, attachments: files.map((f) => f.id), autonomy: agent.mode, workspace: agent.folder },
+        });
+        // Another chat may have been opened meanwhile; the job goes on in its own
+        if ((state.assistantActiveSessionId || '') === sessionId) {
+          state.assistantActiveSessionId = res.sessionId;
+          if (!sessionId) state.assistantActiveSession = { id: res.sessionId, title: T('New Chat'), messages: [] };
+        }
+        trackRun(res.runId, res.sessionId);
+        renderAssistantMessages();
+      } else {
+        const res = await api('/api/assistant/chat', { method: 'POST', body: { sessionId, message: text } });
+        state.assistantActiveSessionId = res.session.id;
+        state.assistantActiveSession = res.session;
+        if (state.assistantStatus) {
+          state.assistantStatus.usage = res.usage;
+          state.assistantStatus.limits = res.limits;
+        }
+        renderAssistantMessages();
+        if (res.reminder) showToast(T('I will remind you: {when}', { when: reminderWhen(res.reminder.dueAt) }), 'saved');
+        await refreshAssistantSessionList();
       }
-      renderAssistantStatus();
-      renderAssistantMessages();
-      if (res.reminder) showToast(T('I will remind you: {when}', { when: reminderWhen(res.reminder.dueAt) }), 'saved');
-
-      const sessRes = await api('/api/assistant/sessions');
-      state.assistantSessions = sessRes.sessions || [];
-      const badge = document.getElementById('nav-badge-assistant');
-      if (badge) badge.textContent = state.assistantSessions.length;
-      renderAssistantSessions();
     } catch (err) {
-      renderAssistantMessages();
       input.value = text;
+      if (useTools) agent.attachments = files;
+      renderAssistantMessages();
       showToast(err.message || T('Error: {error}', { error: 'Chat error' }), 'oops');
     } finally {
       state.assistantSending = false;
-      if (sendBtn) {
-        sendBtn.disabled = false;
-      }
+      renderAssistantStatus();
       input.focus();
     }
   }
@@ -4264,13 +4685,14 @@
     if (asstForm) {
       asstForm.onsubmit = (e) => {
         e.preventDefault();
-        sendAssistantMessage();
+        if (currentRun()) stopAssistantRun();
+        else sendAssistantMessage();
       };
     }
     const asstInput = document.getElementById('assistant-input');
     if (asstInput) {
       asstInput.onkeydown = (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
           sendAssistantMessage();
         }
@@ -4278,8 +4700,48 @@
       asstInput.oninput = () => {
         asstInput.style.height = 'auto';
         asstInput.style.height = `${Math.min(160, asstInput.scrollHeight)}px`;
+        renderComposer();
+      };
+      asstInput.onpaste = (e) => {
+        if (!agentOn() || !e.clipboardData.files.length) return;
+        e.preventDefault();
+        addAssistantFiles(e.clipboardData.files);
       };
     }
+    const fileInput = document.getElementById('assistant-file-input');
+    document.getElementById('btn-assistant-attach').onclick = () => fileInput.click();
+    fileInput.onchange = () => { addAssistantFiles(fileInput.files); fileInput.value = ''; };
+    const dropArea = document.getElementById('assistant-main-col');
+    dropArea.ondragover = (e) => {
+      if (!agentOn() || ![...e.dataTransfer.types].includes('Files')) return;
+      e.preventDefault();
+      dropArea.classList.add('is-dropping');
+    };
+    dropArea.ondragleave = (e) => { if (!dropArea.contains(e.relatedTarget)) dropArea.classList.remove('is-dropping'); };
+    dropArea.ondrop = (e) => {
+      dropArea.classList.remove('is-dropping');
+      if (!agentOn() || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      addAssistantFiles(e.dataTransfer.files);
+    };
+    document.getElementById('btn-assistant-folder').onclick = pickAssistantFolder;
+    document.getElementById('btn-assistant-folder-clear').onclick = () => { agent.folder = ''; renderComposer(); };
+    document.getElementById('assistant-mode').onchange = (e) => {
+      agent.mode = e.target.value;
+      localStorage.setItem('cv_assistant_mode', agent.mode);
+      renderAssistantStatus();
+      if (!state.assistantActiveSession) renderAssistantMessages();
+    };
+    document.getElementById('assistant-effort').onchange = (e) => selectAssistantModel({ effort: e.target.value });
+    const modelPop = document.getElementById('assistant-model-popover');
+    document.getElementById('btn-assistant-model').onclick = (e) => {
+      e.stopPropagation();
+      if (modelPop.classList.contains('hidden')) openModelPicker();
+      else modelPop.classList.add('hidden');
+    };
+    document.getElementById('btn-assistant-model-settings').onclick = () => { modelPop.classList.add('hidden'); openAiSettings(); };
+    document.addEventListener('click', (e) => { if (!modelPop.contains(e.target)) modelPop.classList.add('hidden'); });
+    modelPop.onkeydown = (e) => { if (e.key === 'Escape') { modelPop.classList.add('hidden'); document.getElementById('btn-assistant-model').focus(); } };
 
     const shell = document.getElementById('app-shell');
     const mobileBackdrop = document.getElementById('mobile-backdrop');
@@ -5504,58 +5966,61 @@
 
   let assistantProviderPresets = null;
 
-  function applyAssistantPresetFields(providerId, { overwriteValues = true } = {}) {
-    if (!assistantProviderPresets || !assistantProviderPresets[providerId]) return;
-    const preset = assistantProviderPresets[providerId];
-    const urlEl = document.getElementById('ai-cfg-url');
-    const modelEl = document.getElementById('ai-cfg-model');
+  /** Shows the fields of a service: what is saved for it, or its usual address and model */
+  function showAssistantProvider(providerId, cfg) {
+    const saved = ((cfg && cfg.providers) || []).find((p) => p.id === providerId);
+    const preset = (assistantProviderPresets || {})[providerId] || (assistantProviderPresets || {}).custom || {};
+    const isCustom = providerId.startsWith('custom');
     const keyEl = document.getElementById('ai-cfg-key');
-    if (urlEl) {
-      urlEl.placeholder = preset.baseUrl || 'https://api.example.com/v1';
-      if (overwriteValues && preset.baseUrl) urlEl.value = preset.baseUrl;
-    }
-    if (modelEl) {
-      modelEl.placeholder = preset.defaultModel || 'model-name';
-      if (overwriteValues && preset.defaultModel) modelEl.value = preset.defaultModel;
-    }
-    if (keyEl) {
-      keyEl.placeholder = preset.requiresKey
-        ? T('Paste your API key (leave blank to keep saved)')
-        : T('Optional for local Ollama');
-    }
+    const labelEl = document.getElementById('ai-cfg-label');
+    const linkEl = document.getElementById('ai-cfg-key-link');
+    document.getElementById('ai-cfg-provider').value = providerId;
+    document.getElementById('ai-cfg-model').value = saved ? saved.model : preset.defaultModel || '';
+    document.getElementById('ai-cfg-url').value = saved ? saved.baseUrl : preset.baseUrl || '';
+    document.getElementById('ai-cfg-models').innerHTML = '';
+    labelEl.value = saved && isCustom ? saved.label : '';
+    labelEl.closest('label').classList.toggle('hidden', !isCustom);
+    keyEl.value = '';
+    keyEl.placeholder = saved && saved.hasApiKey
+      ? T('Saved ({preview}); leave blank to keep it', { preview: saved.apiKeyPreview })
+      : preset.requiresKey ? T('Paste your API key') : T('Not needed for this service');
+    linkEl.classList.toggle('hidden', !preset.keyUrl);
+    if (preset.keyUrl) linkEl.href = preset.keyUrl;
   }
 
   function renderAssistantProviderConfig(cfg) {
     if (!cfg) return;
     if (cfg.presets) assistantProviderPresets = cfg.presets;
+    agent.config = cfg;
+    const providers = cfg.providers || [];
     const badge = document.getElementById('ai-cfg-badge');
     const providerEl = document.getElementById('ai-cfg-provider');
-    const modelEl = document.getElementById('ai-cfg-model');
-    const urlEl = document.getElementById('ai-cfg-url');
-    const keyEl = document.getElementById('ai-cfg-key');
-    const limitEl = document.getElementById('ai-cfg-limit');
-    const clearBtn = document.getElementById('btn-ai-cfg-clear');
+    const savedCustom = providers.filter((p) => p.id.startsWith('custom'));
+    providerEl.innerHTML = [
+      ...Object.values(assistantProviderPresets || {}).filter((p) => p.id !== 'custom').map((p) => [p.id, p.label]),
+      ...savedCustom.map((p) => [p.id, p.label]),
+      ['custom-new', T('Add another service (OpenAI-compatible)')],
+    ].map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join('');
+    showAssistantProvider(cfg.provider || 'openai', cfg);
+    document.getElementById('ai-cfg-limit').value = String(cfg.dailyRequestLimit || 100);
+    document.getElementById('ai-cfg-token-limit').value = String(cfg.dailyTokenLimit || 1000000);
 
-    if (providerEl && cfg.provider) providerEl.value = cfg.provider;
-    if (modelEl) modelEl.value = cfg.model || '';
-    if (urlEl) urlEl.value = cfg.baseUrl || '';
-    if (keyEl) keyEl.value = '';
-    if (limitEl) limitEl.value = String(cfg.dailyRequestLimit || 100);
-    applyAssistantPresetFields(cfg.provider || 'openai', { overwriteValues: false });
+    if (badge) badge.textContent = cfg.configured ? [T('Active'), cfg.label, cfg.model].filter(Boolean).join(' · ') : T('Not set up');
 
-    if (badge) {
-      if (cfg.configured && cfg.source === 'local') {
-        const keyNote = cfg.apiKeyPreview ? ` · ${cfg.apiKeyPreview}` : '';
-        badge.textContent = `${T('Active')} · ${cfg.model || cfg.provider}${keyNote}`;
-      } else if (cfg.configured) {
-        badge.textContent = T('Active');
-      } else {
-        badge.textContent = T('Not set up');
-      }
-    }
-    if (clearBtn) {
-      clearBtn.classList.toggle('hidden', cfg.source !== 'local');
-    }
+    const listEl = document.getElementById('ai-cfg-saved');
+    listEl.classList.toggle('hidden', !providers.length);
+    listEl.innerHTML = providers.map((p) => `
+      <div class="ai-cfg-saved-row ${p.active ? 'active' : ''}">
+        <div class="ai-cfg-saved-text"><strong>${escapeHtml(p.label)}</strong><span class="muted-xs">${escapeHtml([p.model, p.apiKeyPreview].filter(Boolean).join(' · '))}</span></div>
+        ${p.active ? `<span class="muted-xs">${escapeHtml(T('In use'))}</span>` : `<button type="button" class="btn btn-sm" data-use="${escapeHtml(p.id)}">${escapeHtml(T('Use'))}</button>`}
+        <button type="button" class="btn btn-sm" data-edit="${escapeHtml(p.id)}">${escapeHtml(T('Edit'))}</button>
+        <button type="button" class="icon-btn danger-hover" data-remove="${escapeHtml(p.id)}" title="${escapeHtml(T('Remove'))}" aria-label="${escapeHtml(T('Remove {name}', { name: p.label }))}">${icon('trash', 14)}</button>
+      </div>`).join('');
+    listEl.querySelectorAll('[data-use]').forEach((btn) => {
+      btn.onclick = async () => { await selectAssistantModel({ provider: btn.dataset.use }); await loadAssistantProviderConfig(); };
+    });
+    listEl.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => showAssistantProvider(btn.dataset.edit, cfg); });
+    listEl.querySelectorAll('[data-remove]').forEach((btn) => { btn.onclick = () => removeAssistantProvider(btn.dataset.remove); });
   }
 
   async function loadAssistantProviderConfig() {
@@ -5565,27 +6030,31 @@
     } catch {
       // non-fatal
     }
+    try {
+      renderAssistantConnections((await api('/api/assistant/connections')).connections);
+    } catch {
+      document.getElementById('ai-conn-section').classList.add('hidden'); // only on this computer
+    }
+  }
+
+  function assistantProviderForm() {
+    const value = (id) => document.getElementById(id).value.trim();
+    return { provider: value('ai-cfg-provider'), label: value('ai-cfg-label'), model: value('ai-cfg-model'), baseUrl: value('ai-cfg-url'), apiKey: value('ai-cfg-key') };
   }
 
   async function saveAssistantProviderConfig() {
     const saveBtn = document.getElementById('btn-ai-cfg-save');
     const statusEl = document.getElementById('ai-cfg-status');
-    const provider = document.getElementById('ai-cfg-provider').value;
-    const model = document.getElementById('ai-cfg-model').value.trim();
-    const baseUrl = document.getElementById('ai-cfg-url').value.trim();
-    const apiKey = document.getElementById('ai-cfg-key').value.trim();
     const dailyRequestLimit = Number(document.getElementById('ai-cfg-limit').value) || 100;
+    const dailyTokenLimit = Number(document.getElementById('ai-cfg-token-limit').value) || 1000000;
 
     if (saveBtn) saveBtn.disabled = true;
     if (statusEl) statusEl.textContent = '';
     try {
-      const res = await api('/api/assistant/config', {
-        method: 'POST',
-        body: { provider, model, baseUrl, apiKey, dailyRequestLimit },
-      });
+      const res = await api('/api/assistant/config', { method: 'POST', body: { ...assistantProviderForm(), dailyRequestLimit, dailyTokenLimit } });
       if (res && res.config) renderAssistantProviderConfig(res.config);
       if (res && res.status) {
-        state.assistantStatus = res.status;
+        state.assistantStatus = { ...state.assistantStatus, ...res.status };
         renderAssistantStatus();
       }
       if (statusEl) statusEl.textContent = T('AI provider saved locally. Chat is ready to use.');
@@ -5601,19 +6070,13 @@
   async function testAssistantProviderConfig() {
     const testBtn = document.getElementById('btn-ai-cfg-test');
     const statusEl = document.getElementById('ai-cfg-status');
-    const provider = document.getElementById('ai-cfg-provider').value;
-    const model = document.getElementById('ai-cfg-model').value.trim();
-    const baseUrl = document.getElementById('ai-cfg-url').value.trim();
-    const apiKey = document.getElementById('ai-cfg-key').value.trim();
+    const form = assistantProviderForm();
 
     if (testBtn) testBtn.disabled = true;
     if (statusEl) statusEl.textContent = T('Testing connection...');
     try {
-      const res = await api('/api/assistant/test', {
-        method: 'POST',
-        body: { provider, model, baseUrl, apiKey },
-      });
-      const msg = T('Connection successful ({model} · {ms} ms)', { model: res.model || model, ms: res.latencyMs || 0 });
+      const res = await api('/api/assistant/test', { method: 'POST', body: form });
+      const msg = T('Connection successful ({model} · {ms} ms)', { model: res.model || form.model, ms: res.latencyMs || 0 });
       if (statusEl) statusEl.textContent = msg;
       showToast(msg);
     } catch (err) {
@@ -5625,20 +6088,59 @@
     }
   }
 
-  async function clearAssistantProviderConfig() {
-    if (!confirm(T('Remove the saved local AI API key from this computer?'))) return;
+  /** Fills the suggestions of the model box with what the service offers for this key */
+  async function listAssistantModels() {
+    const btn = document.getElementById('btn-ai-cfg-models');
     const statusEl = document.getElementById('ai-cfg-status');
+    btn.disabled = true;
+    statusEl.textContent = T('Loading models...');
     try {
-      const res = await api('/api/assistant/config', { method: 'DELETE' });
+      const { models } = await api('/api/assistant/models', { method: 'POST', body: assistantProviderForm() });
+      document.getElementById('ai-cfg-models').innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+      statusEl.textContent = models.length ? T('{n} models found. Clear the model box and click it to see them.', { n: models.length }) : T('This service gave no model list. Type the model name above.');
+    } catch (err) {
+      statusEl.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function removeAssistantProvider(id) {
+    const found = ((agent.config && agent.config.providers) || []).find((p) => p.id === id);
+    if (!confirm(T('Remove {name} and its key from this computer?', { name: found ? found.label : id }))) return;
+    try {
+      const res = await api(`/api/assistant/config?provider=${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (res && res.config) renderAssistantProviderConfig(res.config);
       if (res && res.status) {
-        state.assistantStatus = res.status;
+        state.assistantStatus = { ...state.assistantStatus, ...res.status };
         renderAssistantStatus();
       }
-      if (statusEl) statusEl.textContent = T('Saved API key removed.');
       showToast(T('Saved API key removed.'));
     } catch (err) {
       showToast(T('Error: {error}', { error: err.message }), 'oops');
+    }
+  }
+
+  const CONNECTION_INPUTS = { githubToken: 'ai-conn-github', kaggleUsername: 'ai-conn-kaggle-user', kaggleKey: 'ai-conn-kaggle-key', tavilyKey: 'ai-conn-tavily', braveKey: 'ai-conn-brave' };
+
+  function renderAssistantConnections(c) {
+    const saved = { githubToken: c.github, kaggleKey: c.kaggle, tavilyKey: c.tavily, braveKey: c.brave };
+    for (const [key, id] of Object.entries(CONNECTION_INPUTS)) {
+      const el = document.getElementById(id);
+      el.value = key === 'kaggleUsername' ? c.kaggleUsername || '' : '';
+      if (key !== 'kaggleUsername') el.placeholder = saved[key] ? T('Saved; leave blank to keep it') : T('Optional');
+    }
+    document.getElementById('btn-ai-conn-clear').classList.toggle('hidden', !Object.values(saved).some(Boolean) && !c.kaggleUsername);
+  }
+
+  async function saveAssistantConnections(clear = null) {
+    const body = clear ? { clear } : Object.fromEntries(Object.entries(CONNECTION_INPUTS).map(([key, id]) => [key, document.getElementById(id).value.trim()]));
+    const statusEl = document.getElementById('ai-conn-status');
+    try {
+      renderAssistantConnections((await api('/api/assistant/connections', { method: 'POST', body })).connections);
+      statusEl.textContent = clear ? T('Connections removed.') : T('Connections saved on this computer.');
+    } catch (err) {
+      statusEl.textContent = err.message;
     }
   }
 
@@ -5972,7 +6474,7 @@
     if (nodeId === 'assistant') {
       const a = data.assistant || {};
       iconEl.innerHTML = icon('sparkles', 16);
-      titleEl.textContent = T('Private AI Chat');
+      titleEl.textContent = T('AI Assistant');
       subEl.textContent = a.configured ? (a.model || T('Active')) : T('Not set up');
       bodyEl.innerHTML = `
         <div>
@@ -5983,7 +6485,7 @@
             <div class="flow-ins-row"><span>${escapeHtml(T('Daily Quota'))}</span><strong>${a.dailyRequestsUsed || 0} / ${a.dailyRequestsLimit || 100}</strong></div>
           </div>
         </div>
-        <p class="muted-xs">${escapeHtml(T('This assistant only reads your own conversation history and has no external connections.'))}</p>
+        <p class="muted-xs">${escapeHtml(T('Does jobs with tools: memory, files, data analysis, the web and code. A chat-only mode without external access is also available.'))}</p>
       `;
       addAction(T('Open Chat'), true, () => switchView('assistant'));
       addAction(T('Add API Key'), false, () => {
@@ -6126,10 +6628,14 @@
     document.getElementById('btn-apply-update').onclick = () => applyAppUpdate();
     document.getElementById('btn-install-pwa').onclick = () => handleInstallPwaClick();
     document.getElementById('btn-toggle-autostart').onclick = () => toggleAutostart();
-    document.getElementById('ai-cfg-provider').onchange = (e) => applyAssistantPresetFields(e.target.value, { overwriteValues: true });
+    document.getElementById('ai-cfg-provider').onchange = (e) => showAssistantProvider(e.target.value, agent.config);
     document.getElementById('btn-ai-cfg-save').onclick = () => saveAssistantProviderConfig();
     document.getElementById('btn-ai-cfg-test').onclick = () => testAssistantProviderConfig();
-    document.getElementById('btn-ai-cfg-clear').onclick = () => clearAssistantProviderConfig();
+    document.getElementById('btn-ai-cfg-models').onclick = () => listAssistantModels();
+    document.getElementById('btn-ai-conn-save').onclick = () => saveAssistantConnections();
+    document.getElementById('btn-ai-conn-clear').onclick = () => {
+      if (confirm(T('Remove the saved GitHub, Kaggle and search keys from this computer?'))) saveAssistantConnections(Object.keys(CONNECTION_INPUTS));
+    };
     document.getElementById('btn-hf-cfg-save').onclick = () => saveHuggingFaceConfig();
     document.getElementById('btn-hf-cfg-test').onclick = () => testHuggingFaceConfig();
     document.getElementById('btn-hf-cfg-clear').onclick = () => clearHuggingFaceConfig();

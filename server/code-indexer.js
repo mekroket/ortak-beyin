@@ -534,4 +534,5 @@ module.exports = {
   extractFileSkeleton,
   readCodeFileSlice,
   estimateTokens,
+  isSecretPath,
 };
