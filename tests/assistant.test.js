@@ -57,7 +57,7 @@ async function setup(script, { config = {}, agentOptions = {} } = {}) {
       for (const line of lines.filter(Boolean)) {
         const event = JSON.parse(line);
         events.push(event);
-        await onEvent(event, started.runId);
+        await onEvent(event, started.runId, started.sessionId);
       }
     }
     return { ...started, events, done: events.at(-1) };
@@ -163,9 +163,9 @@ test('AGENT 2. Commands and deletions wait for the user; refusing, stopping and 
     const trash = path.join(s.brain.dataDir, 'assistant', 'trash');
     assert.equal(fs.readdirSync(trash).length, 1, 'a copy of the note stays');
     let busy;
-    const stopped = await s.run({ message: 'uzun iş' }, async (e, id) => {
+    const stopped = await s.run({ message: 'uzun iş' }, async (e, id, sessionId) => {
       if (e.type !== 'thinking') return;
-      busy = await s.post('/api/assistant/runs', { sessionId: e.sessionId || s.brain.listAssistantSessions(1)[0].id, message: 'ikinci' });
+      busy = await s.post('/api/assistant/runs', { sessionId, message: 'ikinci' });
       await s.post(`/api/assistant/runs/${id}/cancel`, {});
     });
     assert.equal(busy.status, 409);
