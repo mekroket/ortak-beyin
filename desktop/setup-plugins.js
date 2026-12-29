@@ -84,7 +84,7 @@ function syncLocalPluginConfigs({ rootDir = ROOT, onlyIfPlaceholder = false, syn
     } catch {
       raw = '';
     }
-    const hasPlaceholder = raw.includes('{{OMNIBASE_MCP_SCRIPT}}') || raw.includes('C:/Users/oguz9');
+    const hasPlaceholder = raw.includes('{{OMNIBASE_MCP_SCRIPT}}');
     if (!onlyIfPlaceholder || hasPlaceholder) {
       let cfg = { mcpServers: {} };
       try {

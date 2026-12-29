@@ -157,6 +157,12 @@ function maskIp(string $ip): string
     return count($parts) === 4 ? ($parts[0] . '.' . $parts[1] . '.*.*') : 'masked';
 }
 
+/** The example values in config.example.php are public, so they must never work as a secret. */
+function isExampleSecret(string $value): bool
+{
+    return stripos(trim($value), 'change-me') === 0;
+}
+
 function hashSecret(string $value, array $config): string
 {
     $pepper = (string) ($config['session_secret'] ?? $config['sync_token'] ?? 'omnibase');
@@ -423,7 +429,10 @@ function ensureSchema(PDO $pdo, array $config): void
         $nowIso = gmdate('Y-m-d\TH:i:s\Z');
         $ownerEmail = strtolower(trim((string) ($config['owner_email'] ?? 'admin@omnibase.com.tr')));
         $ownerName = trim((string) ($config['owner_name'] ?? 'OmniBase Owner'));
-        $ownerSyncToken = trim((string) ($config['sync_token'] ?? ('ob_sync_' . bin2hex(random_bytes(20)))));
+        $ownerSyncToken = trim((string) ($config['sync_token'] ?? ''));
+        if (strlen($ownerSyncToken) < 24 || isExampleSecret($ownerSyncToken)) {
+            $ownerSyncToken = 'ob_sync_' . bin2hex(random_bytes(20));
+        }
         $pwHash = trim((string) ($config['auth_password_hash'] ?? ''));
         if ($pwHash === '' && !empty($config['auth_password'])) {
             $pwHash = password_hash((string) $config['auth_password'], PASSWORD_BCRYPT);
@@ -544,7 +553,7 @@ function getAuthContext(PDO $pdo, string $cookieName): array
 
     // 1. Per-user Bearer sync token (Local OmniBase desktop sync)
     $bearer = getBearerToken();
-    if ($bearer !== '' && strlen($bearer) >= 16) {
+    if ($bearer !== '' && strlen($bearer) >= 16 && !isExampleSecret($bearer)) {
         $stmt = $pdo->prepare('SELECT id, email, name, avatar_url, sync_token, role, google_sub, status, last_active_at FROM ob_users WHERE sync_token = ? LIMIT 1');
         $stmt->execute([$bearer]);
         $user = $stmt->fetch();

@@ -13,3 +13,13 @@ vault/
 hosting-php/config.php
 .DS_Store
 Thumbs.db
+
+# Private keys and settings that hold paths of one computer
+*.pem
+*.key
+*.p12
+*.pfx
+/.mcp.json
+/.agents/
+/.claude/
+/.codex/

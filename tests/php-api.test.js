@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 
 const dbName = process.env.OMNIBASE_PHP_TEST_DB || '';
 
@@ -288,6 +288,21 @@ test('PHP cloud API: isolation, deletions, stale devices, Google linking and sig
     for (let i = 0; i < 11; i += 1) last = await api('auth/register', { method: 'POST', body: { name: 'x' } });
     assert.equal(last.status, 429);
     assert.ok(!/(Warning|Notice|Fatal|Deprecated)/.test(phpLog), phpLog);
+
+    // The example values of config.example.php are public: they open no account, old or new
+    const example = 'change-me-long-random-sync-token';
+    assert.ok(fs.readFileSync(path.join(__dirname, '..', 'hosting-php', 'config.example.php'), 'utf8').includes(example));
+    const configPath = path.join(dir, 'config.php');
+    const sql = (statement) => execFileSync('php', ['-r', `$d=(require $argv[1])['db'];$p=new PDO("mysql:host={$d['host']};port={$d['port']};dbname={$d['name']}",$d['user'],$d['pass']);echo json_encode($p->query($argv[2])->fetchAll(PDO::FETCH_COLUMN));`, configPath, statement], { encoding: 'utf8' });
+    sql(`UPDATE ob_users SET sync_token = '${example}' WHERE id = 'owner'`);
+    assert.equal((await api('sync/pull', { token: example })).status, 401);
+    sql("DELETE FROM ob_users WHERE id = 'owner'");
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('owner-token-for-tests-only', example));
+    await new Promise((r) => setTimeout(r, 2500)); // PHP may keep the old config.php for 2 seconds
+    await api('health');
+    await api('sync/pull', { token: example });
+    const [ownerToken] = JSON.parse(sql("SELECT sync_token FROM ob_users WHERE id = 'owner'"));
+    assert.match(ownerToken, /^ob_sync_[0-9a-f]{40}$/);
   } finally {
     php.kill();
     google.close();

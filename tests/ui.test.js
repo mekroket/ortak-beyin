@@ -290,13 +290,14 @@ test('UI 7. Cross-platform macOS/Windows launchers, OS-aware landing page, and d
     assert.equal(content.includes('\r\n'), false, `${cmdFile} must use LF line endings`);
   }
 
-  // No hardcoded personal Windows paths remain in plugin configs
+  // No hardcoded personal paths remain in plugin configs
+  const PERSONAL_PATH = /[A-Z]:[\\/]+Users[\\/]|\/Users\/\w|\/home\/\w/i;
   const agyMcpRaw = fs.readFileSync(path.join(ROOT, 'antigravity-plugin', 'omnibase', 'mcp_config.json'), 'utf8');
   const claudeMcpRaw = fs.readFileSync(path.join(ROOT, 'claude-code-plugin', '.mcp.json'), 'utf8');
   const hookRaw = fs.readFileSync(path.join(ROOT, 'claude-code-plugin', 'hooks', 'omnibase-hook.js'), 'utf8');
-  assert.equal(agyMcpRaw.includes('oguz9'), false, 'antigravity mcp_config.json must not hardcode personal path');
-  assert.equal(claudeMcpRaw.includes('oguz9'), false, 'claude-code .mcp.json must not hardcode personal path');
-  assert.equal(hookRaw.includes('oguz9'), false, 'omnibase-hook.js must not hardcode personal path');
+  assert.doesNotMatch(agyMcpRaw, PERSONAL_PATH, 'antigravity mcp_config.json must not hardcode personal path');
+  assert.doesNotMatch(claudeMcpRaw, PERSONAL_PATH, 'claude-code .mcp.json must not hardcode personal path');
+  assert.doesNotMatch(hookRaw, PERSONAL_PATH, 'omnibase-hook.js must not hardcode personal path');
 
   // Landing page OS detection DOM IDs all exist and match landing.js
   const landingHtml = fs.readFileSync(path.join(ROOT, 'hosting-php', 'index.html'), 'utf8');
