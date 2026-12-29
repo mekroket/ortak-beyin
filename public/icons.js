@@ -57,6 +57,7 @@
     chatgpt: '<path d="M12 3.2a4.4 4.4 0 0 1 3.9 2.3l3.1 5.4a4.4 4.4 0 0 1-1.6 6l-5.4 3.1a4.4 4.4 0 0 1-6-1.6L2.9 13a4.4 4.4 0 0 1 1.6-6l5.4-3.1A4.4 4.4 0 0 1 12 3.2z"/><circle cx="12" cy="12" r="2.6"/><path d="M12 5.5v3.9M17.6 8.8l-3.4 2M17.6 15.2l-3.4-2M12 18.5v-3.9M6.4 15.2l3.4-2M6.4 8.8l3.4 2"/>',
     gemini: '<path d="M12 2.5c.8 4.9 4.6 8.7 9.5 9.5-4.9.8-8.7 4.6-9.5 9.5-.8-4.9-4.6-8.7-9.5-9.5 4.9-.8 8.7-4.6 9.5-9.5z" fill="currentColor" stroke="none"/>',
     claude: '<path d="M12 2.5v4.2M12 17.3v4.2M4.9 5.5l3 3M16.1 15.5l3 3M2.5 12h4.2M17.3 12h4.2M4.9 18.5l3-3M16.1 8.5l3-3M7.8 3.6l1.8 3.8M14.4 16.6l1.8 3.8M3.6 16.2l3.8-1.8M16.6 9.6l3.8-1.8" stroke-linecap="round"/>',
+    tensor: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4M10 17.5h4M6.5 10v4M17.5 10v4"/>',
   };
 
   function icon(name, size = 16, extraClass = '') {

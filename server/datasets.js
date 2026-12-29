@@ -22,6 +22,11 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { slugify } = require('./markdown');
 const { toTurkishLower } = require('./intelligence');
+const {
+  semanticVectorsToSafetensors,
+  datasetRowsToSafetensors,
+  safetensorsToDatasetRows,
+} = require('./huggingface');
 
 // -----------------------------------------------------------------------------
 // CRC-32 & Minimal Standards-Compliant ZIP Writer (for .xlsx OpenXML packages)
@@ -231,6 +236,24 @@ const BUILTIN_DATASETS = [
       { name: 'created_at', type: 'DATETIME' },
     ],
   },
+  {
+    id: 'tensors',
+    name: 'Embedding Tensörleri (Safetensors / Vectors)',
+    description: 'Anlam tabanlı aramadan üretilen Float32 embedding tensör vektörleri — Hugging Face Safetensors (.safetensors) olarak dışa aktarılabilir ve Hub ile senkronize edilebilir.',
+    category: 'tensor',
+    sheetName: 'Tensorler',
+    tableName: 'omnibase_tensors',
+    columns: [
+      { name: 'item_type', type: 'TEXT' },
+      { name: 'item_id', type: 'TEXT' },
+      { name: 'chunk', type: 'INTEGER' },
+      { name: 'model', type: 'TEXT' },
+      { name: 'dim', type: 'INTEGER' },
+      { name: 'l2_norm', type: 'REAL' },
+      { name: 'vector_preview', type: 'TEXT' },
+      { name: 'content_hash', type: 'TEXT' },
+    ],
+  },
 ];
 
 const BUILTIN_MAP = new Map(BUILTIN_DATASETS.map((d) => [d.id, d]));
@@ -241,7 +264,7 @@ const BUILTIN_MAP = new Map(BUILTIN_DATASETS.map((d) => [d.id, d]));
 function redactSecrets(val) {
   if (typeof val !== 'string' || !val) return val;
   return val
-    .replace(/\b(sk-[a-zA-Z0-9_-]{16,}|ghp_[a-zA-Z0-9]{20,}|gho_[a-zA-Z0-9]{20,}|ob_sync_[a-zA-Z0-9]{10,}|AIza[0-9A-Za-z_-]{25,})\b/g, '[GIZLI]')
+    .replace(/\b(sk-[a-zA-Z0-9_-]{16,}|ghp_[a-zA-Z0-9]{20,}|gho_[a-zA-Z0-9]{20,}|hf_[a-zA-Z0-9]{16,}|ob_sync_[a-zA-Z0-9]{10,}|AIza[0-9A-Za-z_-]{25,})\b/g, '[GIZLI]')
     .replace(/(Bearer\s+)[a-zA-Z0-9._-]{16,}/gi, '$1[GIZLI]')
     .replace(/((?:api[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|sync[_-]?token|password|parola|şifre|sifre)\s*[:=]\s*["']?)([^\s"',;\r\n]{6,})/gi, '$1[GIZLI]');
 }
@@ -451,6 +474,39 @@ function extractBuiltinRows(brain, datasetId) {
     return combined;
   }
 
+  if (datasetId === 'tensors') {
+    const hasTable = brain.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='semantic_chunks'"
+    ).get();
+    if (!hasTable) return [];
+    const rows = brain.db.prepare(`
+      SELECT item_type, item_id, chunk, content_hash, model, vector
+      FROM semantic_chunks
+      ORDER BY item_type ASC, item_id ASC, chunk ASC
+    `).all();
+    return rows.map((r) => {
+      const vecBuf = Buffer.from(r.vector || []);
+      const dim = Math.floor(vecBuf.length / 4);
+      const preview = [];
+      let normSq = 0;
+      for (let i = 0; i < dim; i++) {
+        const v = vecBuf.readFloatLE(i * 4);
+        normSq += v * v;
+        if (i < 6) preview.push(Number(v.toFixed(5)));
+      }
+      return {
+        item_type: r.item_type || '',
+        item_id: r.item_id || '',
+        chunk: Number(r.chunk || 0),
+        model: r.model || '',
+        dim,
+        l2_norm: Number(Math.sqrt(normSq).toFixed(6)),
+        vector_preview: JSON.stringify(preview),
+        content_hash: r.content_hash || '',
+      };
+    });
+  }
+
   return null;
 }
 
@@ -559,6 +615,13 @@ function listAllDatasets(brain) {
       const d = brain.db.prepare('SELECT COUNT(*) AS cnt FROM code_decisions').get().cnt;
       const c = brain.db.prepare('SELECT COUNT(*) AS cnt FROM code_checkpoints').get().cnt;
       rowCount = d + c;
+    } else if (def.id === 'tensors') {
+      const hasTable = brain.db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='semantic_chunks'"
+      ).get();
+      rowCount = hasTable
+        ? Number(brain.db.prepare('SELECT COUNT(*) AS cnt FROM semantic_chunks').get()?.cnt || 0)
+        : 0;
     }
     return {
       id: def.id,
@@ -770,23 +833,34 @@ function createCustomDataset(brain, {
   maskSecrets = true,
   rawText = '',
   formatHint = '',
+  safetensorsBase64 = '',
   rows: directRows = null,
   tags = [],
+  sourceKind: explicitSourceKind = '',
 } = {}) {
   const cleanName = String(name || '').trim().slice(0, 100);
   if (!cleanName) throw new Error('Veri seti adı gereklidir');
 
   let finalRows = [];
   let columns = [];
-  let sourceKind = 'import';
+  let sourceKind = String(explicitSourceKind || '').trim() || 'import';
 
   if (Array.isArray(directRows) && directRows.length > 0) {
     finalRows = directRows.slice(0, 20000);
     columns = inferColumnsFromRows(finalRows);
+  } else if (safetensorsBase64 && String(safetensorsBase64).trim()) {
+    const rawBuf = Buffer.from(String(safetensorsBase64).trim(), 'base64');
+    const decoded = safetensorsToDatasetRows(rawBuf, { maxRows: 20000 });
+    finalRows = decoded.rows;
+    if (finalRows.length === 0) {
+      throw new Error('İçe aktarılacak geçerli tensör veya satır bulunamadı (.safetensors)');
+    }
+    columns = inferColumnsFromRows(finalRows);
+    sourceKind = String(explicitSourceKind || '').trim() || 'safetensors';
   } else if (rawText && String(rawText).trim()) {
     finalRows = parseImportedDataText(rawText, formatHint).slice(0, 20000);
     if (finalRows.length === 0) {
-      throw new Error('İçe aktarılacak geçerli satır bulunamadı (CSV, JSON veya JSONL bekleniyor)');
+      throw new Error('İçe aktarılacak geçerli satır bulunamadı (CSV, JSON, JSONL veya Safetensors bekleniyor)');
     }
     columns = inferColumnsFromRows(finalRows);
   } else if (sourceDatasetId) {
@@ -794,7 +868,7 @@ function createCustomDataset(brain, {
     if (!bundle) throw new Error(`Kaynak veri seti bulunamadı: ${sourceDatasetId}`);
     finalRows = filterDatasetRows(bundle.rows, { source, project, q, maskSecrets }).slice(0, 20000);
     columns = bundle.columns && bundle.columns.length ? bundle.columns : inferColumnsFromRows(finalRows);
-    sourceKind = 'snapshot';
+    sourceKind = String(explicitSourceKind || '').trim() || 'snapshot';
   } else {
     throw new Error('Kaynak veri seti veya içe aktarılacak veri gereklidir');
   }
@@ -1152,7 +1226,7 @@ function exportDataset(brain, datasetId, {
   q = '',
   maskSecrets = true,
 } = {}) {
-  const cleanFormat = ['xlsx', 'csv', 'sql', 'jsonl', 'json'].includes(String(format || '').toLowerCase())
+  const cleanFormat = ['xlsx', 'csv', 'sql', 'jsonl', 'json', 'safetensors'].includes(String(format || '').toLowerCase())
     ? String(format).toLowerCase()
     : 'xlsx';
   const dateTag = new Date().toISOString().slice(0, 10);
@@ -1166,6 +1240,26 @@ function exportDataset(brain, datasetId, {
       };
     });
     const totalRowCount = bundles.reduce((sum, b) => sum + b.rows.length, 0);
+
+    if (cleanFormat === 'safetensors') {
+      const tagged = [];
+      for (const b of bundles) {
+        for (const r of b.rows) tagged.push({ _dataset: b.id, ...r });
+      }
+      const cols = inferColumnsFromRows(tagged);
+      const packed = datasetRowsToSafetensors(tagged, cols, { dataset_id: 'all', dataset_name: 'Tüm Veri Setleri' });
+      return {
+        filename: `OmniBase-Tum-Veriler-${dateTag}.safetensors`,
+        mimeType: 'application/octet-stream',
+        buffer: packed.buffer,
+        datasetName: 'Tüm Veri Setleri',
+        rowCount: packed.rowCount,
+        tensorCount: packed.tensorCount,
+        columns: cols,
+        format: 'safetensors',
+        dialect: '',
+      };
+    }
 
     if (cleanFormat === 'xlsx') {
       return {
@@ -1264,6 +1358,40 @@ function exportDataset(brain, datasetId, {
       dialect,
     };
   }
+  if (cleanFormat === 'safetensors') {
+    if (datasetId === 'tensors' && source === 'all' && project === 'all' && !q) {
+      const packed = semanticVectorsToSafetensors(brain);
+      return {
+        filename: `${fileBase}.safetensors`,
+        mimeType: 'application/octet-stream',
+        buffer: packed.buffer,
+        datasetName: bundle.name,
+        description: bundle.description || '',
+        rowCount: packed.rowCount,
+        tensorCount: packed.tensorCount,
+        columns,
+        format: 'safetensors',
+        dialect: '',
+      };
+    }
+    const packed = datasetRowsToSafetensors(filteredRows, columns, {
+      dataset_id: bundle.id,
+      dataset_name: bundle.name,
+    });
+    return {
+      filename: `${fileBase}.safetensors`,
+      mimeType: 'application/octet-stream',
+      buffer: packed.buffer,
+      datasetName: bundle.name,
+      description: bundle.description || '',
+      rowCount: packed.rowCount,
+      tensorCount: packed.tensorCount,
+      columns,
+      format: 'safetensors',
+      dialect: '',
+    };
+  }
+
   if (cleanFormat === 'jsonl') {
     return {
       filename: `${fileBase}.jsonl`,

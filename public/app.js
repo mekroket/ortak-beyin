@@ -89,6 +89,7 @@
     dsOffset: 0,
     dsLimit: 50,
     dsCurrentResult: null,
+    hfConfig: null,
   };
 
   // ---------------------------------------------------------------------------
@@ -2506,7 +2507,13 @@
 
     listEl.innerHTML = items.map((ds) => {
       const active = ds.id === state.selectedDatasetId ? ' active' : '';
-      const kindTag = ds.builtin ? T('Automatic') : (ds.category === 'snapshot' ? T('Saved Filter') : T('Custom Data'));
+      const kindTag = ds.builtin
+        ? (ds.category === 'tensor' ? T('Tensor Data') : T('Automatic'))
+        : (ds.category === 'huggingface'
+          ? T('Hugging Face')
+          : (ds.category === 'safetensors'
+            ? T('Tensor Data')
+            : (ds.category === 'snapshot' ? T('Saved Filter') : T('Custom Data'))));
       const colCnt = Array.isArray(ds.columns) ? ds.columns.length : 0;
       return `
         <button type="button" class="ds-card${active}" data-ds-id="${escapeHtml(ds.id)}">
@@ -2625,6 +2632,7 @@
 
   async function loadDatasetsHub() {
     populateDatasetProjectFilter();
+    loadHuggingFaceConfig();
     try {
       const res = await api('/api/datasets');
       state.datasets = res.datasets || [];
@@ -2788,10 +2796,10 @@
         <input id="ds-new-desc" type="text" placeholder="${escapeHtml(T('Description (optional)'))}" />
         <select id="ds-new-mode" class="styled-select">
           <option value="snapshot"${prefillFromCurrent ? ' selected' : ''}>${T('Create a snapshot from the active dataset + filters')}</option>
-          <option value="import"${prefillFromCurrent ? '' : ' selected'}>${T('Upload or paste a CSV / JSON / JSONL file')}</option>
+          <option value="import"${prefillFromCurrent ? '' : ' selected'}>${T('Upload or paste a CSV / JSON / JSONL / Safetensors file')}</option>
         </select>
         <div id="ds-import-wrap" class="${prefillFromCurrent ? 'hidden' : ''}" style="display:flex;flex-direction:column;gap:8px;">
-          <input id="ds-new-file" type="file" accept=".csv,.json,.jsonl,.ndjson,.txt" />
+          <input id="ds-new-file" type="file" accept=".csv,.json,.jsonl,.ndjson,.safetensors,.txt" />
           <textarea id="ds-new-raw" rows="6" placeholder="${escapeHtml(T('Paste CSV, a JSON array or JSONL lines here...'))}"></textarea>
         </div>
         <button type="button" class="btn btn-primary" id="ds-new-submit">${T('Store Dataset')}</button>
@@ -2802,6 +2810,7 @@
       const fileInp = body.querySelector('#ds-new-file');
       const rawInp = body.querySelector('#ds-new-raw');
       let fileFormatHint = '';
+      let safetensorsBase64 = '';
 
       modeSel.onchange = () => {
         importWrap.classList.toggle('hidden', modeSel.value !== 'import');
@@ -2810,8 +2819,16 @@
         const f = fileInp.files && fileInp.files[0];
         if (!f) return;
         const ext = (f.name.split('.').pop() || '').toLowerCase();
-        fileFormatHint = ['csv', 'json', 'jsonl'].includes(ext) ? ext : '';
-        rawInp.value = await f.text();
+        safetensorsBase64 = '';
+        if (ext === 'safetensors') {
+          fileFormatHint = 'safetensors';
+          const buf = await f.arrayBuffer();
+          safetensorsBase64 = fileToBase64(buf);
+          rawInp.value = `[Safetensors binary: ${f.name} (${formatBytesShort(f.size)})]`;
+        } else {
+          fileFormatHint = ['csv', 'json', 'jsonl'].includes(ext) ? ext : '';
+          rawInp.value = await f.text();
+        }
         if (!body.querySelector('#ds-new-name').value.trim()) {
           body.querySelector('#ds-new-name').value = f.name.replace(/\.[^.]+$/, '');
         }
@@ -2837,6 +2854,13 @@
               q: filters.q,
               maskSecrets: filters.maskSecrets !== '0',
             };
+          } else if (safetensorsBase64) {
+            payload = {
+              name,
+              description,
+              safetensorsBase64,
+              formatHint: 'safetensors',
+            };
           } else {
             payload = {
               name,
@@ -2853,6 +2877,473 @@
           showToast(T('Dataset stored ({n} rows)', { n: res.dataset.rowCount }), 'saved');
         } catch (err) {
           showToast(T('Could not save: {error}', { error: err.message }), 'oops');
+        }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hugging Face Hub & Safetensors Integration (Pull & Push)
+  // ---------------------------------------------------------------------------
+  function renderHuggingFaceConfig(cfg) {
+    state.hfConfig = cfg || null;
+    const badge = document.getElementById('hf-cfg-badge');
+    const dsPill = document.getElementById('ds-hf-status-pill');
+    const clearBtn = document.getElementById('btn-hf-cfg-clear');
+    const nsEl = document.getElementById('hf-cfg-namespace');
+    const urlEl = document.getElementById('hf-cfg-url');
+    const tokEl = document.getElementById('hf-cfg-token');
+    const histEl = document.getElementById('hf-history-list');
+
+    if (nsEl && document.activeElement !== nsEl) nsEl.value = (cfg && cfg.defaultNamespace) || '';
+    if (urlEl && document.activeElement !== urlEl) urlEl.value = (cfg && cfg.hubUrl) || 'https://huggingface.co';
+    if (tokEl) tokEl.value = '';
+
+    const connected = Boolean(cfg && cfg.configured);
+    const label = connected
+      ? (cfg.username ? `@${cfg.username}` : (cfg.maskedToken || T('Connected')))
+      : T('Not set up');
+
+    if (badge) badge.textContent = label;
+    if (dsPill) {
+      dsPill.textContent = label;
+      dsPill.classList.toggle('is-connected', connected);
+    }
+    if (clearBtn) clearBtn.classList.toggle('hidden', !(cfg && cfg.source === 'local'));
+
+    if (histEl) {
+      const history = (cfg && Array.isArray(cfg.history)) ? cfg.history : [];
+      if (history.length === 0) {
+        histEl.innerHTML = '';
+      } else {
+        histEl.innerHTML = `
+          <div class="muted-xs" style="margin-top:4px;">${escapeHtml(T('Recent Hugging Face Transfers'))}</div>
+          ${history.slice(0, 8).map((item) => {
+            const dt = item.createdAt ? new Date(item.createdAt).toLocaleString(i18n.locale) : '';
+            const dirLabel = item.direction === 'push' ? 'PUSH' : 'PULL';
+            const linkHtml = item.commitUrl
+              ? `<a href="${escapeHtml(item.commitUrl)}" target="_blank" rel="noopener noreferrer" class="muted-xs">${escapeHtml(T('Open on Hugging Face'))}</a>`
+              : '';
+            return `
+              <div class="hf-history-row">
+                <div class="hf-history-main">
+                  <span class="hf-dir-pill">${escapeHtml(dirLabel)}</span>
+                  <span class="hf-history-repo" title="${escapeHtml(item.repoId)}">${escapeHtml(item.repoId)}</span>
+                  <span class="muted-xs">${escapeHtml(item.format || '')}</span>
+                </div>
+                <div class="hf-history-meta">
+                  <span>${escapeHtml(T('{n} rows', { n: Number(item.rowCount || 0) }))}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(formatBytesShort(item.byteSize))}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(dt)}</span>
+                  ${linkHtml ? `<span>·</span> ${linkHtml}` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        `;
+      }
+    }
+  }
+
+  async function loadHuggingFaceConfig() {
+    try {
+      const res = await api('/api/huggingface/config');
+      if (res && res.config) renderHuggingFaceConfig(res.config);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function saveHuggingFaceConfig() {
+    const saveBtn = document.getElementById('btn-hf-cfg-save');
+    const statusEl = document.getElementById('hf-cfg-status');
+    const token = document.getElementById('hf-cfg-token').value.trim();
+    const defaultNamespace = document.getElementById('hf-cfg-namespace').value.trim();
+    const hubUrl = document.getElementById('hf-cfg-url').value.trim();
+
+    if (saveBtn) saveBtn.disabled = true;
+    if (statusEl) statusEl.textContent = '';
+    try {
+      const res = await api('/api/huggingface/config', {
+        method: 'POST',
+        body: { token, defaultNamespace, hubUrl },
+      });
+      if (res && res.config) renderHuggingFaceConfig(res.config);
+      if (statusEl) statusEl.textContent = T('Hugging Face settings saved');
+      showToast(T('Hugging Face settings saved'), 'saved');
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message;
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function testHuggingFaceConfig() {
+    const testBtn = document.getElementById('btn-hf-cfg-test');
+    const statusEl = document.getElementById('hf-cfg-status');
+    const token = document.getElementById('hf-cfg-token').value.trim();
+
+    if (testBtn) testBtn.disabled = true;
+    if (statusEl) statusEl.textContent = T('Testing connection...');
+    try {
+      const res = await api('/api/huggingface/test', {
+        method: 'POST',
+        body: { token },
+      });
+      if (res && res.config) renderHuggingFaceConfig(res.config);
+      const msg = T('Hugging Face connected (@{user})', { user: res.username || 'ok' });
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg, 'saved');
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message;
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+    } finally {
+      if (testBtn) testBtn.disabled = false;
+    }
+  }
+
+  async function clearHuggingFaceConfig() {
+    const statusEl = document.getElementById('hf-cfg-status');
+    try {
+      const res = await api('/api/huggingface/config', { method: 'DELETE' });
+      if (res && res.config) renderHuggingFaceConfig(res.config);
+      if (statusEl) statusEl.textContent = T('Hugging Face token cleared');
+      showToast(T('Hugging Face token cleared'));
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message;
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+    }
+  }
+
+  function openHfPullDialog() {
+    openDialog(T('Pull from Hugging Face Hub'), `
+      <div class="hf-dialog-stack">
+        <div class="hf-dialog-row">
+          <input id="hf-pull-search-q" type="search" style="flex:1;" placeholder="${escapeHtml(T('Search Hugging Face Hub (e.g. turkish, embeddings, qa)...'))}" />
+          <select id="hf-pull-type" class="styled-select">
+            <option value="dataset">${escapeHtml(T('Dataset'))}</option>
+            <option value="model">${escapeHtml(T('Model (Safetensors)'))}</option>
+          </select>
+          <button type="button" class="btn btn-sm" id="hf-pull-search-btn">${escapeHtml(T('Search Hub'))}</button>
+        </div>
+        <div id="hf-pull-search-results" class="hf-search-results hidden"></div>
+
+        <div class="hf-dialog-row">
+          <label class="hf-dialog-field" style="flex:1;">
+            <span class="muted-xs">${escapeHtml(T('Repository ID (owner/name)'))}</span>
+            <input id="hf-pull-repo" type="text" placeholder="owner/repo-name" />
+          </label>
+          <button type="button" class="btn btn-sm" id="hf-pull-inspect-btn" style="margin-top:16px;">${escapeHtml(T('Inspect Repo'))}</button>
+        </div>
+        <div id="hf-pull-inspect-box" class="hf-inspect-box hidden"></div>
+
+        <div class="hf-dialog-grid">
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('Pull Mode'))}</span>
+            <select id="hf-pull-mode" class="styled-select">
+              <option value="auto">${escapeHtml(T('Auto (Safetensors or Rows)'))}</option>
+              <option value="safetensors">${escapeHtml(T('Safetensors (.safetensors)'))}</option>
+              <option value="rows">${escapeHtml(T('Dataset Rows (Hub Viewer)'))}</option>
+              <option value="file">${escapeHtml(T('Raw File (JSONL / JSON / CSV)'))}</option>
+            </select>
+          </label>
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('Max Rows'))}</span>
+            <input id="hf-pull-length" type="number" min="1" max="1000" value="100" />
+          </label>
+        </div>
+
+        <div class="hf-dialog-grid">
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('File Path or Split'))}</span>
+            <input id="hf-pull-file" type="text" placeholder="data/tensors.safetensors / train" />
+          </label>
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('Local Dataset Name (optional)'))}</span>
+            <input id="hf-pull-name" type="text" placeholder="HF Tensor Dataset" />
+          </label>
+        </div>
+
+        <label class="inline-check">
+          <input id="hf-pull-import-semantic" type="checkbox" checked />
+          <span>${escapeHtml(T('Import compatible embedding vectors into Semantic Search'))}</span>
+        </label>
+
+        <div id="hf-pull-status" class="status-text"></div>
+        <button type="button" class="btn btn-primary" id="hf-pull-submit">${escapeHtml(T('Pull Data / Tensors'))}</button>
+      </div>
+    `, (body) => {
+      const qInp = body.querySelector('#hf-pull-search-q');
+      const typeSel = body.querySelector('#hf-pull-type');
+      const searchBtn = body.querySelector('#hf-pull-search-btn');
+      const resultsEl = body.querySelector('#hf-pull-search-results');
+      const repoInp = body.querySelector('#hf-pull-repo');
+      const inspectBtn = body.querySelector('#hf-pull-inspect-btn');
+      const inspectBox = body.querySelector('#hf-pull-inspect-box');
+      const modeSel = body.querySelector('#hf-pull-mode');
+      const fileInp = body.querySelector('#hf-pull-file');
+      const lenInp = body.querySelector('#hf-pull-length');
+      const nameInp = body.querySelector('#hf-pull-name');
+      const semCheck = body.querySelector('#hf-pull-import-semantic');
+      const statusEl = body.querySelector('#hf-pull-status');
+      const submitBtn = body.querySelector('#hf-pull-submit');
+      let inspectedSplit = { config: '', split: '' };
+
+      async function runInspect(repoId) {
+        const clean = String(repoId || repoInp.value || '').trim();
+        if (!clean) {
+          showToast(T('Please enter a repository ID'), 'ask');
+          return;
+        }
+        inspectBox.classList.remove('hidden');
+        inspectBox.textContent = T('Inspecting repository...');
+        try {
+          const qs = new URLSearchParams({ repoId: clean, repoType: typeSel.value });
+          const res = await api(`/api/huggingface/inspect?${qs.toString()}`);
+          const stFiles = res.safetensorFiles || [];
+          const splits = res.splits || [];
+          const otherFiles = (res.files || []).filter((f) => f.ext !== '.safetensors');
+          if (splits[0]) inspectedSplit = splits[0];
+          if (stFiles[0] && (typeSel.value === 'model' || splits.length === 0)) {
+            fileInp.value = stFiles[0].path;
+            modeSel.value = 'safetensors';
+          } else if (splits[0]) {
+            fileInp.value = `${splits[0].config}/${splits[0].split}`;
+            modeSel.value = 'rows';
+          } else if (otherFiles[0]) {
+            fileInp.value = otherFiles[0].path;
+            modeSel.value = 'file';
+          }
+          const chips = [
+            ...stFiles.slice(0, 6).map((f) => `<button type="button" class="btn btn-sm hf-pick-file" data-mode="safetensors" data-val="${escapeHtml(f.path)}">${escapeHtml(f.path)} (${escapeHtml(formatBytesShort(f.size))})</button>`),
+            ...splits.slice(0, 4).map((s) => `<button type="button" class="btn btn-sm hf-pick-split" data-cfg="${escapeHtml(s.config)}" data-split="${escapeHtml(s.split)}">${escapeHtml(s.config)}/${escapeHtml(s.split)}</button>`),
+            ...otherFiles.slice(0, 4).map((f) => `<button type="button" class="btn btn-sm hf-pick-file" data-mode="file" data-val="${escapeHtml(f.path)}">${escapeHtml(f.path)}</button>`),
+          ];
+          inspectBox.innerHTML = `
+            <div><b>${escapeHtml(res.repoId)}</b> · ${escapeHtml(T('{n} safetensors · {s} splits', { n: stFiles.length, s: splits.length }))}</div>
+            <div class="hf-dialog-row">${chips.join('')}</div>
+          `;
+          inspectBox.querySelectorAll('.hf-pick-file').forEach((btn) => {
+            btn.onclick = () => {
+              modeSel.value = btn.dataset.mode;
+              fileInp.value = btn.dataset.val;
+            };
+          });
+          inspectBox.querySelectorAll('.hf-pick-split').forEach((btn) => {
+            btn.onclick = () => {
+              modeSel.value = 'rows';
+              inspectedSplit = { config: btn.dataset.cfg, split: btn.dataset.split };
+              fileInp.value = `${btn.dataset.cfg}/${btn.dataset.split}`;
+            };
+          });
+        } catch (err) {
+          inspectBox.textContent = err.message;
+        }
+      }
+
+      searchBtn.onclick = async () => {
+        resultsEl.classList.remove('hidden');
+        resultsEl.innerHTML = `<div class="muted-xs">${escapeHtml(T('Searching Hugging Face Hub...'))}</div>`;
+        try {
+          const qs = new URLSearchParams({ q: qInp.value.trim(), repoType: typeSel.value, limit: '10' });
+          const res = await api(`/api/huggingface/search?${qs.toString()}`);
+          const items = res.items || [];
+          if (items.length === 0) {
+            resultsEl.innerHTML = `<div class="muted-xs">${escapeHtml(T('No matching repositories found'))}</div>`;
+            return;
+          }
+          resultsEl.innerHTML = items.map((it) => `
+            <button type="button" class="hf-search-item" data-repo="${escapeHtml(it.id)}">
+              <span>${escapeHtml(it.id)}</span>
+              <span class="muted-xs">${Number(it.downloads || 0).toLocaleString(i18n.locale)} ↓</span>
+            </button>
+          `).join('');
+          resultsEl.querySelectorAll('.hf-search-item').forEach((btn) => {
+            btn.onclick = () => {
+              repoInp.value = btn.dataset.repo;
+              runInspect(btn.dataset.repo);
+            };
+          });
+        } catch (err) {
+          resultsEl.innerHTML = `<div class="muted-xs">${escapeHtml(err.message)}</div>`;
+        }
+      };
+
+      inspectBtn.onclick = () => runInspect(repoInp.value);
+
+      submitBtn.onclick = async () => {
+        const repoId = repoInp.value.trim();
+        if (!repoId) {
+          showToast(T('Please enter a repository ID'), 'ask');
+          return;
+        }
+        submitBtn.disabled = true;
+        statusEl.textContent = T('Pulling from Hugging Face...');
+        try {
+          const mode = modeSel.value;
+          const fileOrSplit = fileInp.value.trim();
+          let filePath = '';
+          let config = inspectedSplit.config || '';
+          let split = inspectedSplit.split || '';
+          if (mode === 'rows' && fileOrSplit) {
+            if (fileOrSplit.includes('/')) {
+              const [c, s] = fileOrSplit.split('/');
+              config = c;
+              split = s;
+            } else {
+              split = fileOrSplit;
+            }
+          } else if (fileOrSplit) {
+            filePath = fileOrSplit;
+          }
+
+          const res = await api('/api/huggingface/pull', {
+            method: 'POST',
+            body: {
+              repoId,
+              repoType: typeSel.value,
+              mode,
+              filePath,
+              config,
+              split,
+              length: Number(lenInp.value) || 100,
+              datasetName: nameInp.value.trim(),
+              importIntoSemantic: Boolean(semCheck.checked),
+            },
+          });
+          closeDialog();
+          state.selectedDatasetId = res.dataset.id;
+          state.dsOffset = 0;
+          await loadDatasetsHub();
+          const msg = res.tensorCount > 0
+            ? T('Pulled {n} rows & {t} tensors from {repo}', { n: res.rowCount, t: res.tensorCount, repo: res.repoId })
+            : T('Pulled {n} rows from {repo}', { n: res.rowCount, repo: res.repoId });
+          showToast(msg, 'saved');
+        } catch (err) {
+          statusEl.textContent = err.message;
+          showToast(T('Error: {error}', { error: err.message }), 'oops');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      };
+    });
+  }
+
+  function openHfPushDialog() {
+    const dsId = state.selectedDatasetId || 'tensors';
+    const curDs = (state.datasets || []).find((d) => d.id === dsId);
+    const cfg = state.hfConfig || {};
+    const ns = cfg.defaultNamespace || cfg.username || '';
+    const defaultRepoSlug = `omnibase-${String(dsId).replace(/[^a-z0-9_-]+/gi, '-').toLowerCase()}`;
+    const defaultRepoId = ns ? `${ns}/${defaultRepoSlug}` : defaultRepoSlug;
+    const tokenHint = cfg.configured
+      ? ''
+      : `<div class="hf-inspect-box">
+           <span>${escapeHtml(T('No token saved yet. Configure your HF token in Settings → AI & Developer to push data.'))}</span>
+           <div><button type="button" class="btn btn-sm" id="hf-push-open-settings">${escapeHtml(T('Configure HF Token'))}</button></div>
+         </div>`;
+
+    openDialog(T('Push to Hugging Face Hub'), `
+      <div class="hf-dialog-stack">
+        ${tokenHint}
+        <div class="hf-inspect-box">
+          <div><b>${escapeHtml(curDs ? curDs.name : dsId)}</b></div>
+          <div class="muted-xs">${escapeHtml(dsId)} · ${escapeHtml(T('{n} rows', { n: Number(curDs ? curDs.rowCount : 0) }))}</div>
+        </div>
+
+        <label class="hf-dialog-field">
+          <span class="muted-xs">${escapeHtml(T('Target Repository ID (owner/name)'))}</span>
+          <input id="hf-push-repo" type="text" value="${escapeHtml(defaultRepoId)}" placeholder="username/omnibase-tensors" />
+        </label>
+
+        <div class="hf-dialog-grid">
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('Repo Type'))}</span>
+            <select id="hf-push-type" class="styled-select">
+              <option value="dataset" selected>${escapeHtml(T('Dataset'))}</option>
+              <option value="model">${escapeHtml(T('Model (Safetensors)'))}</option>
+            </select>
+          </label>
+          <label class="hf-dialog-field">
+            <span class="muted-xs">${escapeHtml(T('Export Format'))}</span>
+            <select id="hf-push-format" class="styled-select">
+              <option value="both" selected>${escapeHtml(T('Safetensors + JSONL (Recommended)'))}</option>
+              <option value="safetensors">${escapeHtml(T('Safetensors (.safetensors)'))}</option>
+              <option value="jsonl">JSONL (.jsonl)</option>
+              <option value="csv">CSV (.csv)</option>
+              <option value="json">JSON (.json)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="hf-dialog-field">
+          <span class="muted-xs">${escapeHtml(T('Commit Message'))}</span>
+          <input id="hf-push-msg" type="text" value="${escapeHtml(`Sync ${dsId} from OmniBase`)}" />
+        </label>
+
+        <div class="hf-dialog-row">
+          <label class="inline-check">
+            <input id="hf-push-private" type="checkbox" checked />
+            <span>${escapeHtml(T('Private repository'))}</span>
+          </label>
+          <label class="inline-check">
+            <input id="hf-push-create" type="checkbox" checked />
+            <span>${escapeHtml(T('Create repository if missing'))}</span>
+          </label>
+        </div>
+
+        <div id="hf-push-status" class="status-text"></div>
+        <button type="button" class="btn btn-primary" id="hf-push-submit">${escapeHtml(T('Push to Hub'))}</button>
+      </div>
+    `, (body) => {
+      const cfgBtn = body.querySelector('#hf-push-open-settings');
+      if (cfgBtn) {
+        cfgBtn.onclick = () => {
+          closeDialog();
+          switchView('connect');
+          if (state.switchSettingsTab) state.switchSettingsTab('developer');
+        };
+      }
+      const submitBtn = body.querySelector('#hf-push-submit');
+      const statusEl = body.querySelector('#hf-push-status');
+      submitBtn.onclick = async () => {
+        const repoId = body.querySelector('#hf-push-repo').value.trim();
+        if (!repoId) {
+          showToast(T('Please enter a repository ID'), 'ask');
+          return;
+        }
+        submitBtn.disabled = true;
+        statusEl.textContent = T('Pushing to Hugging Face...');
+        try {
+          const filters = getDatasetFilterParams();
+          const res = await api('/api/huggingface/push', {
+            method: 'POST',
+            body: {
+              datasetId: dsId,
+              repoId,
+              repoType: body.querySelector('#hf-push-type').value,
+              format: body.querySelector('#hf-push-format').value,
+              commitMessage: body.querySelector('#hf-push-msg').value.trim(),
+              isPrivate: body.querySelector('#hf-push-private').checked,
+              createRepo: body.querySelector('#hf-push-create').checked,
+              source: filters.source,
+              project: filters.project,
+              q: filters.q,
+              maskSecrets: filters.maskSecrets !== '0',
+            },
+          });
+          await loadHuggingFaceConfig();
+          const msg = T('Pushed {n} rows to {repo}', { n: res.rowCount, repo: res.repoId });
+          statusEl.innerHTML = `${escapeHtml(msg)} · <a href="${escapeHtml(res.commitUrl || res.repoUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(T('Open on Hugging Face'))}</a>`;
+          showToast(msg, 'saved');
+        } catch (err) {
+          statusEl.textContent = err.message;
+          showToast(T('Error: {error}', { error: err.message }), 'oops');
+        } finally {
+          submitBtn.disabled = false;
         }
       };
     });
@@ -3509,7 +4000,7 @@
     document.getElementById('setup-sys-prompt').textContent = info.systemPromptSnippet;
     document.getElementById('setup-vault-path').textContent = info.vaultDir;
     document.getElementById('setup-db-path').textContent = info.dbPath;
-    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), loadAssistantProviderConfig(), generateContextPack(), checkAppUpdate(false)]);
+    await Promise.all([loadCloudSyncStatus(), loadSemanticStatus(), loadSyncSourcesStatus(), loadAssistantProviderConfig(), loadHuggingFaceConfig(), generateContextPack(), checkAppUpdate(false)]);
   }
 
   async function generateContextPack() {
@@ -5639,6 +6130,9 @@
     document.getElementById('btn-ai-cfg-save').onclick = () => saveAssistantProviderConfig();
     document.getElementById('btn-ai-cfg-test').onclick = () => testAssistantProviderConfig();
     document.getElementById('btn-ai-cfg-clear').onclick = () => clearAssistantProviderConfig();
+    document.getElementById('btn-hf-cfg-save').onclick = () => saveHuggingFaceConfig();
+    document.getElementById('btn-hf-cfg-test').onclick = () => testHuggingFaceConfig();
+    document.getElementById('btn-hf-cfg-clear').onclick = () => clearHuggingFaceConfig();
     document.getElementById('pwa-modal-close').onclick = () => closePwaInstallModal();
     document.getElementById('btn-pwa-modal-cancel').onclick = () => closePwaInstallModal();
     document.getElementById('btn-pwa-modal-install').onclick = () => triggerNativePwaPrompt();
@@ -5696,6 +6190,10 @@
     document.getElementById('btn-ds-sql').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'sql');
     document.getElementById('btn-ds-jsonl').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'jsonl');
     document.getElementById('btn-ds-json').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'json');
+    document.getElementById('btn-ds-safetensors').onclick = () => triggerDatasetExport(state.selectedDatasetId, 'safetensors');
+    document.getElementById('btn-hf-pull').onclick = () => openHfPullDialog();
+    document.getElementById('btn-hf-push').onclick = () => openHfPushDialog();
+    document.getElementById('btn-ds-hf-push').onclick = () => openHfPushDialog();
     document.getElementById('btn-ds-export-all-xlsx').onclick = () => triggerDatasetExport('all', 'xlsx');
     document.getElementById('btn-ds-export-all-sql').onclick = () => triggerDatasetExport('all', 'sql');
     document.getElementById('btn-ds-new').onclick = () => openCreateDatasetDialog(false);

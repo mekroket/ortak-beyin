@@ -29,6 +29,7 @@ const { AppUpdater } = require('./updater');
 const { ReminderService, parseReminder, notifyDesktop } = require('./reminders');
 const { getWeeklySummary } = require('./weekly');
 const { buildCodexMcpToml } = require('./codex-setup');
+const datasetsModule = require('./datasets');
 const {
   listAllDatasets,
   queryDatasetRows,
@@ -39,7 +40,8 @@ const {
   listDatasetDownloads,
   getDatasetDownloadFile,
   deleteDatasetDownload,
-} = require('./datasets');
+} = datasetsModule;
+const { HuggingFaceService } = require('./huggingface');
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
@@ -449,6 +451,7 @@ function createBrainServer(brain, options = {}) {
   const cloudSync = options.cloudSync || new CloudSyncClient(brain);
   const authConfig = options.authConfig || getAuthConfig(process.env);
   const assistantChat = options.assistantChat || new AssistantChatService(brain, { env: process.env });
+  const huggingFace = options.huggingFace || new HuggingFaceService(brain, { env: process.env, fetchImpl: options.hfFetchImpl });
   const reminders = options.reminders || new ReminderService(brain);
   assistantChat.reminders = reminders;
   const updater = options.updater || new AppUpdater({ rootDir: brain.rootDir });
@@ -1571,6 +1574,7 @@ function createBrainServer(brain, options = {}) {
           maskSecrets: body.maskSecrets !== false,
           rawText: body.rawText || '',
           formatHint: body.formatHint || '',
+          safetensorsBase64: body.safetensorsBase64 || '',
           rows: body.rows || null,
           tags: body.tags || [],
         });
@@ -1669,6 +1673,103 @@ function createBrainServer(brain, options = {}) {
         if (!deleted) return sendJson(res, 404, { error: 'Özel veri seti bulunamadı (yerleşik veri setleri silinemez)' }, origin);
         brain.events.emit('change', { type: 'datasets', deleted: dsId, at: new Date().toISOString() });
         return sendJson(res, 200, { ok: true, deleted: true }, origin);
+      }
+
+      // -----------------------------------------------------------------------
+      // Hugging Face Hub & Safetensors Integration (Pull & Push)
+      // -----------------------------------------------------------------------
+      if (req.method === 'GET' && pathname === '/api/huggingface/config') {
+        return sendJson(res, 200, { ok: true, config: huggingFace.getPublicConfig() }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/huggingface/config') {
+        const body = await readJsonBody(req);
+        const config = huggingFace.saveLocalConfig({
+          token: body.token,
+          defaultNamespace: body.defaultNamespace,
+          hubUrl: body.hubUrl,
+          datasetsServerUrl: body.datasetsServerUrl,
+          username: body.username,
+        });
+        return sendJson(res, 200, { ok: true, config }, origin);
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/huggingface/config') {
+        const config = huggingFace.clearLocalConfig();
+        return sendJson(res, 200, { ok: true, config }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/huggingface/test') {
+        const body = await readJsonBody(req);
+        const result = await huggingFace.verifyConnection({ token: body.token });
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/huggingface/search') {
+        const q = url.searchParams.get('q') || '';
+        const repoType = url.searchParams.get('repoType') || 'dataset';
+        const limit = Number(url.searchParams.get('limit') || 12);
+        const result = await huggingFace.searchHub({ q, repoType, limit });
+        return sendJson(res, 200, { ok: true, ...result }, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/huggingface/inspect') {
+        const repoId = url.searchParams.get('repoId') || '';
+        const repoType = url.searchParams.get('repoType') || 'dataset';
+        const result = await huggingFace.inspectRepo({ repoId, repoType });
+        return sendJson(res, 200, { ok: true, ...result }, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/huggingface/pull') {
+        const body = await readJsonBody(req);
+        const result = await huggingFace.pullFromHub(datasetsModule, {
+          repoId: body.repoId,
+          repoType: body.repoType || 'dataset',
+          mode: body.mode || 'auto',
+          filePath: body.filePath || '',
+          config: body.config || '',
+          split: body.split || '',
+          offset: Number(body.offset || 0),
+          length: Number(body.length || 100),
+          datasetName: body.datasetName || '',
+          importIntoSemantic: Boolean(body.importIntoSemantic),
+        });
+        brain.events.emit('change', {
+          type: 'datasets',
+          source: 'huggingface',
+          datasetId: result.dataset.id,
+          at: new Date().toISOString(),
+        });
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/huggingface/push') {
+        const body = await readJsonBody(req);
+        const result = await huggingFace.pushToHub(datasetsModule, {
+          datasetId: body.datasetId || 'tensors',
+          repoId: body.repoId,
+          repoType: body.repoType || 'dataset',
+          format: body.format || 'both',
+          filePath: body.filePath || '',
+          isPrivate: body.isPrivate !== false,
+          createRepo: body.createRepo !== false,
+          commitMessage: body.commitMessage || '',
+          source: body.source || 'all',
+          project: body.project || 'all',
+          q: body.q || '',
+          maskSecrets: body.maskSecrets !== false,
+        });
+        brain.events.emit('change', {
+          type: 'huggingface-push',
+          repoId: result.repoId,
+          at: new Date().toISOString(),
+        });
+        return sendJson(res, 200, result, origin);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/huggingface/history') {
+        const limit = Number(url.searchParams.get('limit') || 30);
+        return sendJson(res, 200, { ok: true, history: huggingFace.listHistory(limit) }, origin);
       }
 
       // -----------------------------------------------------------------------

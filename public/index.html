@@ -703,6 +703,26 @@
                 </button>
               </div>
 
+              <div class="ds-hf-bar">
+                <div class="ds-hf-bar-head">
+                  <span class="ds-hf-title">
+                    <span data-icon="tensor" data-size="13"></span>
+                    <span data-i18n>Hugging Face Hub</span>
+                  </span>
+                  <span id="ds-hf-status-pill" class="ds-hf-status-pill" data-i18n>Not set up</span>
+                </div>
+                <div class="ds-hf-bar-actions">
+                  <button type="button" class="btn btn-sm" id="btn-hf-pull" title="Pull datasets or Safetensors from Hugging Face Hub" data-i18n-attr="title">
+                    <span data-icon="download" data-size="13"></span>
+                    <span data-i18n>HF Pull</span>
+                  </button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-hf-push" title="Push active dataset or tensors to Hugging Face Hub" data-i18n-attr="title">
+                    <span data-icon="upload" data-size="13"></span>
+                    <span data-i18n>HF Push</span>
+                  </button>
+                </div>
+              </div>
+
               <div id="datasets-catalog-list" class="datasets-catalog-list"></div>
             </div>
 
@@ -716,6 +736,10 @@
                   <p id="ds-desc" class="muted"></p>
                 </div>
                 <div class="ds-head-actions">
+                  <button type="button" class="btn btn-sm" id="btn-ds-hf-push" title="Push this dataset or tensor to Hugging Face Hub" data-i18n-attr="title">
+                    <span data-icon="upload" data-size="13"></span>
+                    <span data-i18n>Push to HF</span>
+                  </button>
                   <button type="button" class="btn btn-sm" id="btn-ds-snapshot" data-i18n>Save Filter</button>
                   <button type="button" class="btn btn-sm danger-btn hidden" id="btn-ds-delete" data-i18n>Delete</button>
                 </div>
@@ -753,6 +777,7 @@
                   <button type="button" class="btn btn-sm" id="btn-ds-sql">SQL (.sql)</button>
                   <button type="button" class="btn btn-sm" id="btn-ds-jsonl">JSONL</button>
                   <button type="button" class="btn btn-sm" id="btn-ds-json">JSON</button>
+                  <button type="button" class="btn btn-sm" id="btn-ds-safetensors">Safetensors</button>
                 </div>
               </div>
 
@@ -808,6 +833,7 @@
                 <option value="csv">CSV (.csv)</option>
                 <option value="jsonl">JSONL (.jsonl)</option>
                 <option value="json">JSON (.json)</option>
+                <option value="safetensors">Safetensors (.safetensors)</option>
               </select>
             </div>
 
@@ -1153,6 +1179,37 @@
                     <button class="btn btn-primary btn-sm" id="btn-semantic-reindex" data-i18n>Index Now</button>
                   </div>
                   <div id="semantic-status" class="status-text"></div>
+                </div>
+
+                <div class="settings-section">
+                  <div class="section-head-row">
+                    <div>
+                      <h2 data-i18n>Hugging Face Hub (Tensors &amp; Datasets)</h2>
+                      <p class="muted" data-i18n>Connect your Hugging Face account to pull Safetensors or datasets from the Hub and push your local tensors or filtered datasets directly to Hugging Face repositories. Your token stays only on this computer.</p>
+                    </div>
+                    <span id="hf-cfg-badge" class="muted-xs" data-i18n>Not set up</span>
+                  </div>
+                  <div class="ai-cfg-grid">
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>Access Token (Read / Write)</span>
+                      <input id="hf-cfg-token" type="password" autocomplete="new-password" placeholder="hf_... (leave blank to keep saved)" data-i18n-attr="placeholder" />
+                    </label>
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>Default Namespace / Username</span>
+                      <input id="hf-cfg-namespace" type="text" placeholder="username or org" data-i18n-attr="placeholder" />
+                    </label>
+                    <label class="ai-cfg-field">
+                      <span class="muted-xs" data-i18n>Hub Base URL</span>
+                      <input id="hf-cfg-url" type="url" placeholder="https://huggingface.co" />
+                    </label>
+                  </div>
+                  <div class="inline-row">
+                    <button class="btn btn-primary btn-sm" id="btn-hf-cfg-save" type="button" data-i18n>Save</button>
+                    <button class="btn btn-sm" id="btn-hf-cfg-test" type="button" data-i18n>Test Connection</button>
+                    <button class="btn btn-sm danger-btn hidden" id="btn-hf-cfg-clear" type="button" data-i18n>Clear Token</button>
+                  </div>
+                  <div id="hf-cfg-status" class="status-text"></div>
+                  <div id="hf-history-list" class="hf-history-list"></div>
                 </div>
 
                 <div class="settings-section">

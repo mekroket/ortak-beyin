@@ -23,6 +23,7 @@ test('UI 1. Syntax check on frontend, desktop launcher, and extension JS files',
     path.join(ROOT, 'server', 'updater.js'),
     path.join(ROOT, 'server', 'assistant-chat.js'),
     path.join(ROOT, 'server', 'datasets.js'),
+    path.join(ROOT, 'server', 'huggingface.js'),
     path.join(ROOT, 'hosting-php', 'app.js'),
     path.join(ROOT, 'hosting-php', 'admin.js'),
     path.join(ROOT, 'hosting-php', 'landing.js'),
@@ -603,6 +604,253 @@ test('UI 9. Dataset Downloads archive stores exported Excel & SQL files, lists, 
     assert.equal(delRes.status, 200);
     const afterList = await (await fetch(`${base}/api/datasets/downloads`)).json();
     assert.equal(afterList.totalCount, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('UI 10. Hugging Face Hub & Safetensors integration: codec round-trip, token safety, Pull & Push', async () => {
+  const {
+    encodeSafetensors,
+    decodeSafetensors,
+    datasetRowsToSafetensors,
+    safetensorsToDatasetRows,
+  } = require('../server/huggingface');
+
+  // 1. Native Safetensors codec round-trip
+  const f32 = new Float32Array([0.5, -0.25, 1.0, 0.0, 0.75, -0.5]);
+  const rawSt = encodeSafetensors(
+    { embeddings: { dtype: 'F32', shape: [2, 3], data: f32 } },
+    { source: 'unit-test' }
+  );
+  const decodedSt = decodeSafetensors(rawSt);
+  assert.equal(decodedSt.metadata.source, 'unit-test');
+  assert.equal(decodedSt.tensors.length, 1);
+  assert.deepEqual(decodedSt.tensors[0].shape, [2, 3]);
+  assert.equal(decodedSt.tensors[0].dtype, 'F32');
+  assert.equal(decodedSt.tensors[0].preview[0], 0.5);
+
+  // Tabular dataset round-trip through Safetensors
+  const sampleRows = [
+    { id: 1, title: 'Merhaba Tensör', score: 0.95 },
+    { id: 2, title: 'İkinci Kayıt', score: 0.42 },
+  ];
+  const packedDs = datasetRowsToSafetensors(sampleRows, [
+    { name: 'id', type: 'INTEGER' },
+    { name: 'title', type: 'TEXT' },
+    { name: 'score', type: 'REAL' },
+  ]);
+  const unpackedDs = safetensorsToDatasetRows(packedDs.buffer);
+  assert.equal(unpackedDs.kind, 'omnibase-dataset');
+  assert.equal(unpackedDs.rows.length, 2);
+  assert.equal(unpackedDs.rows[0].title, 'Merhaba Tensör');
+  assert.equal(unpackedDs.rows[1].id, 2);
+
+  // 2. Full HTTP API test with mocked Hugging Face Hub
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-hf-test-'));
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+
+  // Seed a semantic vector row into semantic_chunks to exercise the built-in `tensors` dataset
+  brain.db.exec(`
+    CREATE TABLE IF NOT EXISTS semantic_chunks (
+      item_type TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      chunk INTEGER NOT NULL,
+      content_hash TEXT NOT NULL,
+      model TEXT NOT NULL,
+      vector BLOB NOT NULL,
+      PRIMARY KEY (item_type, item_id, chunk)
+    );
+  `);
+  const seedVec = Buffer.from(new Float32Array([0.6, 0.8, 0.0, 0.0]).buffer);
+  brain.db.prepare(
+    'INSERT INTO semantic_chunks (item_type, item_id, chunk, content_hash, model, vector) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run('note', '04-Bilgi-Bankasi/tensor-test.md', 0, 'hash123', 'bge-m3', seedVec);
+
+  const recordedCommits = [];
+  const remoteTensorFile = encodeSafetensors(
+    {
+      embeddings: { dtype: 'F32', shape: [1, 4], data: new Float32Array([0.0, 0.0, 0.6, 0.8]) },
+      chunk_indices: { dtype: 'I32', shape: [1], data: new Int32Array([0]) },
+      item_id__utf8: { dtype: 'U8', shape: [12], data: Buffer.from('remote-doc-1', 'utf8') },
+      item_id__offsets: { dtype: 'I64', shape: [2], data: new BigInt64Array([0n, 12n]) },
+      item_type__utf8: { dtype: 'U8', shape: [4], data: Buffer.from('note', 'utf8') },
+      item_type__offsets: { dtype: 'I64', shape: [2], data: new BigInt64Array([0n, 4n]) },
+      content_hash__utf8: { dtype: 'U8', shape: [6], data: Buffer.from('rmhash', 'utf8') },
+      content_hash__offsets: { dtype: 'I64', shape: [2], data: new BigInt64Array([0n, 6n]) },
+    },
+    { format: 'omnibase-semantic-vectors', version: '1', count: '1', dim: '4', model: 'bge-m3' }
+  );
+
+  const mockHfFetch = async (url, opts = {}) => {
+    const u = String(url);
+    const jsonResp = (obj, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => JSON.stringify(obj),
+      arrayBuffer: async () => Buffer.from(JSON.stringify(obj)),
+    });
+
+    if (u.endsWith('/api/whoami-v2')) {
+      return jsonResp({ name: 'seyma-hf', fullname: 'Seyma Test', orgs: [], auth: { accessToken: { role: 'write' } } });
+    }
+    if (u.includes('/api/datasets?')) {
+      return jsonResp([{ id: 'seyma-hf/turkish-tensors', author: 'seyma-hf', downloads: 420, likes: 12, private: false, tags: ['safetensors'] }]);
+    }
+    if (u.includes('/api/datasets/seyma-hf/turkish-tensors/tree/main')) {
+      return jsonResp([{ type: 'file', path: 'data/vectors.safetensors', size: remoteTensorFile.length }]);
+    }
+    if (u.includes('/splits?dataset=')) {
+      return jsonResp({ splits: [{ config: 'default', split: 'train' }] });
+    }
+    if (u.includes('/datasets/seyma-hf/turkish-tensors/resolve/main/data/vectors.safetensors')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '',
+        arrayBuffer: async () => remoteTensorFile,
+      };
+    }
+    if (u.includes('/rows?dataset=seyma-hf%2Fqa-ds')) {
+      return jsonResp({
+        rows: [
+          { row: { prompt: 'Tensör nedir?', answer: 'Çok boyutlu sayısal dizi.' } },
+          { row: { prompt: 'Safetensors nedir?', answer: 'Hugging Face güvenli tensör formatı.' } },
+        ],
+      });
+    }
+    if (u.endsWith('/api/repos/create')) {
+      return jsonResp({ url: 'https://huggingface.co/datasets/seyma-hf/omnibase-tensors' }, 200);
+    }
+    if (u.includes('/preupload/main')) {
+      const body = JSON.parse(opts.body);
+      return jsonResp({ files: body.files.map((f) => ({ path: f.path, uploadMode: 'regular' })) });
+    }
+    if (u.includes('/commit/main')) {
+      recordedCommits.push({ url: u, body: String(opts.body || '') });
+      return jsonResp({
+        commitUrl: 'https://huggingface.co/datasets/seyma-hf/omnibase-tensors/commit/abc123',
+        commitOid: 'abc123',
+      });
+    }
+    return jsonResp({ error: `Unexpected mock URL: ${u}` }, 404);
+  };
+
+  const server = createBrainServer(brain, { hfFetchImpl: mockHfFetch });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Save HF token and verify raw token is NEVER leaked
+    const secretToken = 'hf_superSecretTokenValue987654321';
+    const saveRes = await fetch(`${base}/api/huggingface/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: secretToken, defaultNamespace: 'seyma-hf' }),
+    });
+    assert.equal(saveRes.status, 200);
+    const saveText = await saveRes.text();
+    assert.equal(saveText.includes(secretToken), false, 'HF config response must never leak raw token');
+    const saveJson = JSON.parse(saveText);
+    assert.equal(saveJson.config.configured, true);
+    assert.equal(saveJson.config.hasToken, true);
+
+    // Test connection
+    const testRes = await fetch(`${base}/api/huggingface/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(testRes.status, 200);
+    const testJson = await testRes.json();
+    assert.equal(testJson.ok, true);
+    assert.equal(testJson.username, 'seyma-hf');
+
+    // Search & inspect
+    const searchRes = await fetch(`${base}/api/huggingface/search?q=turkish&repoType=dataset`);
+    const searchJson = await searchRes.json();
+    assert.equal(searchJson.items.length, 1);
+    assert.equal(searchJson.items[0].id, 'seyma-hf/turkish-tensors');
+
+    // Export built-in `tensors` dataset as .safetensors
+    const expStRes = await fetch(`${base}/api/datasets/tensors/export?format=safetensors`);
+    assert.equal(expStRes.status, 200);
+    const expStBuf = Buffer.from(await expStRes.arrayBuffer());
+    const expDecoded = decodeSafetensors(expStBuf);
+    assert.equal(expDecoded.metadata.format, 'omnibase-semantic-vectors');
+    assert.deepEqual(expDecoded.tensorMap.embeddings.shape, [1, 4]);
+
+    // PUSH `tensors` to Hugging Face Hub (safetensors + jsonl + README.md)
+    const pushRes = await fetch(`${base}/api/huggingface/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        datasetId: 'tensors',
+        repoId: 'seyma-hf/omnibase-tensors',
+        repoType: 'dataset',
+        format: 'both',
+        isPrivate: true,
+      }),
+    });
+    assert.equal(pushRes.status, 200);
+    const pushJson = await pushRes.json();
+    assert.equal(pushJson.ok, true);
+    assert.equal(pushJson.rowCount, 1);
+    assert.ok(pushJson.files.some((f) => f.endsWith('.safetensors')));
+    assert.ok(pushJson.files.some((f) => f.endsWith('.jsonl')));
+    assert.equal(recordedCommits.length, 1);
+    assert.ok(recordedCommits[0].body.includes('README.md'));
+
+    // PULL .safetensors from Hugging Face Hub + import into semantic_chunks
+    const pullStRes = await fetch(`${base}/api/huggingface/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repoId: 'seyma-hf/turkish-tensors',
+        repoType: 'dataset',
+        mode: 'safetensors',
+        filePath: 'data/vectors.safetensors',
+        importIntoSemantic: true,
+      }),
+    });
+    assert.equal(pullStRes.status, 200);
+    const pullStJson = await pullStRes.json();
+    assert.equal(pullStJson.ok, true);
+    assert.equal(pullStJson.format, 'safetensors');
+    assert.equal(pullStJson.semanticImported, 1);
+    const semCount = brain.db.prepare('SELECT COUNT(*) AS cnt FROM semantic_chunks').get().cnt;
+    assert.equal(semCount, 2, 'pulled semantic vector should be imported into semantic_chunks');
+
+    // PULL dataset rows via datasets-server
+    const pullRowsRes = await fetch(`${base}/api/huggingface/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repoId: 'seyma-hf/qa-ds',
+        repoType: 'dataset',
+        mode: 'rows',
+        config: 'default',
+        split: 'train',
+        length: 10,
+      }),
+    });
+    assert.equal(pullRowsRes.status, 200);
+    const pullRowsJson = await pullRowsRes.json();
+    assert.equal(pullRowsJson.ok, true);
+    assert.equal(pullRowsJson.rowCount, 2);
+
+    // Verify transfer history recorded all 3 operations (1 push + 2 pulls)
+    const histRes = await fetch(`${base}/api/huggingface/history`);
+    const histJson = await histRes.json();
+    assert.equal(histJson.history.length, 3);
+
+    // Clear token
+    const delCfgRes = await fetch(`${base}/api/huggingface/config`, { method: 'DELETE' });
+    const delCfgJson = await delCfgRes.json();
+    assert.equal(delCfgJson.config.configured, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();

@@ -505,6 +505,23 @@ class BrainEngine {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS hf_sync_history (
+        id TEXT PRIMARY KEY,
+        direction TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        repo_type TEXT NOT NULL DEFAULT 'dataset',
+        format TEXT DEFAULT '',
+        file_path TEXT DEFAULT '',
+        dataset_id TEXT DEFAULT '',
+        row_count INTEGER DEFAULT 0,
+        tensor_count INTEGER DEFAULT 0,
+        byte_size INTEGER DEFAULT 0,
+        commit_url TEXT DEFAULT '',
+        status TEXT DEFAULT 'ok',
+        error TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_project ON conversations(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_source ON conversations(source);
@@ -520,6 +537,7 @@ class BrainEngine {
       CREATE INDEX IF NOT EXISTS idx_assistant_msgs_session ON assistant_messages(session_id, seq);
       CREATE INDEX IF NOT EXISTS idx_assistant_usage_date ON assistant_usage_logs(usage_date);
       CREATE INDEX IF NOT EXISTS idx_dataset_downloads_created ON dataset_downloads(created_at);
+      CREATE INDEX IF NOT EXISTS idx_hf_sync_history_created ON hf_sync_history(created_at);
     `);
 
     // Safe additive schema migrations for existing SQLite databases
