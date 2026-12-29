@@ -5,6 +5,9 @@ const http = require('node:http');
 const readline = require('node:readline');
 const { BrainEngine } = require('./brain');
 
+// Used when the AI does not say which tool it is; the Codex setup sets it to "codex"
+const DEFAULT_SOURCE_TOOL = process.env.OMNIBASE_SOURCE_TOOL || 'claude-code';
+
 function notifyLocalUi(payload) {
   try {
     const body = JSON.stringify(payload || { type: 'mcp-update' });
@@ -116,7 +119,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'code_get_brief',
-    description: 'Claude Code ve Antigravity için token-bütçeli (varsayılan ~400-600 token) kod projesi hafıza kapsülünü getirir: aktif odak, son daralma/checkpoint özeti, mimari kararlar, kısıtlar ve sadece dosya:satır işaretçileri. Oturum başında veya bağlam daralması (compaction) sonrası ilk bunu çağır.',
+    description: 'Claude Code, Antigravity ve Codex için token-bütçeli (varsayılan ~400-600 token) kod projesi hafıza kapsülünü getirir: aktif odak, son daralma/checkpoint özeti, mimari kararlar, kısıtlar ve sadece dosya:satır işaretçileri. Oturum başında veya bağlam daralması (compaction) sonrası ilk bunu çağır.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -159,7 +162,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'code_log_decision',
-    description: 'Kod projesinde alınan mimari kararı, değişmez kısıtı veya çözülen hata dersini OmniBase hafızasına kaydeder (hem Claude Code hem Antigravity paylaşır).',
+    description: 'Kod projesinde alınan mimari kararı, değişmez kısıtı veya çözülen hata dersini OmniBase hafızasına kaydeder (Claude Code, Antigravity ve Codex paylaşır).',
     inputSchema: {
       type: 'object',
       required: ['title'],
@@ -170,7 +173,7 @@ const MCP_TOOLS = [
         title: { type: 'string', description: 'Kısa, net karar başlığı' },
         rationale: { type: 'string', description: 'Neden bu karar alındı ve neye dikkat edilmeli' },
         files: { type: 'array', items: { type: 'string' }, description: 'İlgili göreli dosya yolları' },
-        sourceTool: { type: 'string', description: 'claude-code | antigravity | manual' },
+        sourceTool: { type: 'string', description: 'claude-code | antigravity | codex | manual' },
       },
     },
   },
@@ -185,7 +188,7 @@ const MCP_TOOLS = [
         cwd: { type: 'string', description: 'Çalışma klasörü yolu (opsiyonel)' },
         summary: { type: 'string', description: 'Kısa durum özeti (1-3 cümle)' },
         triggerKind: { type: 'string', description: 'pre-compact | session-end | milestone | manual' },
-        sourceTool: { type: 'string', description: 'claude-code | antigravity' },
+        sourceTool: { type: 'string', description: 'claude-code | antigravity | codex' },
         completed: { type: 'array', items: { type: 'string' }, description: 'Tamamlanan işler' },
         nextSteps: { type: 'array', items: { type: 'string' }, description: 'Sıradaki net adımlar' },
         changedFiles: { type: 'array', items: { type: 'string' }, description: 'Değişen dosyalar' },
@@ -217,7 +220,7 @@ const MCP_TOOLS = [
         cwd: { type: 'string', description: 'Çalışma klasörü yolu (opsiyonel)' },
         question: { type: 'string', description: 'Kullanıcıya sorulacak net soru' },
         contextHint: { type: 'string', description: 'Seçenekler veya kısa teknik bağlam' },
-        sourceTool: { type: 'string', description: 'claude-code | antigravity' },
+        sourceTool: { type: 'string', description: 'claude-code | antigravity | codex' },
         questionId: { type: 'string', description: 'Daha önce açılan sorunun yanıtını kontrol etmek için soru ID' },
       },
     },
@@ -256,7 +259,7 @@ const MCP_RESOURCES = [
   },
   {
     uri: 'brain://code-projects',
-    name: 'Kod Projeleri (Claude Code & Antigravity)',
+    name: 'Kod Projeleri (Claude Code, Antigravity & Codex)',
     description: 'İndekslenmiş yerel yazılım projeleri, token bütçeleri ve açık soru sayıları (JSON)',
     mimeType: 'application/json',
   },
@@ -531,7 +534,7 @@ function handleMcpJsonRpc(brain, req) {
           title: args.title,
           rationale: args.rationale || '',
           files: args.files || [],
-          sourceTool: args.sourceTool || 'claude-code',
+          sourceTool: args.sourceTool || DEFAULT_SOURCE_TOOL,
         });
         notifyLocalUi({ type: 'code-decision', project: dec.projectSlug, source: dec.sourceTool });
         return {
@@ -545,7 +548,7 @@ function handleMcpJsonRpc(brain, req) {
         const key = args.project || args.cwd || process.cwd();
         const chk = brain.addCodeCheckpoint(key, {
           triggerKind: args.triggerKind || 'manual',
-          sourceTool: args.sourceTool || 'claude-code',
+          sourceTool: args.sourceTool || DEFAULT_SOURCE_TOOL,
           summary: args.summary,
           completed: args.completed || [],
           nextSteps: args.nextSteps || [],
@@ -599,7 +602,7 @@ function handleMcpJsonRpc(brain, req) {
         const q = brain.createCodeQuestion(key, {
           question: args.question,
           contextHint: args.contextHint || '',
-          sourceTool: args.sourceTool || 'claude-code',
+          sourceTool: args.sourceTool || DEFAULT_SOURCE_TOOL,
         });
         notifyLocalUi({ type: 'code-question', project: q.projectSlug, source: q.sourceTool, questionId: q.id });
         return {

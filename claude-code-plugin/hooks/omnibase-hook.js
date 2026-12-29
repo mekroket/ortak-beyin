@@ -2,7 +2,9 @@
 'use strict';
 
 /**
- * OmniBase Claude Code Hook Runner (Zero-Dependency, Fail-Open)
+ * OmniBase Claude Code & Codex Hook Runner (Zero-Dependency, Fail-Open)
+ * Codex uses the same hook input and output, and is told apart by the second argument:
+ *   omnibase-hook.js <mode> codex [--data-home=<folder>]
  * - session-start: Injects ONLY a tight token-budgeted Project Capsule (~350-550 tokens)
  *   for the current working directory when registered in OmniBase.
  * - pre-compact: Auto-saves a compaction checkpoint (branch + changed files) before
@@ -17,6 +19,12 @@ const { execFileSync } = require('node:child_process');
 
 const PORT = Number(process.env.OMNIBASE_PORT || process.env.ORTAK_BEYIN_PORT || 3847);
 const MODE = process.argv[2] || 'session-start';
+const SOURCE_TOOL = process.argv[3] === 'codex' ? 'codex' : 'claude-code';
+// Where the installed app keeps its notes; needed when the hook opens them without the app
+const DATA_HOME_ARG = process.argv.find((arg) => arg.startsWith('--data-home='));
+if (DATA_HOME_ARG && !process.env.OMNIBASE_DATA_HOME) {
+  process.env.OMNIBASE_DATA_HOME = DATA_HOME_ARG.slice('--data-home='.length);
+}
 
 function readStdinJson() {
   return new Promise((resolve) => {
@@ -172,7 +180,7 @@ async function runPreCompact(hookInput) {
   const payload = {
     cwd,
     triggerKind: 'pre-compact',
-    sourceTool: 'claude-code',
+    sourceTool: SOURCE_TOOL,
     summary,
     changedFiles: git.changedFiles,
   };
@@ -237,7 +245,7 @@ async function runPostEdit(hookInput) {
     await httpJson('POST', '/api/code-projects/hook-reindex', {
       cwd,
       filePath,
-      sourceTool: 'claude-code',
+      sourceTool: SOURCE_TOOL,
     });
   } catch {
     try {
@@ -264,7 +272,7 @@ async function main() {
       await runSessionStart(hookInput);
     }
   } catch {
-    // Always fail-open so Claude Code is never blocked
+    // Always fail-open so the coding tool is never blocked
   }
 }
 

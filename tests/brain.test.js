@@ -631,13 +631,15 @@ test('6. Code Projects memory: local indexing, token-budgeted brief, question br
     const inst = brain.installCodeProjectIntegration('sample-saas', {
       antigravityMcpConfigPath: path.join(tmpDir, 'agy-mcp.json'),
     });
-    assert.equal(inst.written.length, 6);
+    assert.equal(inst.written.length, 8);
     assert.ok(fs.existsSync(path.join(sampleRepo, '.mcp.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.claude', 'settings.local.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'skills', 'omnibase-code-memory', 'SKILL.md')));
     assert.ok(fs.existsSync(path.join(sampleRepo, '.agents', 'hooks.json')));
     assert.ok(fs.existsSync(path.join(sampleRepo, 'AGENTS.md')));
     assert.ok(fs.existsSync(path.join(tmpDir, 'agy-mcp.json')));
+    assert.ok(fs.existsSync(path.join(sampleRepo, '.codex', 'config.toml')));
+    assert.ok(fs.existsSync(path.join(sampleRepo, '.codex', 'hooks.json')));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();
@@ -903,7 +905,7 @@ test('10. Batch history ingest, incremental known-ids, sync source reporting, an
     // 1. Batch ingest 2 ChatGPT conversations with accountEmail
     const batchPayload = {
       source: 'chatgpt',
-      accountEmail: 'info.seymanurkanat@gmail.com',
+      accountEmail: 'ikinci.hesap@example.com',
       items: [
         {
           externalId: 'chatgpt:hist-101',
@@ -951,14 +953,14 @@ test('10. Batch history ingest, incremental known-ids, sync source reporting, an
     const knownRes = await fetch(`${base}/api/sync/known-ids?source=chatgpt`);
     const knownData = await knownRes.json();
     assert.ok(knownData.byExternalId['chatgpt:hist-101']);
-    assert.equal(knownData.byExternalId['chatgpt:hist-101'].accountEmail, 'info.seymanurkanat@gmail.com');
+    assert.equal(knownData.byExternalId['chatgpt:hist-101'].accountEmail, 'ikinci.hesap@example.com');
 
     const repRes = await fetch(`${base}/api/sync/sources/report`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         source: 'gemini',
-        accountEmail: 'info.seymanurkanat@gmail.com',
+        accountEmail: 'ikinci.hesap@example.com',
         status: 'done',
         lastBatchCount: 3,
         markSynced: true,
@@ -971,8 +973,8 @@ test('10. Batch history ingest, incremental known-ids, sync source reporting, an
     const cg = srcData.sources.find((s) => s.source === 'chatgpt');
     const gm = srcData.sources.find((s) => s.source === 'gemini');
     assert.equal(cg.totalSynced, 2);
-    assert.equal(cg.accountEmail, 'info.seymanurkanat@gmail.com');
-    assert.equal(gm.accountEmail, 'info.seymanurkanat@gmail.com');
+    assert.equal(cg.accountEmail, 'ikinci.hesap@example.com');
+    assert.equal(gm.accountEmail, 'ikinci.hesap@example.com');
 
     // 4. Cloud snapshot pull writes Markdown archive + FTS5 + checkpoints
     const applied = cloudSync.importSnapshot({
@@ -1170,7 +1172,7 @@ test('12. Dataset Hub: built-in datasets, QA extraction, custom CSV/snapshot sto
       source: 'claude',
       externalId: 'claude:ds-1',
       title: 'Veri Seti Mimarisi',
-      accountEmail: 'info.seymanurkanat@gmail.com',
+      accountEmail: 'ikinci.hesap@example.com',
       messages: [
         { role: 'user', content: 'Excel ve SQL export nasil yapilir?' },
         { role: 'assistant', content: 'OpenXML xlsx ve SQL dump ile. Token ornegi: sk-secretvalue1234567890abcd' },
@@ -1993,6 +1995,101 @@ test('20. Web Clipper, Daily Digest & Open Tasks toggle, and In-App Auto-Updater
     assert.equal(upd.ok, true);
     assert.equal(upd.available, true);
     assert.equal(upd.latestVersion, '1.2.0');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Codex setup keeps the user\'s own .codex settings and its hooks answer in the Codex format', async () => {
+  const { mergeCodexMcpToml, mergeCodexHooks, shellCommand } = require('../server/codex-setup');
+  const entry = { command: 'C:\\Program Files\\node.exe', args: ['--no-warnings', 'C:\\a "b"\\mcp.js'], env: { OMNIBASE_PORT: '3847' } };
+
+  // The user's tables, comments, tool approvals and extra keys survive; ours are refreshed in place
+  const mine = [
+    'model = "gpt-x" # my model',
+    'notes = """',
+    '[mcp_servers.omnibase]',
+    '"""',
+    '',
+    '[mcp_servers.omnibase]',
+    'command = "old"',
+    'args = [',
+    '  "a]", # old',
+    '',
+    '  "b",',
+    ']',
+    'enabled = false',
+    '',
+    '[mcp_servers.omnibase.tools.code_get_brief]',
+    'approval_mode = "approve"',
+    '',
+    '# other server',
+    '[mcp_servers."other.one"]',
+    'command = "other"',
+    '',
+  ].join('\r\n');
+  const once = mergeCodexMcpToml(mine, entry);
+  assert.equal(mergeCodexMcpToml(once, entry), once, 'installing twice changes nothing');
+  assert.equal(once.split('[mcp_servers.omnibase]').length, 3, 'one real table plus the one inside the text');
+  for (const kept of ['model = "gpt-x" # my model', 'enabled = false', 'approval_mode = "approve"', '# other server\n[mcp_servers."other.one"]\ncommand = "other"']) {
+    assert.ok(once.includes(kept), kept);
+  }
+  assert.ok(!once.includes('"old"') && !once.includes('"b",'));
+  assert.ok(once.includes('command = "C:\\\\Program Files\\\\node.exe"'));
+  assert.ok(once.includes('args = ["--no-warnings", "C:\\\\a \\"b\\"\\\\mcp.js"]'));
+  assert.ok(once.includes('[mcp_servers.omnibase.env]\nOMNIBASE_PORT = "3847"'));
+  // A table cannot be added to these forms without making the file invalid
+  assert.equal(mergeCodexMcpToml('mcp_servers = { a = { command = "x" } }\n', entry), null);
+  assert.equal(mergeCodexMcpToml('[mcp_servers]\nomnibase = { command = "x" }\n', entry), null);
+
+  // A hook of the user next to ours is kept, and ours is not added twice
+  const own = { type: 'command', command: 'my-check' };
+  const hooks = mergeCodexHooks({ hooks: { PreCompact: [{ matcher: 'auto', hooks: [own, { type: 'command', command: 'node old/omnibase-hook.js pre-compact codex' }] }], Stop: [{ hooks: [own] }] } }, (mode) => `node omnibase-hook.js ${mode} codex`);
+  assert.deepEqual(hooks.hooks.PreCompact[0], { matcher: 'auto', hooks: [own] });
+  assert.equal(hooks.hooks.PreCompact.length, 2);
+  assert.deepEqual(hooks.hooks.Stop, [{ hooks: [own] }]);
+  const again = JSON.stringify(hooks);
+  assert.equal(JSON.stringify(mergeCodexHooks(JSON.parse(again), (mode) => `node omnibase-hook.js ${mode} codex`)), again);
+
+  // Codex runs hooks with PowerShell on Windows: without "&" a quoted program is only printed
+  assert.equal(shellCommand(['C:\\Program Files\\node.exe', "C:\\O'Neil $x\\h.js", 'pre-compact'], 'win32'), "& 'C:\\Program Files\\node.exe' 'C:\\O''Neil $x\\h.js' 'pre-compact'");
+  assert.equal(shellCommand(['/opt/my node', "/it's/h.js"], 'darwin'), "'/opt/my node' '/it'\\''s/h.js'");
+
+  // The installed hook script, run the way Codex runs it, against a live server
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-codex-'));
+  const repo = path.join(tmpDir, 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'pay.js'), 'function chargeCard() { return 1; }\n');
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  const server = createBrainServer(brain);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const slug = brain.registerCodeProject({ name: 'CodexRepo', rootPath: repo }).project.slug;
+    brain.indexCodeProject(slug);
+    const script = path.resolve(__dirname, '..', 'claude-code-plugin', 'hooks', 'omnibase-hook.js');
+    const run = (mode, input) => new Promise((resolve, reject) => {
+      const command = shellCommand([process.execPath, '--no-warnings', script, mode, 'codex']);
+      const [shell, args] = process.platform === 'win32'
+        ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]]
+        : ['/bin/sh', ['-c', command]];
+      const child = spawn(shell, args, {
+        env: { ...process.env, OMNIBASE_PORT: String(server.address().port) },
+      });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.on('error', reject);
+      child.on('close', () => resolve(out));
+      child.stdin.end(JSON.stringify({ cwd: repo, ...input }));
+    });
+    const start = JSON.parse(await run('session-start', { source: 'startup' }));
+    assert.equal(start.hookSpecificOutput.hookEventName, 'SessionStart');
+    assert.ok(start.hookSpecificOutput.additionalContext.includes('CodexRepo'));
+    await run('pre-compact', { trigger: 'auto' });
+    assert.equal(brain.listCodeCheckpoints(slug)[0].sourceTool, 'codex');
+    assert.equal(await run('post-edit', { tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch' } }), '');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     brain.stop();

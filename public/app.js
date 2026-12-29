@@ -1995,7 +1995,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Code Projects View (Claude Code & Antigravity Shared Memory Hub)
+  // Code Projects View (Claude Code, Antigravity & Codex Shared Memory Hub)
   // ---------------------------------------------------------------------------
   function formatTokenCount(n) {
     const v = Number(n || 0);
@@ -2006,6 +2006,7 @@
   function toolLabel(tool) {
     if (tool === 'claude-code' || tool === 'claude') return 'Claude Code';
     if (tool === 'antigravity') return 'Antigravity';
+    if (tool === 'codex') return 'Codex';
     return T('Manual');
   }
 
@@ -2148,6 +2149,7 @@
     document.getElementById('code-claude-mcp-cmd').textContent = setupInfo.claudeMcpAddCmd;
     document.getElementById('code-agy-plugin-path').textContent = setupInfo.antigravityPluginDir;
     document.getElementById('code-agy-mcp-json').textContent = JSON.stringify(setupInfo.geminiMcpConfig, null, 2);
+    document.getElementById('code-codex-toml').textContent = setupInfo.codexMcpToml || '';
   }
 
   function updateCodeBudgetPills() {
@@ -2228,7 +2230,7 @@
     const wrap = document.getElementById('code-questions-list');
     wrap.innerHTML = '';
     if (questions.length === 0) {
-      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No AI questions yet. Questions show up here when Claude Code or Antigravity uses the `code_ask_user` tool.')) + '</div>';
+      wrap.innerHTML = '<div class="muted-xs">' + escapeHtml(T('No AI questions yet. Questions show up here when Claude Code, Antigravity or Codex uses the `code_ask_user` tool.')) + '</div>';
       return;
     }
 
@@ -2253,7 +2255,7 @@
         ` : ''}
         ${isOpen ? `
           <form class="code-q-answer-form">
-            <input type="text" class="code-q-ans-inp" placeholder="${escapeHtml(T('Write a short, clear answer (Claude Code / Antigravity can read it directly)...'))}" required />
+            <input type="text" class="code-q-ans-inp" placeholder="${escapeHtml(T('Write a short, clear answer (Claude Code / Antigravity / Codex can read it directly)...'))}" required />
             <button type="submit" class="btn btn-primary btn-sm">${T('Answer')}</button>
           </form>
         ` : `
@@ -4187,7 +4189,7 @@
           body: {
             name: 'OmniBase',
             rootPath: info.rootDir,
-            activeFocus: T('Claude Code & Antigravity shared code memory'),
+            activeFocus: T('Claude Code, Antigravity & Codex shared code memory'),
             tokenBudget: 700,
           },
         });
@@ -4407,7 +4409,7 @@
     document.getElementById('btn-code-install-proj').onclick = async () => {
       if (!state.selectedCodeSlug || !state.codeDetail) return;
       const root = state.codeDetail.project.rootPath;
-      if (!confirm(T('Install .mcp.json, .claude/settings.local.json, Antigravity .agents/hooks.json (automatic code context + live reindex), AGENTS.md, SKILL.md and the global ~/.gemini/config/mcp_config.json entry into "{root}"? (Existing settings are kept and merged)', { root }))) return;
+      if (!confirm(T('Install the Claude Code, Antigravity and Codex settings into "{root}"? (Existing settings are kept and merged)', { root }))) return;
       try {
         const res = await api(`/api/code-projects/${encodeURIComponent(state.selectedCodeSlug)}/install-integration`, {
           method: 'POST',
@@ -4418,11 +4420,16 @@
             includeAntigravityHooks: true,
             includeAntigravityRule: true,
             includeAntigravityGlobalMcp: true,
+            includeCodex: true,
           },
         });
         const mcpNote = res.globalMcpPath ? ' (+ Antigravity Global MCP)' : '';
         document.getElementById('code-install-status').textContent = `${T('{n} files installed', { n: res.written.length })}${mcpNote}`;
-        showToast(T('Claude Code & Antigravity setup complete (reload the Antigravity window once)'));
+        if (res.codexConfigSkipped) {
+          showToast(T('.codex/config.toml was left as it is because its server list is written on one line. Add the settings below to it yourself.'), 'ask');
+          return;
+        }
+        showToast(T('Claude Code, Antigravity & Codex are set up. In Codex, trust the project and approve the hooks.'));
       } catch (err) {
         showToast(T('Error: {error}', { error: err.message }), 'oops');
       }
@@ -5308,7 +5315,7 @@
       const c = data.code || { projectCount: 0, totalFiles: 0, totalSymbols: 0, projects: [] };
       iconEl.innerHTML = icon('code', 16);
       titleEl.textContent = T('Code Memory (MCP)');
-      subEl.textContent = 'Claude Code · Antigravity';
+      subEl.textContent = 'Claude Code · Antigravity · Codex';
       bodyEl.innerHTML = `
         <div>
           <div class="flow-ins-section-label">${escapeHtml(T('Measured Telemetry'))}</div>

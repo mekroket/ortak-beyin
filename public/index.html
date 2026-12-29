@@ -375,7 +375,7 @@
           </div>
         </section>
 
-        <!-- View 5: Code Projects (Claude Code & Antigravity Shared Memory Hub) -->
+        <!-- View 5: Code Projects (Claude Code, Antigravity & Codex Shared Memory Hub) -->
         <section id="view-code" class="view">
           <div class="code-layout">
             <aside class="code-sidebar">
@@ -398,7 +398,7 @@
             <div class="code-main">
               <div id="code-empty-state" class="empty-state">
                 <span data-nodi="4"></span>
-                <div class="empty-title" data-i18n>Claude Code &amp; Antigravity Code Memory</div>
+                <div class="empty-title" data-i18n>Claude Code, Antigravity &amp; Codex Code Memory</div>
                 <div class="empty-desc" data-i18n>Index your software projects with a local symbol map, architecture decisions and context-compaction (PreCompact) checkpoints for a clear picture of the project at a low token cost.</div>
                 <div class="inline-row">
                   <button type="button" class="btn btn-primary btn-sm" id="btn-code-empty-add" data-i18n>Add Code Project</button>
@@ -433,7 +433,7 @@
                   <button type="button" class="u-tab" data-ctab="questions"><span data-i18n>Questions &amp; Bridge</span> <span id="code-tab-q-badge" class="inline-count hidden">0</span></button>
                   <button type="button" class="u-tab" data-ctab="decisions" data-i18n>Decisions</button>
                   <button type="button" class="u-tab" data-ctab="files" data-i18n>Code Map</button>
-                  <button type="button" class="u-tab" data-ctab="setup">Claude Code & AGY</button>
+                  <button type="button" class="u-tab" data-ctab="setup" data-i18n>Tool Setup</button>
                 </div>
 
                 <div class="code-panels-scroll">
@@ -514,7 +514,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2 data-i18n>Question &amp; Context Resolver (Low-Token Answer)</h2>
-                          <p class="muted-xs" data-i18n>When Claude Code or Antigravity asks a question, type it here to build a minimal-token answer context from past decisions and the relevant file:line pointers.</p>
+                          <p class="muted-xs" data-i18n>When Claude Code, Antigravity or Codex asks a question, type it here to build a minimal-token answer context from past decisions and the relevant file:line pointers.</p>
                         </div>
                       </div>
                       <div class="code-ask-box">
@@ -527,7 +527,7 @@
                       </div>
                       <div id="code-analyze-result" class="code-analyze-result hidden">
                         <div class="code-block-head">
-                          <span class="muted-xs" data-i18n>Compact context to paste into Claude Code / Antigravity</span>
+                          <span class="muted-xs" data-i18n>Compact context to paste into Claude Code / Antigravity / Codex</span>
                           <button type="button" class="btn btn-sm" id="btn-code-copy-analysis">
                             <span data-icon="copy" data-size="13"></span>
                             <span data-i18n>Copy Context</span>
@@ -541,7 +541,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2 data-i18n>Incoming AI Questions &amp; Decision Flow</h2>
-                          <p class="muted-xs" data-i18n>Questions from Claude Code (`code_ask_user` / `/omnibase:soru`) or Antigravity show up here instantly; you can turn your answer into a permanent decision.</p>
+                          <p class="muted-xs" data-i18n>Questions from Claude Code (`code_ask_user` / `/omnibase:soru`), Antigravity or Codex show up here instantly; you can turn your answer into a permanent decision.</p>
                         </div>
                       </div>
                       <div id="code-questions-list" class="code-list"></div>
@@ -598,19 +598,19 @@
                     </div>
                   </div>
 
-                  <!-- Sub-panel 5: Claude Code & Antigravity Integration -->
+                  <!-- Sub-panel 5: Claude Code, Antigravity & Codex Integration -->
                   <div id="code-panel-setup" class="code-panel">
                     <div class="code-block">
                       <div class="code-block-head">
                         <div>
                           <h2 data-i18n>Install into This Code Project in One Click</h2>
-                          <p class="muted-xs" data-i18n>Adds <code>.mcp.json</code>, <code>.claude/settings.local.json</code>, Antigravity <code>.agents/hooks.json</code> (SessionStart + PreInvocation + PostToolUse live index), <code>AGENTS.md</code>, <code>.agents/skills/omnibase-code-memory/SKILL.md</code> and the Antigravity global <code>~/.gemini/config/mcp_config.json</code> entry to the project folder without breaking your existing settings.</p>
+                          <p class="muted-xs" data-i18n>Adds everything Claude Code, Antigravity and Codex need to the project folder without breaking your existing settings: <code>.mcp.json</code>, <code>.claude/settings.local.json</code>, <code>.agents/hooks.json</code>, <code>.codex/config.toml</code>, <code>.codex/hooks.json</code>, <code>AGENTS.md</code> and <code>.agents/skills/omnibase-code-memory/SKILL.md</code>. For Antigravity it also adds the global <code>~/.gemini/config/mcp_config.json</code> entry.</p>
                         </div>
                       </div>
                       <div class="inline-row">
                         <button type="button" class="btn btn-primary btn-sm" id="btn-code-install-proj">
                           <span data-icon="plug" data-size="13"></span>
-                          <span data-i18n>Install into This Project (Claude Code + Antigravity)</span>
+                          <span data-i18n>Install into This Project (Claude Code + Antigravity + Codex)</span>
                         </button>
                         <span id="code-install-status" class="status-text"></span>
                       </div>
@@ -645,7 +645,7 @@
                       <div class="code-block-head">
                         <div>
                           <h2 data-i18n>Antigravity Plugin &amp; MCP Configuration</h2>
-                          <p class="muted-xs" data-i18n>Antigravity and Claude Code share the same SQLite + Obsidian code memory in real time.</p>
+                          <p class="muted-xs" data-i18n>Antigravity, Claude Code and Codex share the same SQLite + Obsidian code memory in real time.</p>
                         </div>
                         <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-mcp-json" data-i18n>Copy JSON</button>
                       </div>
@@ -654,6 +654,18 @@
                         <button type="button" class="btn btn-sm copy-code-btn" data-target="code-agy-plugin-path" data-i18n>Copy Path</button>
                       </div>
                       <pre id="code-agy-mcp-json" class="code-block-pre"></pre>
+                    </div>
+
+                    <div class="code-block">
+                      <div class="code-block-head">
+                        <div>
+                          <h2 data-i18n>Codex Setup</h2>
+                          <p class="muted-xs" data-i18n>After installing into the project, open the folder in Codex and mark it as trusted. Then type <code>/hooks</code> in the Codex CLI and approve the OmniBase hooks; until you do, only the memory tools work, not the automatic context.</p>
+                          <p class="muted-xs" data-i18n>To use the memory tools in all your projects, paste this at the end of <code>~/.codex/config.toml</code> and restart Codex:</p>
+                        </div>
+                        <button type="button" class="btn btn-sm copy-code-btn" data-target="code-codex-toml" data-i18n>Copy Settings</button>
+                      </div>
+                      <pre id="code-codex-toml" class="code-block-pre"></pre>
                     </div>
                   </div>
                 </div>
@@ -1281,7 +1293,7 @@
                       <span class="flow-node-status-dot" id="flow-dot-code"></span>
                     </div>
                     <div class="flow-node-val" id="flow-val-code">0</div>
-                    <div class="flow-node-sub" id="flow-sub-code">Claude Code · Antigravity</div>
+                    <div class="flow-node-sub" id="flow-sub-code">Claude Code · Antigravity · Codex</div>
                   </button>
 
                   <button type="button" class="flow-node" id="flow-node-assistant" data-flow-node="assistant">

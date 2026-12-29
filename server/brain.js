@@ -12,6 +12,7 @@ const {
   registerAntigravityGlobalMcp,
   syncLocalPluginConfigs,
 } = require('../desktop/setup-plugins');
+const { installCodexProject } = require('./codex-setup');
 
 const {
   slugify,
@@ -4172,7 +4173,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
   }
 
   /**
-   * Explicitly installs non-destructive Claude Code & Antigravity integration files into a registered code project
+   * Explicitly installs non-destructive Claude Code, Antigravity & Codex integration files into a registered code project
    * AND registers the `omnibase` MCP server in Antigravity's global config (~/.gemini/config/mcp_config.json).
    */
   installCodeProjectIntegration(slug, {
@@ -4182,6 +4183,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     includeAntigravityHooks = true,
     includeAntigravityRule = true,
     includeAntigravityGlobalMcp = true,
+    includeCodex = true,
     antigravityMcpConfigPath = null,
   } = {}) {
     const proj = this.resolveCodeProject(slug);
@@ -4197,6 +4199,7 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
     let globalMcpPath = null;
     let antigravityHooksPath = null;
     let agentsRulePath = null;
+    let codex = null;
 
     if (includeMcp) {
       const mcpPath = path.join(proj.rootPath, '.mcp.json');
@@ -4341,10 +4344,26 @@ ChatGPT (Free), Gemini (Pro) ve Claude (Pro) modellerini tek bir yerel, Obsidian
       }
     }
 
+    // Codex also reads AGENTS.md and .agents/skills, which are written above
+    if (includeCodex) {
+      codex = installCodexProject({
+        projectRoot: proj.rootPath,
+        mcpEntry,
+        nodeBin,
+        hookScript: claudeHookScript,
+        dataRoot: this.dataRoot !== this.rootDir ? this.dataRoot : '',
+        readJsonConfig,
+      });
+      written.push(...codex.written);
+    }
+
     return {
       slug: proj.slug,
       rootPath: proj.rootPath,
       written,
+      codexConfigPath: codex && !codex.configSkipped ? codex.configPath : null,
+      codexConfigSkipped: Boolean(codex && codex.configSkipped),
+      codexHooksPath: codex ? codex.hooksPath : null,
       globalMcpPath,
       antigravityHooksPath,
       agentsRulePath,

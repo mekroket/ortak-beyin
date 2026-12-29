@@ -28,6 +28,7 @@ const { AssistantChatService } = require('./assistant-chat');
 const { AppUpdater } = require('./updater');
 const { ReminderService, parseReminder, notifyDesktop } = require('./reminders');
 const { getWeeklySummary } = require('./weekly');
+const { buildCodexMcpToml } = require('./codex-setup');
 const {
   listAllDatasets,
   queryDatasetRows,
@@ -1132,6 +1133,10 @@ function createBrainServer(brain, options = {}) {
               omnibase: mcpServerEntry,
             },
           },
+          codexMcpToml: buildCodexMcpToml({
+            ...mcpServerEntry,
+            env: { ...mcpServerEntry.env, OMNIBASE_SOURCE_TOOL: 'codex' },
+          }),
           geminiMcpConfig: {
             mcpServers: {
               omnibase: mcpServerEntry,
@@ -1825,6 +1830,7 @@ function createBrainServer(brain, options = {}) {
             includeAntigravityHooks: body.includeAntigravityHooks !== false,
             includeAntigravityRule: body.includeAntigravityRule !== false,
             includeAntigravityGlobalMcp: body.includeAntigravityGlobalMcp !== false,
+            includeCodex: body.includeCodex !== false,
           });
           return sendJson(res, 200, result, origin);
         }

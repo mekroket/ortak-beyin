@@ -1,13 +1,13 @@
 # OmniBase
 
-ChatGPT (Free), Gemini (Pro), Claude (Pro), **Claude Code** ve **Antigravity** için %100 ücretsiz, sıfır npm bağımlılıklı, Obsidian uyumlu ortak hafıza ve token-tasarruflu kod projesi belleği sistemi.
+ChatGPT (Free), Gemini (Pro), Claude (Pro), **Claude Code**, **Antigravity** ve **Codex** için %100 ücretsiz, sıfır npm bağımlılıklı, Obsidian uyumlu ortak hafıza ve token-tasarruflu kod projesi belleği sistemi.
 
 ## Özellikler
 - **Tek Beyin (SQLite FTS5 + Obsidian Markdown Vault):** Tüm notlar, projeler, yapay zeka sohbetleri ve öğrenilen kalıcı bilgiler `vault/` ve `data/brain.sqlite` üzerinde saklanır.
 - **Bilgi Grafiği (Knowledge Graph):** Çakışmasız dünya-uzayı fizik yerleşimi, nokta ızgarası, yönlü bağlantılar, filtreler ve komşu düğüm gezintisi.
-- **Kod Projeleri (Claude Code & Antigravity):** 3 katmanlı token-tasarruflu kod hafızası (`~400–700 token` proje kapsülü, yerel FTS5 sembol haritası, en fazla 120 satırlık hedef dilim okuma, mimari kararlar, `PreCompact` checkpoint kayıtları ve Soru & Bağlam Köprüsü).
+- **Kod Projeleri (Claude Code, Antigravity & Codex):** 3 katmanlı token-tasarruflu kod hafızası (`~400–700 token` proje kapsülü, yerel FTS5 sembol haritası, en fazla 120 satırlık hedef dilim okuma, mimari kararlar, `PreCompact` checkpoint kayıtları ve Soru & Bağlam Köprüsü).
 - **Tarayıcı Eklentisi (MV3):** `chatgpt.com`, `gemini.google.com` ve `claude.ai` sohbetlerini tek tıkla OmniBase'e kaydeder ve bağlam paketini enjekte eder.
-- **MCP Sunucusu (Stdio & HTTP):** 13 araç (`brain_*` ve `code_*`) ile Claude Code, Claude Desktop ve Antigravity doğrudan OmniBase'e bağlanır.
+- **MCP Sunucusu (Stdio & HTTP):** 13 araç (`brain_*` ve `code_*`) ile Claude Code, Claude Desktop, Antigravity ve Codex doğrudan OmniBase'e bağlanır.
 
 ## Hızlı Başlangıç (Windows & macOS)
 
@@ -57,6 +57,9 @@ Komutlar: `/omnibase:beyin`, `/omnibase:karar`, `/omnibase:checkpoint`, `/omniba
 
 ## Antigravity Eklentisi
 `antigravity-plugin/omnibase/` klasörü `plugin.json`, `mcp_config.json`, `rules/AGENTS.md` ve `skills/omnibase-code-memory/SKILL.md` ile hazır gelir.
+
+## Codex
+Uygulamada **Kod Projeleri → Araç Kurulumu → Bu Projeye Kur** düğmesi projeye `.codex/config.toml` (MCP sunucusu) ve `.codex/hooks.json` (otomatik bağlam, daralma öncesi kayıt, canlı indeks) yazar. Codex bu dosyaları yalnızca proje güvenilir olarak işaretlendikten sonra okur; hook'ların çalışması için Codex CLI'da `/hooks` ile onaylanmaları gerekir. `~/.codex/config.toml` dosyasına dokunulmaz.
 
 ## Tarayıcı Eklentisi (Chrome / Edge)
 1. `chrome://extensions` (veya `edge://extensions`) adresini açın.

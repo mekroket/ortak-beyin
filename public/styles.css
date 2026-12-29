@@ -2189,6 +2189,26 @@ html, body {
 .doc-ok { color: var(--green); display: inline-flex; }
 .doc-err { color: var(--red); display: inline-flex; }
 
+/* Settings to copy: long paths scroll inside the box instead of widening the page */
+.code-block-pre {
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* Names every tool it sets up, so it needs two lines on a phone */
+#btn-code-install-proj {
+  flex-shrink: 1;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
 .code-row {
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
