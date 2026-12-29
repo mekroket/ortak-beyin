@@ -15,6 +15,7 @@
     graph: T('Knowledge Graph'),
     code: T('Code Projects'),
     datasets: T('Datasets (Dataset Hub)'),
+    downloads: T('Downloads'),
     connect: T('Settings'),
   };
 
@@ -446,6 +447,7 @@
     if (viewName === 'memory') loadFacts();
     if (viewName === 'code') loadCodeProjects();
     if (viewName === 'datasets') loadDatasetsHub();
+    if (viewName === 'downloads') loadDownloadsView();
     if (viewName === 'connect') loadConnectTab();
   }
 
@@ -477,6 +479,7 @@
     renderSidebarProjects();
     renderVaultTree();
     populateProjectSelects();
+    refreshDownloadsBadge();
   }
 
   function renderSidebarProjects() {
@@ -2653,6 +2656,127 @@
     a.click();
     a.remove();
     showToast(T('{format} download started', { format: format.toUpperCase() }));
+    setTimeout(() => refreshDownloadsBadge(), 600);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Downloaded Dataset Files View
+  // ---------------------------------------------------------------------------
+  function formatBytesShort(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  async function refreshDownloadsBadge() {
+    const badge = document.getElementById('nav-badge-downloads');
+    if (!badge) return;
+    try {
+      const res = await api('/api/datasets/downloads?limit=1');
+      badge.textContent = Number(res.totalCount || 0);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function loadDownloadsView() {
+    const listEl = document.getElementById('dl-list');
+    const summaryEl = document.getElementById('dl-summary-badge');
+    const q = (document.getElementById('dl-search')?.value || '').trim();
+    const format = document.getElementById('dl-format-filter')?.value || 'all';
+    if (!listEl) return;
+
+    try {
+      const qs = new URLSearchParams({ format, q, limit: '100' });
+      const res = await api(`/api/datasets/downloads?${qs.toString()}`);
+      const items = res.downloads || [];
+      const badge = document.getElementById('nav-badge-downloads');
+      if (badge) badge.textContent = Number(res.totalCount || 0);
+      if (summaryEl) {
+        summaryEl.textContent = T('{count} files · {size}', {
+          count: Number(res.totalCount || 0),
+          size: formatBytesShort(res.totalBytes || 0),
+        });
+      }
+
+      if (items.length === 0) {
+        listEl.innerHTML = `
+          <div class="empty-state">
+            ${icon('download', 26)}
+            <div><b>${escapeHtml(T('No downloaded files yet'))}</b></div>
+            <div class="muted" style="max-width:400px">${escapeHtml(T('Files you export from Datasets (Excel, SQL, CSV, JSONL, JSON) will appear here automatically.'))}</div>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = items.map((item) => {
+        const fmtTag = item.format === 'sql' && item.dialect
+          ? `SQL · ${item.dialect.toUpperCase()}`
+          : String(item.format || '').toUpperCase();
+        const dt = item.createdAt ? new Date(item.createdAt).toLocaleString(i18n.locale) : '';
+        const missingTag = item.exists ? '' : `<span class="muted-xs">(${escapeHtml(T('File missing on disk'))})</span>`;
+        return `
+          <div class="dl-row" data-dl-id="${escapeHtml(item.id)}">
+            <div class="dl-row-main">
+              <span class="dl-format-pill">${escapeHtml(fmtTag)}</span>
+              <div class="dl-row-info">
+                <div class="dl-filename" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+                <div class="dl-meta">
+                  <span>${escapeHtml(item.datasetName)}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(T('{n} rows', { n: Number(item.rowCount || 0) }))}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(formatBytesShort(item.byteSize))}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(dt)}</span>
+                  ${missingTag}
+                </div>
+              </div>
+            </div>
+            <div class="dl-row-actions">
+              <button type="button" class="btn btn-sm dl-btn-redownload" data-dl-id="${escapeHtml(item.id)}" ${item.exists ? '' : 'disabled'}>
+                ${icon('download', 13)}
+                <span>${escapeHtml(T('Download Again'))}</span>
+              </button>
+              <button type="button" class="icon-btn danger-hover dl-btn-delete" data-dl-id="${escapeHtml(item.id)}" title="${escapeHtml(T('Delete'))}">
+                ${icon('trash', 14)}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.dl-btn-redownload').forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.dlId;
+          if (!id) return;
+          const a = document.createElement('a');
+          a.href = `/api/datasets/downloads/${encodeURIComponent(id)}/file`;
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        };
+      });
+
+      listEl.querySelectorAll('.dl-btn-delete').forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.dataset.dlId;
+          if (!id) return;
+          try {
+            await api(`/api/datasets/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            showToast(T('File deleted'));
+            await loadDownloadsView();
+          } catch (err) {
+            showToast(T('Could not delete: {error}', { error: err.message }), 'oops');
+          }
+        };
+      });
+    } catch (err) {
+      showToast(T('Error: {error}', { error: err.message }), 'oops');
+    }
   }
 
   function openCreateDatasetDialog(prefillFromCurrent = false) {
@@ -4658,6 +4782,7 @@
         if (state.view === 'memory') await loadFacts();
         if (state.view === 'graph') await loadAndRenderGraph();
         if (state.view === 'flow') await loadMemoryFlowView();
+        if (state.view === 'downloads' && data.type === 'dataset-downloads') await loadDownloadsView();
         if (state.view === 'code' && String(data.type || '').startsWith('code-')) {
           if (state.selectedCodeSlug) await openCodeProjectDetail(state.selectedCodeSlug, { preserveUi: true });
           else await loadCodeProjects();
@@ -5588,6 +5713,20 @@
         showToast(T('Could not delete: {error}', { error: err.message }), 'oops');
       }
     };
+
+    // Downloads view events
+    const dlSearchEl = document.getElementById('dl-search');
+    let dlSearchTimer = null;
+    if (dlSearchEl) {
+      dlSearchEl.oninput = () => {
+        if (dlSearchTimer) clearTimeout(dlSearchTimer);
+        dlSearchTimer = setTimeout(() => loadDownloadsView(), 220);
+      };
+    }
+    const dlFormatEl = document.getElementById('dl-format-filter');
+    if (dlFormatEl) dlFormatEl.onchange = () => loadDownloadsView();
+    const dlRefreshBtn = document.getElementById('btn-dl-refresh');
+    if (dlRefreshBtn) dlRefreshBtn.onclick = () => loadDownloadsView();
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('paired') === '1') {

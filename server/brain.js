@@ -491,6 +491,20 @@ class BrainEngine {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS dataset_downloads (
+        id TEXT PRIMARY KEY,
+        dataset_id TEXT NOT NULL,
+        dataset_name TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        format TEXT NOT NULL,
+        dialect TEXT DEFAULT '',
+        mime_type TEXT NOT NULL,
+        byte_size INTEGER DEFAULT 0,
+        row_count INTEGER DEFAULT 0,
+        file_rel_path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_project ON conversations(project_slug);
       CREATE INDEX IF NOT EXISTS idx_convs_source ON conversations(source);
@@ -505,6 +519,7 @@ class BrainEngine {
       CREATE INDEX IF NOT EXISTS idx_custom_ds_rows ON custom_dataset_rows(dataset_id, row_index);
       CREATE INDEX IF NOT EXISTS idx_assistant_msgs_session ON assistant_messages(session_id, seq);
       CREATE INDEX IF NOT EXISTS idx_assistant_usage_date ON assistant_usage_logs(usage_date);
+      CREATE INDEX IF NOT EXISTS idx_dataset_downloads_created ON dataset_downloads(created_at);
     `);
 
     // Safe additive schema migrations for existing SQLite databases

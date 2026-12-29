@@ -35,6 +35,10 @@ const {
   createCustomDataset,
   deleteCustomDataset,
   exportDataset,
+  saveDatasetDownload,
+  listDatasetDownloads,
+  getDatasetDownloadFile,
+  deleteDatasetDownload,
 } = require('./datasets');
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -1574,6 +1578,38 @@ function createBrainServer(brain, options = {}) {
         return sendJson(res, 200, { ok: true, dataset: { ...created, rows: undefined } }, origin);
       }
 
+      if (req.method === 'GET' && pathname === '/api/datasets/downloads') {
+        const format = url.searchParams.get('format') || 'all';
+        const q = url.searchParams.get('q') || '';
+        const limit = Number(url.searchParams.get('limit') || 100);
+        return sendJson(res, 200, listDatasetDownloads(brain, { format, q, limit }), origin);
+      }
+
+      const dsDownloadFileMatch = pathname.match(/^\/api\/datasets\/downloads\/([^/]+)\/file$/);
+      if (req.method === 'GET' && dsDownloadFileMatch) {
+        const dlId = decodeURIComponent(dsDownloadFileMatch[1]);
+        const file = getDatasetDownloadFile(brain, dlId);
+        if (!file) return sendJson(res, 404, { error: 'İndirilen dosya bulunamadı' }, origin);
+        setCorsHeaders(res, origin, reqHost);
+        res.writeHead(200, {
+          'Content-Type': file.mimeType,
+          'Content-Disposition': `attachment; filename="${file.filename}"`,
+          'Content-Length': String(file.buffer.length),
+          'Cache-Control': 'no-store',
+        });
+        res.end(file.buffer);
+        return;
+      }
+
+      const dsDownloadDeleteMatch = pathname.match(/^\/api\/datasets\/downloads\/([^/]+)$/);
+      if (req.method === 'DELETE' && dsDownloadDeleteMatch) {
+        const dlId = decodeURIComponent(dsDownloadDeleteMatch[1]);
+        const deleted = deleteDatasetDownload(brain, dlId);
+        if (!deleted) return sendJson(res, 404, { error: 'İndirme kaydı bulunamadı' }, origin);
+        brain.events.emit('change', { type: 'dataset-downloads', deleted: dlId, at: new Date().toISOString() });
+        return sendJson(res, 200, { ok: true, deleted: true }, origin);
+      }
+
       const dsRowsMatch = pathname.match(/^\/api\/datasets\/([^/]+)\/rows$/);
       if (req.method === 'GET' && dsRowsMatch) {
         const dsId = decodeURIComponent(dsRowsMatch[1]);
@@ -1592,15 +1628,29 @@ function createBrainServer(brain, options = {}) {
       const dsExportMatch = pathname.match(/^\/api\/datasets\/([^/]+)\/export$/);
       if (req.method === 'GET' && dsExportMatch) {
         const dsId = decodeURIComponent(dsExportMatch[1]);
+        const reqFormat = url.searchParams.get('format') || 'xlsx';
+        const reqDialect = url.searchParams.get('dialect') || 'sqlite';
         const exported = exportDataset(brain, dsId, {
-          format: url.searchParams.get('format') || 'xlsx',
-          dialect: url.searchParams.get('dialect') || 'sqlite',
+          format: reqFormat,
+          dialect: reqDialect,
           source: url.searchParams.get('source') || 'all',
           project: url.searchParams.get('project') || 'all',
           q: url.searchParams.get('q') || '',
           maskSecrets: url.searchParams.get('maskSecrets') !== '0',
         });
         if (!exported) return sendJson(res, 404, { error: 'Veri seti bulunamadı' }, origin);
+        try {
+          const saved = saveDatasetDownload(brain, exported, {
+            datasetId: dsId,
+            format: reqFormat,
+            dialect: reqDialect,
+          });
+          if (saved) {
+            brain.events.emit('change', { type: 'dataset-downloads', downloadId: saved.id, at: new Date().toISOString() });
+          }
+        } catch {
+          // Never block the user's download if archiving fails
+        }
         setCorsHeaders(res, origin, reqHost);
         res.writeHead(200, {
           'Content-Type': exported.mimeType,

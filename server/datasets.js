@@ -16,6 +16,8 @@
  *  - Optional secret/token redaction (on by default)
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { slugify } = require('./markdown');
@@ -1163,12 +1165,17 @@ function exportDataset(brain, datasetId, {
         rows: filterDatasetRows(b.rows, { source, project, q, maskSecrets }),
       };
     });
+    const totalRowCount = bundles.reduce((sum, b) => sum + b.rows.length, 0);
 
     if (cleanFormat === 'xlsx') {
       return {
         filename: `OmniBase-Tum-Veriler-${dateTag}.xlsx`,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: exportXlsxWorkbook(bundles),
+        datasetName: 'Tüm Veri Setleri',
+        rowCount: totalRowCount,
+        format: 'xlsx',
+        dialect: '',
       };
     }
     if (cleanFormat === 'sql') {
@@ -1176,6 +1183,10 @@ function exportDataset(brain, datasetId, {
         filename: `OmniBase-Tum-Veriler-${dialect}-${dateTag}.sql`,
         mimeType: 'application/sql; charset=utf-8',
         buffer: exportSqlDump(bundles, dialect),
+        datasetName: 'Tüm Veri Setleri',
+        rowCount: totalRowCount,
+        format: 'sql',
+        dialect,
       };
     }
     if (cleanFormat === 'jsonl') {
@@ -1187,6 +1198,10 @@ function exportDataset(brain, datasetId, {
         filename: `OmniBase-Tum-Veriler-${dateTag}.jsonl`,
         mimeType: 'application/x-ndjson; charset=utf-8',
         buffer: exportJsonl(tagged),
+        datasetName: 'Tüm Veri Setleri',
+        rowCount: totalRowCount,
+        format: 'jsonl',
+        dialect: '',
       };
     }
     return {
@@ -1202,6 +1217,10 @@ function exportDataset(brain, datasetId, {
           rows: b.rows,
         })),
       }, null, 2), 'utf8'),
+      datasetName: 'Tüm Veri Setleri',
+      rowCount: totalRowCount,
+      format: 'json',
+      dialect: '',
     };
   }
 
@@ -1217,6 +1236,10 @@ function exportDataset(brain, datasetId, {
       filename: `${fileBase}.xlsx`,
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: exportXlsxWorkbook([{ sheetName: bundle.sheetName, columns, rows: filteredRows }]),
+      datasetName: bundle.name,
+      rowCount: filteredRows.length,
+      format: 'xlsx',
+      dialect: '',
     };
   }
   if (cleanFormat === 'csv') {
@@ -1224,6 +1247,10 @@ function exportDataset(brain, datasetId, {
       filename: `${fileBase}.csv`,
       mimeType: 'text/csv; charset=utf-8',
       buffer: exportCsv(columns, filteredRows),
+      datasetName: bundle.name,
+      rowCount: filteredRows.length,
+      format: 'csv',
+      dialect: '',
     };
   }
   if (cleanFormat === 'sql') {
@@ -1231,6 +1258,10 @@ function exportDataset(brain, datasetId, {
       filename: `${fileBase}-${dialect}.sql`,
       mimeType: 'application/sql; charset=utf-8',
       buffer: exportSqlDump([{ name: bundle.name, tableName: bundle.tableName, columns, rows: filteredRows }], dialect),
+      datasetName: bundle.name,
+      rowCount: filteredRows.length,
+      format: 'sql',
+      dialect,
     };
   }
   if (cleanFormat === 'jsonl') {
@@ -1238,6 +1269,10 @@ function exportDataset(brain, datasetId, {
       filename: `${fileBase}.jsonl`,
       mimeType: 'application/x-ndjson; charset=utf-8',
       buffer: exportJsonl(filteredRows),
+      datasetName: bundle.name,
+      rowCount: filteredRows.length,
+      format: 'jsonl',
+      dialect: '',
     };
   }
 
@@ -1255,7 +1290,165 @@ function exportDataset(brain, datasetId, {
       },
       rows: filteredRows,
     }, null, 2), 'utf8'),
+    datasetName: bundle.name,
+    rowCount: filteredRows.length,
+    format: 'json',
+    dialect: '',
   };
+}
+
+// -----------------------------------------------------------------------------
+// Stored Dataset Downloads Archive (data/exports/ + dataset_downloads table)
+// -----------------------------------------------------------------------------
+const MAX_STORED_DOWNLOADS = 100;
+
+function getExportsDir(brain) {
+  const dir = path.join(brain.dataDir, 'exports');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function resolveSafeExportPath(exportsDir, fileRelPath) {
+  const cleanName = path.basename(String(fileRelPath || ''));
+  if (!cleanName || cleanName === '.' || cleanName === '..') return null;
+  const abs = path.resolve(exportsDir, cleanName);
+  const rootPrefix = exportsDir.endsWith(path.sep) ? exportsDir : `${exportsDir}${path.sep}`;
+  if (!abs.startsWith(rootPrefix)) return null;
+  return abs;
+}
+
+function saveDatasetDownload(brain, exported, { datasetId = '', format = '', dialect = '' } = {}) {
+  if (!exported || !Buffer.isBuffer(exported.buffer)) return null;
+  const exportsDir = getExportsDir(brain);
+  const id = `dl_${crypto.randomBytes(8).toString('hex')}`;
+  const now = new Date().toISOString();
+  const safeDisplayName = path.basename(String(exported.filename || `${id}.bin`)).replace(/[^\w.\-]/g, '_');
+  const storedName = `${id}_${safeDisplayName}`;
+  const absPath = resolveSafeExportPath(exportsDir, storedName);
+  if (!absPath) return null;
+
+  fs.writeFileSync(absPath, exported.buffer);
+
+  const cleanFormat = String(exported.format || format || path.extname(safeDisplayName).slice(1) || 'bin').toLowerCase();
+  const cleanDialect = cleanFormat === 'sql' ? String(exported.dialect || dialect || 'sqlite').toLowerCase() : '';
+  const dsName = String(exported.datasetName || datasetId || 'Dataset').trim();
+  const rowCount = Math.max(0, Number(exported.rowCount || 0));
+
+  brain.db.prepare(`
+    INSERT INTO dataset_downloads (
+      id, dataset_id, dataset_name, filename, format, dialect, mime_type, byte_size, row_count, file_rel_path, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    String(datasetId || ''),
+    dsName,
+    safeDisplayName,
+    cleanFormat,
+    cleanDialect,
+    String(exported.mimeType || 'application/octet-stream'),
+    exported.buffer.length,
+    rowCount,
+    storedName,
+    now
+  );
+
+  // Enforce retention cap so disk usage stays bounded
+  const excess = brain.db.prepare(`
+    SELECT id, file_rel_path FROM dataset_downloads
+    ORDER BY created_at DESC
+    LIMIT -1 OFFSET ?
+  `).all(MAX_STORED_DOWNLOADS);
+  for (const old of excess) {
+    const oldAbs = resolveSafeExportPath(exportsDir, old.file_rel_path);
+    if (oldAbs && fs.existsSync(oldAbs)) {
+      try { fs.unlinkSync(oldAbs); } catch { /* ignore */ }
+    }
+    brain.db.prepare('DELETE FROM dataset_downloads WHERE id = ?').run(old.id);
+  }
+
+  return {
+    id,
+    datasetId: String(datasetId || ''),
+    datasetName: dsName,
+    filename: safeDisplayName,
+    format: cleanFormat,
+    dialect: cleanDialect,
+    mimeType: String(exported.mimeType || 'application/octet-stream'),
+    byteSize: exported.buffer.length,
+    rowCount,
+    exists: true,
+    createdAt: now,
+  };
+}
+
+function listDatasetDownloads(brain, { format = 'all', q = '', limit = 100 } = {}) {
+  const exportsDir = getExportsDir(brain);
+  let sql = 'SELECT * FROM dataset_downloads WHERE 1=1';
+  const params = [];
+
+  if (format && format !== 'all') {
+    sql += ' AND format = ?';
+    params.push(String(format).toLowerCase());
+  }
+  if (q && String(q).trim()) {
+    const like = `%${String(q).trim().toLowerCase()}%`;
+    sql += ' AND (lower(filename) LIKE ? OR lower(dataset_name) LIKE ?)';
+    params.push(like, like);
+  }
+  sql += ' ORDER BY created_at DESC LIMIT ?';
+  params.push(Math.max(1, Math.min(200, Number(limit) || 100)));
+
+  const rows = brain.db.prepare(sql).all(...params);
+  let totalBytes = 0;
+  const downloads = rows.map((r) => {
+    const abs = resolveSafeExportPath(exportsDir, r.file_rel_path);
+    const exists = Boolean(abs && fs.existsSync(abs));
+    const byteSize = Number(r.byte_size || 0);
+    if (exists) totalBytes += byteSize;
+    return {
+      id: r.id,
+      datasetId: r.dataset_id,
+      datasetName: r.dataset_name,
+      filename: r.filename,
+      format: r.format,
+      dialect: r.dialect || '',
+      mimeType: r.mime_type,
+      byteSize,
+      rowCount: Number(r.row_count || 0),
+      exists,
+      createdAt: r.created_at,
+    };
+  });
+
+  const totalCount = Number(brain.db.prepare('SELECT COUNT(*) AS cnt FROM dataset_downloads').get()?.cnt || 0);
+  return { downloads, totalCount, totalBytes };
+}
+
+function getDatasetDownloadFile(brain, downloadId) {
+  const row = brain.db.prepare('SELECT * FROM dataset_downloads WHERE id = ?').get(String(downloadId || ''));
+  if (!row) return null;
+  const exportsDir = getExportsDir(brain);
+  const abs = resolveSafeExportPath(exportsDir, row.file_rel_path);
+  if (!abs || !fs.existsSync(abs)) return null;
+  return {
+    id: row.id,
+    filename: row.filename,
+    mimeType: row.mime_type,
+    format: row.format,
+    buffer: fs.readFileSync(abs),
+  };
+}
+
+function deleteDatasetDownload(brain, downloadId) {
+  const row = brain.db.prepare('SELECT id, file_rel_path FROM dataset_downloads WHERE id = ?').get(String(downloadId || ''));
+  if (!row) return false;
+  const exportsDir = getExportsDir(brain);
+  const abs = resolveSafeExportPath(exportsDir, row.file_rel_path);
+  if (abs && fs.existsSync(abs)) {
+    try { fs.unlinkSync(abs); } catch { /* ignore */ }
+  }
+  brain.db.prepare('DELETE FROM dataset_downloads WHERE id = ?').run(row.id);
+  return true;
 }
 
 module.exports = {
@@ -1272,4 +1465,8 @@ module.exports = {
   exportSqlDump,
   exportJsonl,
   exportDataset,
+  saveDatasetDownload,
+  listDatasetDownloads,
+  getDatasetDownloadFile,
+  deleteDatasetDownload,
 };

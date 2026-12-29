@@ -779,6 +779,18 @@
     "Recently Updated Notes": "Son Güncellenen Notlar",
     "Open Notes": "Notları Aç",
     "Memory flow refreshed": "Hafıza akışı yenilendi",
+    "Downloads": "İndirilenler",
+    "Excel, SQL, CSV, JSONL and JSON files exported from Datasets are stored and listed here.": "Veri Setleri bölümünden indirdiğiniz Excel, SQL, CSV, JSONL ve JSON dosyaları sistem içinde saklanır ve burada sıralanır.",
+    "Search downloaded files...": "İndirilen dosyalarda ara...",
+    "Format filter": "Format filtresi",
+    "All Formats": "Tüm Formatlar",
+    "No downloaded files yet": "Henüz indirilen dosya yok",
+    "Files you export from Datasets (Excel, SQL, CSV, JSONL, JSON) will appear here automatically.": "Veri Setleri bölümünden indirdiğiniz dosyalar (Excel, SQL, CSV, JSONL, JSON) otomatik olarak burada listelenir.",
+    "Download Again": "Tekrar İndir",
+    "File deleted": "Dosya silindi",
+    "File missing on disk": "Dosya diskte bulunamadı",
+    "{count} files · {size}": "{count} dosya · {size}",
+    "{n} rows": "{n} satır",
   };
 
   function t(en, vars) {

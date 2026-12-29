@@ -544,3 +544,68 @@ test('UI 8. Isolated Assistant Chat: own-conversations-only scope, white-label h
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('UI 9. Dataset Downloads archive stores exported Excel & SQL files, lists, re-downloads, and deletes them', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  assert.ok(html.includes('data-view="downloads"'), 'sidebar must include Downloads nav item');
+  assert.ok(html.includes('id="view-downloads"'), 'Downloads view section must exist');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibase-dl-archive-test-'));
+  const brain = new BrainEngine({ rootDir: tmpDir });
+  brain.init();
+  brain.ingestConversation({
+    source: 'chatgpt',
+    externalId: 'dl-test-1',
+    title: 'Örnek İndirme Sohbeti',
+    messages: [{ role: 'user', content: 'Merhaba' }, { role: 'assistant', content: 'Selam' }],
+  });
+
+  const server = createBrainServer(brain);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Export Excel (.xlsx) and SQLite SQL (.sql)
+    const xlsxRes = await fetch(`${base}/api/datasets/conversations/export?format=xlsx`);
+    assert.equal(xlsxRes.status, 200);
+    const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+    assert.equal(xlsxBuf.subarray(0, 4).toString('hex'), '504b0304');
+
+    const sqlRes = await fetch(`${base}/api/datasets/conversations/export?format=sql&dialect=sqlite`);
+    assert.equal(sqlRes.status, 200);
+    const sqlText = await sqlRes.text();
+    assert.ok(sqlText.includes('CREATE TABLE'));
+
+    // List all downloads
+    const listRes = await fetch(`${base}/api/datasets/downloads`);
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.totalCount, 2);
+    assert.equal(listJson.downloads.length, 2);
+    assert.ok(listJson.downloads.every((d) => d.exists === true && d.byteSize > 0));
+
+    // Filter by format=sql
+    const sqlListRes = await fetch(`${base}/api/datasets/downloads?format=sql`);
+    const sqlListJson = await sqlListRes.json();
+    assert.equal(sqlListJson.downloads.length, 1);
+    assert.equal(sqlListJson.downloads[0].format, 'sql');
+    assert.equal(sqlListJson.downloads[0].dialect, 'sqlite');
+
+    // Re-download the saved xlsx file
+    const xlsxItem = listJson.downloads.find((d) => d.format === 'xlsx');
+    const redlRes = await fetch(`${base}/api/datasets/downloads/${encodeURIComponent(xlsxItem.id)}/file`);
+    assert.equal(redlRes.status, 200);
+    const redlBuf = Buffer.from(await redlRes.arrayBuffer());
+    assert.equal(redlBuf.length, xlsxBuf.length);
+
+    // Delete the xlsx download record & file
+    const delRes = await fetch(`${base}/api/datasets/downloads/${encodeURIComponent(xlsxItem.id)}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const afterList = await (await fetch(`${base}/api/datasets/downloads`)).json();
+    assert.equal(afterList.totalCount, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    brain.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

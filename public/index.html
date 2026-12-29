@@ -75,6 +75,11 @@
           <span class="nav-label" data-i18n>Datasets</span>
           <span class="nav-count" id="nav-badge-datasets">6</span>
         </button>
+        <button class="nav-item" data-view="downloads">
+          <span data-icon="download" data-size="15"></span>
+          <span class="nav-label" data-i18n>Downloads</span>
+          <span class="nav-count" id="nav-badge-downloads">0</span>
+        </button>
       </nav>
 
       <div class="sidebar-scroll">
@@ -771,6 +776,42 @@
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- View 5c: Downloaded Dataset Files Archive -->
+        <section id="view-downloads" class="view">
+          <div class="downloads-scroll">
+            <div class="page-head">
+              <div>
+                <h1 data-i18n>Downloads</h1>
+                <p class="muted" data-i18n>Excel, SQL, CSV, JSONL and JSON files exported from Datasets are stored and listed here.</p>
+              </div>
+              <div class="inline-row">
+                <span id="dl-summary-badge" class="ds-badge"></span>
+                <button type="button" class="btn btn-sm" id="btn-dl-refresh" title="Refresh" data-i18n-attr="title">
+                  <span data-icon="refresh" data-size="13"></span>
+                  <span data-i18n>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="downloads-toolbar">
+              <div class="search-field">
+                <span data-icon="search" data-size="13"></span>
+                <input id="dl-search" type="search" placeholder="Search downloaded files..." data-i18n-attr="placeholder" />
+              </div>
+              <select id="dl-format-filter" class="styled-select" aria-label="Format filter" data-i18n-attr="aria-label">
+                <option value="all" data-i18n>All Formats</option>
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="sql">SQL (.sql)</option>
+                <option value="csv">CSV (.csv)</option>
+                <option value="jsonl">JSONL (.jsonl)</option>
+                <option value="json">JSON (.json)</option>
+              </select>
+            </div>
+
+            <div id="dl-list" class="downloads-list"></div>
           </div>
         </section>
 
